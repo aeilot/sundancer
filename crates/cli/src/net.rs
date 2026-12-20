@@ -9,7 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 use sundancer_beacon::{Device, Dial, EndpointId, Invitation, Listener, Session};
-use sundancer_runtime::{ArgRule, Ledger, NewGrant, Submit, client, terminal};
+use sundancer_runtime::{
+    ArgRule, Ledger, NewGrant, Program, Submit, client,
+    matrix::{self, Runs},
+    strata::{Source, Strata},
+    terminal,
+};
 
 #[derive(Subcommand)]
 pub enum Network {
@@ -24,8 +29,127 @@ pub enum Network {
     Grant(GrantCmd),
     /// Contact a paired device using its full EndpointId.
     Remote(Remote),
+    /// Pin inputs by content; record large data in place.
+    #[command(subcommand)]
+    Snapshot(SnapshotCmd),
+    /// Run a parameter matrix across granted devices, with retries.
+    #[command(subcommand)]
+    Matrix(MatrixCmd),
 }
 
+#[derive(Subcommand)]
+pub enum SnapshotCmd {
+    /// Create a snapshot. Copied files are stored once by content.
+    Create {
+        /// Name to refer to the snapshot by, such as `baseline`.
+        #[arg(long)]
+        name: Option<String>,
+        /// `PATH=SOURCE`: copy a file, or a directory's files, into the snapshot.
+        #[arg(long = "file", value_parser = parse_pair)]
+        files: Vec<(String, PathBuf)>,
+        /// `PATH=LOCATION`: refer to data in place. Never copied or read.
+        #[arg(long = "external", value_parser = parse_pair)]
+        externals: Vec<(String, PathBuf)>,
+        /// `PATH=VERSION`: the version you know an external input has. Not verified.
+        #[arg(long = "data-version", value_parser = parse_pair)]
+        versions: Vec<(String, PathBuf)>,
+    },
+    /// Show a snapshot's entries.
+    Show { key: String },
+    /// List snapshots and their names.
+    List,
+}
+
+#[derive(Subcommand)]
+pub enum MatrixCmd {
+    /// Run, or resume, a matrix until every sample is valid or needs a decision.
+    Run {
+        /// Stable run id. Running it again resumes; nothing valid is rerun.
+        #[arg(long = "id")]
+        run: String,
+        #[arg(long)]
+        mission: String,
+        /// `NAME=V1,V2,...` or `NAME=LO..HI`. One per positional argument, in order.
+        #[arg(long = "param", value_parser = parse_param, required = true)]
+        params: Vec<(String, Vec<String>)>,
+        /// Runs per parameter combination.
+        #[arg(long, default_value_t = 1)]
+        repeats: u32,
+        /// Attempts per sample, including the first. Only clear failures are retried.
+        #[arg(long, default_value_t = 3)]
+        max_attempts: u32,
+        /// Result file a valid sample must produce. Repeatable.
+        #[arg(long = "expect")]
+        expect: Vec<String>,
+        /// `DEVICE:GRANT`, a device and the grant it approved for this mission.
+        #[arg(long = "target", value_parser = parse_target, required = true)]
+        targets: Vec<(String, String)>,
+        /// `DEVICE=HOST:PORT` route for a target, if LAN discovery cannot find it.
+        #[arg(long = "route", value_parser = parse_route)]
+        routes: Vec<(String, String)>,
+        /// Attempts in flight across all devices.
+        #[arg(long, default_value_t = 4)]
+        concurrency: usize,
+        /// Attempts in flight per device.
+        #[arg(long)]
+        per_device: Option<usize>,
+        /// Priority of submitted attempts on the workers.
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        priority: i64,
+        /// Directory for results: one subdirectory per sample and summary.json.
+        #[arg(long)]
+        into: PathBuf,
+        /// Skip LAN discovery.
+        #[arg(long)]
+        no_mdns: bool,
+    },
+    /// Show a run's progress from local records, without contacting devices.
+    Status { id: String },
+}
+
+fn parse_pair(text: &str) -> Result<(String, PathBuf), String> {
+    let (k, v) = text.split_once('=').ok_or("expected NAME=VALUE")?;
+    Ok((k.to_owned(), PathBuf::from(v)))
+}
+
+fn parse_slot(text: &str) -> Result<(String, usize), String> {
+    let (k, v) = text.split_once('=').ok_or("expected POOL=N")?;
+    Ok((
+        k.to_owned(),
+        v.parse().map_err(|_| "slots must be a number")?,
+    ))
+}
+
+fn parse_param(text: &str) -> Result<(String, Vec<String>), String> {
+    let (name, values) = text.split_once('=').ok_or("expected NAME=VALUES")?;
+    if let Some((lo, hi)) = values.split_once("..")
+        && let (Ok(lo), Ok(hi)) = (lo.parse::<i64>(), hi.parse::<i64>())
+    {
+        if lo > hi || hi - lo >= 10_000 {
+            return Err("invalid range".into());
+        }
+        return Ok((name.to_owned(), (lo..=hi).map(|n| n.to_string()).collect()));
+    }
+    Ok((
+        name.to_owned(),
+        values.split(',').map(str::to_owned).collect(),
+    ))
+}
+
+fn parse_target(text: &str) -> Result<(String, String), String> {
+    let (d, g) = text.split_once(':').ok_or("expected DEVICE:GRANT")?;
+    d.parse::<EndpointId>().map_err(|_| "invalid device id")?;
+    Ok((d.to_owned(), g.to_owned()))
+}
+
+fn parse_route(text: &str) -> Result<(String, String), String> {
+    let (d, via) = text.split_once('=').ok_or("expected DEVICE=HOST:PORT")?;
+    d.parse::<EndpointId>().map_err(|_| "invalid device id")?;
+    Ok((d.to_owned(), via.to_owned()))
+}
+
+// Parsed once per process; variant size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum GrantCmd {
     /// Allow one device to run one script, with arguments inside the given ranges.
@@ -39,8 +163,17 @@ pub enum GrantCmd {
         #[arg(long)]
         mission: String,
         /// Script to approve. Its current content is what will run.
+        #[arg(long, conflicts_with_all = ["snapshot", "run"], required_unless_present = "snapshot")]
+        script: Option<PathBuf>,
+        /// Snapshot (id or name) whose files each attempt gets a private copy of.
+        #[arg(long, requires = "run")]
+        snapshot: Option<String>,
+        /// File inside the snapshot to run.
+        #[arg(long, requires = "snapshot")]
+        run: Option<String>,
+        /// Local admission pool, limited with `node serve --slots POOL=N`.
         #[arg(long)]
-        script: PathBuf,
+        pool: Option<String>,
         /// Absolute path of an interpreter, such as /bin/sh.
         #[arg(long)]
         interpreter: Option<PathBuf>,
@@ -74,6 +207,9 @@ pub enum Node {
         /// Disable LAN advertisements.
         #[arg(long)]
         no_mdns: bool,
+        /// Concurrent attempts for a pool, e.g. `gpu=1`. Unlisted pools are unlimited.
+        #[arg(long = "slots", value_parser = parse_slot)]
+        slots: Vec<(String, usize)>,
     },
     /// Look for LAN candidates. A discovery is not a trusted identity.
     Discover {
@@ -157,6 +293,9 @@ enum Command {
         attempt: String,
         #[arg(long)]
         grant: String,
+        /// Start order among waiting attempts on the device. Higher runs first.
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        priority: i64,
         /// Arguments checked against the grant on the remote device.
         #[arg(last = true)]
         args: Vec<String>,
@@ -198,7 +337,11 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             println!("{}", dev.id());
             return Ok(());
         }
-        Network::Node(Node::Serve { bind, no_mdns }) => {
+        Network::Node(Node::Serve {
+            bind,
+            no_mdns,
+            slots,
+        }) => {
             let listener = Listener::bind(&dev, bind, !no_mdns).await?;
             println!(
                 "{}",
@@ -206,7 +349,10 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             );
             io::stdout().flush()?;
             let launch: sundancer_runtime::Launch = Arc::new(crate::jobs::start_with_env);
-            return sundancer_runtime::serve(dev, listener, launch).await;
+            let options = sundancer_runtime::Options {
+                slots: slots.into_iter().collect(),
+            };
+            return sundancer_runtime::serve(dev, listener, launch, options).await;
         }
         Network::Node(Node::Discover { seconds }) => {
             json!(sundancer_beacon::discover(&dev, Duration::from_secs(seconds)).await?)
@@ -245,6 +391,55 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         },
         Network::Grant(cmd) => grant(&dev, cmd)?,
+        Network::Snapshot(cmd) => snapshot(&dev, cmd)?,
+        Network::Matrix(MatrixCmd::Status { id }) => json!(Runs::open(dev.home())?.summary(&id)?),
+        Network::Matrix(MatrixCmd::Run {
+            run,
+            mission,
+            params,
+            repeats,
+            max_attempts,
+            expect,
+            targets,
+            routes,
+            concurrency,
+            per_device,
+            priority,
+            into,
+            no_mdns,
+        }) => {
+            let spec = matrix::Spec {
+                run,
+                mission,
+                params,
+                repeats,
+                max_attempts,
+                expect,
+                targets: targets
+                    .into_iter()
+                    .map(|(device, grant)| matrix::Target { device, grant })
+                    .collect(),
+            };
+            let settings = matrix::Settings {
+                concurrency,
+                priority,
+                routes: routes.into_iter().collect(),
+                per_device,
+                no_mdns,
+                into,
+                poll: Duration::from_millis(250),
+            };
+            let summary = matrix::run(&dev, spec, settings).await?;
+            println!("{}", json!(summary));
+            if !summary.complete() {
+                bail!(
+                    "{} of {} samples are not valid; see summary.json",
+                    summary.tasks - summary.valid,
+                    summary.tasks
+                );
+            }
+            return Ok(());
+        }
         Network::Remote(Remote { to, route, action }) => {
             let dial = Dial::from(route);
             if let Command::Wait { attempt, timeout } = action {
@@ -268,12 +463,20 @@ fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {
             peer,
             mission,
             script,
+            snapshot,
+            run,
+            pool,
             interpreter,
             args,
             timeout,
             ttl,
             id,
         } => {
+            let program = match (script, snapshot, run) {
+                (Some(path), None, None) => Program::Script(path),
+                (None, Some(snapshot), Some(run)) => Program::Snapshot { snapshot, run },
+                _ => bail!("give either --script, or --snapshot with --run"),
+            };
             let args = args
                 .iter()
                 .map(|a| ArgRule::parse(a))
@@ -284,7 +487,8 @@ fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {
                     id,
                     peer,
                     mission,
-                    script,
+                    program,
+                    pool,
                     interpreter,
                     args,
                     timeout_secs: timeout,
@@ -305,6 +509,7 @@ async fn remote(session: &Session, action: Command) -> Result<Value> {
             task,
             attempt,
             grant,
+            priority,
             args,
         } => {
             let req = Submit {
@@ -313,6 +518,7 @@ async fn remote(session: &Session, action: Command) -> Result<Value> {
                 attempt_id: attempt,
                 grant_id: grant,
                 args,
+                priority,
             };
             client::submit(session, &req).await?
         }
@@ -397,4 +603,50 @@ async fn wait(
             }
         }
     }
+}
+
+fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
+    let strata = Strata::open(dev.home())?;
+    Ok(match cmd {
+        SnapshotCmd::Create {
+            name,
+            files,
+            externals,
+            versions,
+        } => {
+            let mut versions: std::collections::HashMap<String, String> = versions
+                .into_iter()
+                .map(|(k, v)| (k, v.to_string_lossy().into_owned()))
+                .collect();
+            let mut sources: Vec<Source> = files
+                .into_iter()
+                .map(|(path, from)| Source::Copy { path, from })
+                .collect();
+            for (path, location) in externals {
+                let location = std::path::absolute(location)?;
+                let version = versions.remove(&path);
+                sources.push(Source::External {
+                    path,
+                    location,
+                    version,
+                });
+            }
+            ensure!(
+                versions.is_empty(),
+                "--data-version names an input that is not --external"
+            );
+            json!(strata.create(sources, name.as_deref())?)
+        }
+        SnapshotCmd::Show { key } => json!(strata.get(&key)?),
+        SnapshotCmd::List => json!(
+            strata
+                .list()?
+                .into_iter()
+                .map(
+                    |(s, names)| json!({"id":s.id,"names":names,"entries":s.entries.len(),
+                    "created_ms":s.created_ms})
+                )
+                .collect::<Vec<_>>()
+        ),
+    })
 }

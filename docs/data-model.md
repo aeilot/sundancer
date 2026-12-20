@@ -64,6 +64,13 @@ M2 在同一目录新增两个库，均为 0600 且拒绝符号链接。未知�
 
 批准的脚本复制到 `runtime/scripts/<sha256>`，每个 Attempt 的工作目录和结果目录为 `runtime/attempts/<job>/out`。
 
+M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Attempt 视为已启动。grants 增加 `snapshot`、`run` 和 `pool`；attempts 增加 `priority`、`queued_ms`、`phase`（queued、launched、finished、cancelled、denied、blocked）和物化时的 `inputs`。快照 grant 的 Attempt 在 `runtime/attempts/<job>/work` 物化私有视图。
+
+| 文件 | 表或目录 | 写入规则 |
+| --- | --- | --- |
+| `strata/` | `objects/<sha256>`、`snapshots/<id>.json`、`labels/<name>` | 对象只读且按内容去重。快照 ID 由排序后的条目决定，名称不能改指 |
+| `runtime/runs.db`（控制端） | runs、run_tasks、run_attempts | 矩阵规格与稳定 Task 一次写入。Attempt 先记为 `submitting` 再发送，(run, task, ordinal) 唯一 |
+
 ## Runtime 目标表
 
 | 关系 | 关键字段与约束 |

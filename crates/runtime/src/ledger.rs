@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 use sundancer_beacon::{Device, EndpointId, now_ms};
+use sundancer_strata::{Entry as StrataEntry, Strata};
 
 pub const MAX_SCRIPT: u64 = 16 * 1024 * 1024;
 pub const MAX_ARTIFACTS: usize = 64;
@@ -89,6 +90,11 @@ pub struct Grant {
     pub created_ms: i64,
     pub expires_ms: i64,
     pub revoked_ms: Option<i64>,
+    /// Strata snapshot materialized for each attempt, and the entry to run.
+    pub snapshot: Option<String>,
+    pub run: Option<String>,
+    /// Local admission pool. Pools without a configured limit admit at once.
+    pub pool: String,
 }
 
 impl Grant {
@@ -109,6 +115,9 @@ impl Grant {
             created_ms: row.get("created_ms")?,
             expires_ms: row.get("expires_ms")?,
             revoked_ms: row.get("revoked_ms")?,
+            snapshot: row.get("snapshot")?,
+            run: row.get("run")?,
+            pool: row.get("pool")?,
         })
     }
 
@@ -117,11 +126,20 @@ impl Grant {
     }
 }
 
+/// What a grant runs.
+pub enum Program {
+    /// A single script, copied when approved.
+    Script(PathBuf),
+    /// An entry of a Strata snapshot; the whole snapshot is the input view.
+    Snapshot { snapshot: String, run: String },
+}
+
 pub struct NewGrant {
     pub id: Option<String>,
     pub peer: EndpointId,
     pub mission: String,
-    pub script: PathBuf,
+    pub program: Program,
+    pub pool: Option<String>,
     pub interpreter: Option<PathBuf>,
     pub args: Vec<ArgRule>,
     pub timeout_secs: Option<u64>,
@@ -137,6 +155,9 @@ pub struct Attempt {
     pub args: Vec<String>,
     pub job: String,
     pub collected: bool,
+    pub priority: i64,
+    pub phase: String,
+    pub inputs: Option<String>,
 }
 
 impl Attempt {
@@ -153,6 +174,9 @@ impl Attempt {
             })?,
             job: row.get("job")?,
             collected: row.get("collected")?,
+            priority: row.get("priority")?,
+            phase: row.get("phase")?,
+            inputs: row.get("inputs")?,
         })
     }
 }
@@ -260,20 +284,34 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
-            1 => {}
-            0 => {
-                let tx = db.transaction_with_behavior(Immediate)?;
-                tx.execute_batch(include_str!("ledger.sql"))?;
-                tx.commit()?;
+        if version != 2 {
+            // Another process may have migrated while we waited for the lock.
+            let tx = db.transaction_with_behavior(Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            match version {
+                0 => {
+                    tx.execute_batch(include_str!("ledger.sql"))?;
+                    tx.execute_batch(include_str!("ledger_v2.sql"))?;
+                }
+                1 => tx.execute_batch(include_str!("ledger_v2.sql"))?,
+                2 => {}
+                v => bail!("unsupported runtime database version {v}"),
             }
-            v => bail!("unsupported runtime database version {v}"),
+            tx.commit()?;
         }
         Ok(Self { db, root })
     }
 
     fn script_path(&self, digest: &str) -> PathBuf {
         self.root.join("scripts").join(digest)
+    }
+
+    /// Private, writable view of the grant's snapshot for one attempt.
+    pub fn workdir(&self, job: &str) -> Result<PathBuf> {
+        ensure!(valid_id(job), "invalid job");
+        let dir = self.root.join("attempts").join(job);
+        private_dir(&dir)?;
+        Ok(dir.join("work"))
     }
 
     /// Directory a remote attempt may write results into, and its working directory.
@@ -286,9 +324,11 @@ impl Ledger {
         Ok(out)
     }
 
-    /// Record a grant after copying the approved script. Later edits to the
-    /// original path do not change what this grant runs.
+    /// Record a grant after pinning what it runs: a copied script or a
+    /// snapshot entry. Later edits to the source do not change the grant.
     pub fn grant(&self, dev: &Device, new: NewGrant) -> Result<Grant> {
+        let pool = new.pool.clone().unwrap_or_else(|| "default".into());
+        ensure!(valid_id(&pool), "invalid pool name");
         let id = new
             .id
             .unwrap_or_else(|| format!("g-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
@@ -319,7 +359,69 @@ impl Ledger {
             }
             None => None,
         };
-        let source = new.script.canonicalize().context("read script")?;
+        let (script, digest, snapshot, run) = match new.program {
+            Program::Script(path) => {
+                let (source, digest) = self.copy_script(&path)?;
+                (source, digest, None, None)
+            }
+            Program::Snapshot { snapshot, run } => {
+                let snap = Strata::open(dev.home())?.get(&snapshot)?;
+                let Some(StrataEntry::File { digest, .. }) = snap.entry(&run) else {
+                    bail!("{run} is not a file in snapshot {}", snap.id);
+                };
+                (
+                    format!("{}/{run}", snap.id),
+                    digest.clone(),
+                    Some(snap.id),
+                    Some(run),
+                )
+            }
+        };
+        let now = now_ms();
+        let grant = Grant {
+            id,
+            peer,
+            member_rev,
+            mission: new.mission,
+            interpreter,
+            script,
+            digest,
+            args: new.args,
+            timeout_secs: new.timeout_secs,
+            created_ms: now,
+            expires_ms: now + new.ttl_secs as i64 * 1000,
+            revoked_ms: None,
+            snapshot,
+            run,
+            pool,
+        };
+        let inserted = self.db.execute(
+            "INSERT OR IGNORE INTO grants(id,peer,member_rev,mission,interpreter,script,digest,
+             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![
+                grant.id,
+                grant.peer,
+                grant.member_rev,
+                grant.mission,
+                grant.interpreter,
+                grant.script,
+                grant.digest,
+                serde_json::to_string(&grant.args)?,
+                grant.timeout_secs,
+                grant.created_ms,
+                grant.expires_ms,
+                grant.snapshot,
+                grant.run,
+                grant.pool
+            ],
+        )?;
+        ensure!(inserted == 1, "grant {} already exists", grant.id);
+        Ok(grant)
+    }
+
+    fn copy_script(&self, path: &Path) -> Result<(String, String)> {
+        let source = path.canonicalize().context("read script")?;
         let (digest, _) = digest_reader(open_nofollow(&source)?, MAX_SCRIPT)?;
         let copy = self.script_path(&digest);
         if !copy.try_exists()? {
@@ -343,39 +445,7 @@ impl Ledger {
             );
             fs::rename(&tmp, &copy)?;
         }
-        let now = now_ms();
-        let grant = Grant {
-            id,
-            peer,
-            member_rev,
-            mission: new.mission,
-            interpreter,
-            script: source.display().to_string(),
-            digest,
-            args: new.args,
-            timeout_secs: new.timeout_secs,
-            created_ms: now,
-            expires_ms: now + new.ttl_secs as i64 * 1000,
-            revoked_ms: None,
-        };
-        let inserted = self.db.execute(
-            "INSERT OR IGNORE INTO grants VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL)",
-            params![
-                grant.id,
-                grant.peer,
-                grant.member_rev,
-                grant.mission,
-                grant.interpreter,
-                grant.script,
-                grant.digest,
-                serde_json::to_string(&grant.args)?,
-                grant.timeout_secs,
-                grant.created_ms,
-                grant.expires_ms
-            ],
-        )?;
-        ensure!(inserted == 1, "grant {} already exists", grant.id);
-        Ok(grant)
+        Ok((source.display().to_string(), digest))
     }
 
     pub fn grants(&self) -> Result<Vec<Grant>> {
@@ -429,9 +499,14 @@ impl Ledger {
         Ok(grant)
     }
 
-    /// The exact program to run. The script copy is rechecked on every launch.
-    pub fn argv(&self, grant: &Grant, args: &[String]) -> Result<Vec<String>> {
-        let copy = self.script_path(&grant.digest);
+    /// The exact program to run. The pinned script, or the snapshot entry in
+    /// the attempt's own view, is rechecked against the grant on every launch.
+    pub fn argv(&self, grant: &Grant, args: &[String], work: Option<&Path>) -> Result<Vec<String>> {
+        let copy = match (&grant.run, work) {
+            (Some(run), Some(work)) => work.join(run),
+            (None, _) => self.script_path(&grant.digest),
+            (Some(_), None) => bail!(Refusal("INTEGRITY")),
+        };
         let intact = open_nofollow(&copy)
             .map_err(anyhow::Error::from)
             .and_then(|f| digest_reader(f, MAX_SCRIPT))
@@ -456,6 +531,7 @@ impl Ledger {
 
     /// Persist the attempt before any process starts. Replaying the same
     /// attempt returns the stored record; a changed one is a conflict.
+    #[allow(clippy::too_many_arguments)]
     pub fn accept(
         &mut self,
         peer: &str,
@@ -464,6 +540,7 @@ impl Ledger {
         task: &str,
         grant_id: &str,
         args: &[String],
+        priority: i64,
     ) -> Result<Attempt> {
         let job = Self::job_id(peer, mission, attempt);
         let tx = self.db.transaction_with_behavior(Immediate)?;
@@ -479,12 +556,21 @@ impl Ledger {
                 if found.task != task || found.grant_id != grant_id || found.args != args {
                     bail!(Refusal("CONFLICT"));
                 }
-                found
+                // Priority only orders waiting work; it is not part of identity.
+                if found.phase == "queued" && found.priority != priority {
+                    tx.execute(
+                        "UPDATE attempts SET priority=?2 WHERE job=?1 AND phase='queued'",
+                        params![found.job, priority],
+                    )?;
+                    Attempt { priority, ..found }
+                } else {
+                    found
+                }
             }
             None => {
                 tx.execute(
-                    "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                    "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,
+                     priority,queued_ms,phase) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued')",
                     params![
                         peer,
                         mission,
@@ -493,7 +579,8 @@ impl Ledger {
                         grant_id,
                         serde_json::to_string(args)?,
                         job,
-                        now_ms()
+                        now_ms(),
+                        priority
                     ],
                 )?;
                 Attempt {
@@ -505,6 +592,9 @@ impl Ledger {
                     args: args.to_vec(),
                     job,
                     collected: false,
+                    priority,
+                    phase: "queued".into(),
+                    inputs: None,
                 }
             }
         };
@@ -522,6 +612,47 @@ impl Ledger {
             )
             .optional()?
             .ok_or(Refusal("NOT_FOUND"))?)
+    }
+
+    /// Waiting attempts, highest priority first, then in arrival order.
+    pub fn queued(&self) -> Result<Vec<Attempt>> {
+        let mut stmt = self.db.prepare(
+            "SELECT * FROM attempts WHERE phase='queued' ORDER BY priority DESC, queued_ms, rowid",
+        )?;
+        Ok(stmt
+            .query_map([], Attempt::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn launched(&self) -> Result<Vec<Attempt>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT * FROM attempts WHERE phase='launched'")?;
+        Ok(stmt
+            .query_map([], Attempt::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn grant_by_id(&self, id: &str) -> Result<Grant> {
+        Ok(self
+            .db
+            .query_row("SELECT * FROM grants WHERE id=?1", [id], Grant::from_row)?)
+    }
+
+    /// Move an attempt between phases. Returns false if it was no longer in `from`.
+    pub fn set_phase(&self, job: &str, from: &str, to: &str) -> Result<bool> {
+        Ok(self.db.execute(
+            "UPDATE attempts SET phase=?3 WHERE job=?1 AND phase=?2",
+            params![job, from, to],
+        )? == 1)
+    }
+
+    pub fn set_inputs(&self, job: &str, inputs: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE attempts SET inputs=?2 WHERE job=?1",
+            params![job, inputs],
+        )?;
+        Ok(())
     }
 
     pub fn artifacts(&self, job: &str) -> Result<Vec<Artifact>> {
@@ -655,6 +786,33 @@ mod tests {
         }
         assert!(valid_name("squares-odd.csv"));
         assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn an_m2_database_upgrades_in_place() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        fs::create_dir_all(home.join("runtime"))?;
+        {
+            let db = Connection::open(home.join("runtime/runtime.db"))?;
+            db.execute_batch(include_str!("ledger.sql"))?;
+            let sql = "INSERT INTO grants VALUES ('g1','p',2,'m1',NULL,'/s','".to_owned()
+                + &"a".repeat(64)
+                + "','[]',NULL,1,9999999999999,NULL);
+                 INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms)
+                 VALUES ('p','m1','a1','t','g1','[]','r-x',1);";
+            db.execute_batch(&sql)?;
+        }
+        let ledger = Ledger::open(&home)?;
+        let grant = ledger.grant_by_id("g1")?;
+        assert_eq!((grant.pool.as_str(), grant.snapshot), ("default", None));
+        let a = ledger.attempt("p", "m1", "a1")?;
+        // M2 launched on acceptance, so old attempts are not re-queued.
+        assert_eq!((a.phase.as_str(), a.priority), ("launched", 0));
+        assert!(ledger.queued()?.is_empty());
+        drop(ledger);
+        Ledger::open(&home)?;
+        Ok(())
     }
 
     #[test]

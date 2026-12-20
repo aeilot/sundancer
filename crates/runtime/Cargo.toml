@@ -8,6 +8,7 @@ publish = false
 anyhow = "1"
 sundancer-beacon = { path = "../beacon" }
 sundancer-ignition = { path = "../ignition" }
+sundancer-strata = { path = "../strata" }
 nix = { version = "0.31", features = ["fs", "user"] }
 rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }

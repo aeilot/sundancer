@@ -4,7 +4,9 @@ Sundancer 让自己的设备分工跑实验。目标是在一个对话里安排�
 
 **M1 已可在 macOS 和 Linux 上运行可信的本机脚本。** 关闭终端或重启本地 Worker 后，独立 Supervisor 继续托管作业。监控无需模型、API Key、Docker 或网络服务。
 
-**M2 已能让两台设备分工。** 设备用一次性邀请配对，执行端用户逐个批准脚本、参数范围和期限，控制端提交后可以离开，重连重放不会重复执行，结果按摘要校验后取回。已在 Docker Compose 双节点环境验证，Mac 与 Arch 实机验证尚未完成。Raft、Agent 接入和真实 TUI 仍在[路线图](docs/roadmap.md)中。
+**M2 已能让两台设备分工。** 设备用一次性邀请配对，执行端用户逐个批准脚本、参数范围和期限，控制端提交后可以离开，重连重放不会重复执行，结果按摘要校验后取回。已在 Docker Compose 双节点环境验证，Mac 与 Arch 实机验证尚未完成。
+
+**M3 已能复现实验。** 输入可固定为按内容寻址的快照，大数据只记位置不复制；每个任务得到私有可写副本。执行端按资源池和优先级排队。控制端展开参数矩阵、重试明确失败的样本，中断后续跑不会重复执行。Raft、Agent 接入和真实 TUI 仍在[路线图](docs/roadmap.md)中。
 
 ## 跑一次五秒实验
 
@@ -29,7 +31,7 @@ Native 作业使用本机用户权限，没有系统沙箱。仅运行可信命�
 ## 继续探索
 
 - [Ignition 使用说明](crates/ignition/README.md)介绍本地 Worker、脚本进度、取消、日志轮转和恢复边界。
-- [Runtime 使用说明](crates/runtime/README.md)介绍配对、授权、远程提交、断线恢复和结果下载。`sh dev/m2/demo.sh` 运行 Docker 双节点演示。
+- [Runtime 使用说明](crates/runtime/README.md)介绍配对、授权、远程提交、断线恢复、结果下载、优先级队列和实验矩阵。[Strata 说明](crates/strata/README.md)介绍输入快照。`sh dev/m2/demo.sh` 运行 Docker 双节点演示。
 - [设计文档](docs/README.md)介绍模块分工、数据模型和双机协作方案。
 - `cargo run --locked -- --demo` 打开使用模拟数据的终端原型。按 Tab 展开 Mission Control，连续按两次 Ctrl+C 退出。
 - `cargo test --workspace --locked` 运行本机作业、Worker 重启、双设备协作和终端回归测试。

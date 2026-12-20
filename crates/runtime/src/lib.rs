@@ -4,15 +4,17 @@
 //! of this device recorded, plus arguments inside that grant's range.
 pub mod client;
 mod ledger;
+pub mod matrix;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fmt,
     io::{Seek, SeekFrom},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use sundancer_beacon::{Device, Listener, SendStream, Session, read_request, reply, wire};
@@ -23,7 +25,9 @@ use tokio::{
     time::timeout,
 };
 
-pub use ledger::{ArgRule, Artifact, Grant, Ledger, NewGrant, valid_id, valid_name};
+pub use ledger::{ArgRule, Artifact, Grant, Ledger, NewGrant, Program, valid_id, valid_name};
+pub use sundancer_strata as strata;
+use sundancer_strata::{Strata, Unavailable};
 
 /// A protocol error code. Never carries remote input or local paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +50,7 @@ pub type Launch = Arc<dyn Fn(&Store, &Spec, &[(String, OsString)]) -> Result<Job
 
 const MAX_ARG: usize = 256;
 const IDLE: Duration = Duration::from_secs(60);
+const ADMISSION_TICK: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +60,13 @@ pub struct Submit {
     pub attempt_id: String,
     pub grant_id: String,
     pub args: Vec<String>,
+    /// Orders waiting work on the worker. Never widens a grant.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub priority: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Deserialize)]
@@ -89,19 +101,32 @@ fn ids(values: &[&str]) -> Result<()> {
 }
 
 pub fn terminal(state: &str) -> bool {
-    !matches!(state, "accepted" | "starting" | "running")
+    !matches!(state, "accepted" | "queued" | "starting" | "running")
 }
 
-fn view(record: &ledger::Attempt, job: Option<Job>, artifacts: Option<Vec<Artifact>>) -> Value {
+fn view(
+    record: &ledger::Attempt,
+    state: Option<&str>,
+    job: Option<Job>,
+    artifacts: Option<Vec<Artifact>>,
+) -> Value {
     let mut value = json!({
         "mission_id": record.mission,
         "task_id": record.task,
         "attempt_id": record.attempt,
         "grant_id": record.grant_id,
         "args": record.args,
-        "state": "accepted",
+        "priority": record.priority,
+        "state": state.unwrap_or("accepted"),
         "revision": 0,
     });
+    if let Some(inputs) = record
+        .inputs
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+    {
+        value["inputs"] = inputs;
+    }
     if let Some(job) = job
         && let Ok(Value::Object(fields)) = serde_json::to_value(job)
     {
@@ -118,9 +143,20 @@ fn view(record: &ledger::Attempt, job: Option<Job>, artifacts: Option<Vec<Artifa
     value
 }
 
+/// Node settings that are not part of any grant.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Concurrent attempts per pool. A pool without an entry is unlimited.
+    pub slots: BTreeMap<String, usize>,
+}
+
 struct Context {
     dev: Device,
     launch: Launch,
+    options: Options,
+    // One admission pass at a time, so two requests cannot both take the
+    // last slot of a pool.
+    admission: Mutex<()>,
 }
 
 impl Context {
@@ -144,46 +180,148 @@ impl Context {
         if !grant.admits(&req.args) {
             bail!(Refusal("DENIED"));
         }
-        let argv = ledger.argv(&grant, &req.args)?;
-        let record = ledger.accept(
+        if grant.snapshot.is_none() {
+            ledger.argv(&grant, &req.args, None)?;
+        }
+        ledger.accept(
             peer,
             &req.mission_id,
             &req.attempt_id,
             &req.task_id,
             &req.grant_id,
             &req.args,
+            req.priority,
         )?;
-        let out = ledger.outputs(&record.job)?;
+        drop(ledger);
+        // The attempt is durable. If admission fails now, the periodic pass
+        // retries it; the caller sees `queued` and can keep asking.
+        let _ = self.admit();
+        self.status(
+            peer,
+            AttemptRef {
+                mission_id: req.mission_id,
+                attempt_id: req.attempt_id,
+            },
+            false,
+        )
+    }
+
+    /// Start waiting attempts while their pools have room: highest priority
+    /// first, then arrival order. Authorization is checked again at launch.
+    /// Running attempts are never stopped to make room.
+    fn admit(&self) -> Result<()> {
+        let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let ledger = Ledger::open(self.dev.home())?;
         let store = Store::open(self.dev.home())?;
+        let mut busy: BTreeMap<String, usize> = BTreeMap::new();
+        for a in ledger.launched()? {
+            match store.status(&a.job) {
+                Ok(job) if !job.active() => {
+                    ledger.set_phase(&a.job, "launched", "finished")?;
+                }
+                _ => {
+                    let pool = ledger.grant_by_id(&a.grant_id)?.pool;
+                    *busy.entry(pool).or_default() += 1;
+                }
+            }
+        }
+        for q in ledger.queued()? {
+            let grant = match ledger.authorize(&self.dev, &q.peer, &q.mission, &q.grant_id) {
+                Ok(grant) => grant,
+                Err(e) if e.is::<Refusal>() => {
+                    ledger.set_phase(&q.job, "queued", "denied")?;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let used = busy.get(&grant.pool).copied().unwrap_or(0);
+            if self
+                .options
+                .slots
+                .get(&grant.pool)
+                .is_some_and(|limit| used >= *limit)
+            {
+                continue;
+            }
+            match self.start(&ledger, &store, &q, &grant) {
+                Ok(()) => {
+                    ledger.set_phase(&q.job, "queued", "launched")?;
+                    *busy.entry(grant.pool).or_default() += 1;
+                }
+                Err(e) if e.is::<Unavailable>() || e.is::<Refusal>() => {
+                    let reason = if e.is::<Unavailable>() {
+                        e.to_string()
+                    } else {
+                        "approved program failed its integrity check".into()
+                    };
+                    ledger.set_inputs(&q.job, &json!({"blocked": reason}).to_string())?;
+                    ledger.set_phase(&q.job, "queued", "blocked")?;
+                }
+                // Launch not confirmed: stay queued. Ignition deduplicates the retry.
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn start(
+        &self,
+        ledger: &Ledger,
+        store: &Store,
+        q: &ledger::Attempt,
+        grant: &Grant,
+    ) -> Result<()> {
+        let out = ledger.outputs(&q.job)?;
+        let work = match &grant.snapshot {
+            Some(id) => {
+                let work = ledger.workdir(&q.job)?;
+                if !work.exists() {
+                    let strata = Strata::open(self.dev.home())?;
+                    let inputs = strata.materialize(&strata.get(id)?, &work)?;
+                    ledger.set_inputs(&q.job, &serde_json::to_string(&inputs)?)?;
+                }
+                Some(work)
+            }
+            None => None,
+        };
+        let argv = ledger.argv(grant, &q.args, work.as_deref())?;
+        let cwd = work.clone().unwrap_or_else(|| out.clone());
         let spec = Spec::new(
-            Some(record.job.clone()),
+            Some(q.job.clone()),
             argv.into_iter().map(Into::into).collect(),
             grant.timeout_secs,
         )?
-        .with_cwd(Some(out.clone()))?;
-        let env = [
+        .with_cwd(Some(cwd))?;
+        let mut env = vec![
             ("SUNDANCER_OUTPUT_DIR".to_owned(), out.into_os_string()),
-            (
-                "SUNDANCER_MISSION_ID".to_owned(),
-                record.mission.clone().into(),
-            ),
-            ("SUNDANCER_TASK_ID".to_owned(), record.task.clone().into()),
-            (
-                "SUNDANCER_ATTEMPT_ID".to_owned(),
-                record.attempt.clone().into(),
-            ),
+            ("SUNDANCER_MISSION_ID".to_owned(), q.mission.clone().into()),
+            ("SUNDANCER_TASK_ID".to_owned(), q.task.clone().into()),
+            ("SUNDANCER_ATTEMPT_ID".to_owned(), q.attempt.clone().into()),
         ];
-        // The attempt is already durable. If the supervisor does not confirm,
-        // the caller repeats the same request and Ignition deduplicates it.
-        let job = (self.launch)(&store, &spec, &env).map_err(|_| Refusal("OUTCOME_UNKNOWN"))?;
-        Ok(view(&record, Some(job), None))
+        if let Some(work) = work {
+            env.push(("SUNDANCER_INPUT_DIR".to_owned(), work.into_os_string()));
+        }
+        (self.launch)(store, &spec, &env)?;
+        Ok(())
     }
 
     fn status(&self, peer: &str, req: AttemptRef, cancel: bool) -> Result<Value> {
         ids(&[&req.mission_id, &req.attempt_id])?;
         let mut ledger = Ledger::open(self.dev.home())?;
-        let record = ledger.attempt(peer, &req.mission_id, &req.attempt_id)?;
+        let mut record = ledger.attempt(peer, &req.mission_id, &req.attempt_id)?;
         ledger.authorize(&self.dev, peer, &record.mission, &record.grant_id)?;
+        if cancel
+            && record.phase == "queued"
+            && ledger.set_phase(&record.job, "queued", "cancelled")?
+        {
+            record.phase = "cancelled".into();
+        }
+        match record.phase.as_str() {
+            "queued" | "cancelled" | "denied" | "blocked" => {
+                return Ok(view(&record, Some(&record.phase), None, None));
+            }
+            _ => {}
+        }
         let store = Store::open(self.dev.home())?;
         let job = if cancel {
             store.cancel(&record.job).ok()
@@ -194,7 +332,7 @@ impl Context {
             Some(job) if !job.active() => Some(ledger.collect(&record)?),
             _ => None,
         };
-        Ok(view(&record, job, artifacts))
+        Ok(view(&record, None, job, artifacts))
     }
 
     fn control(&self, peer: &str, method: &str, value: Value) -> Result<Value> {
@@ -206,7 +344,8 @@ impl Context {
                 params::<Empty>(value)?;
                 Ok(
                     json!({"endpoint":self.dev.id().to_string(),"backend":"native",
-                    "sandbox":false,"sampled_ms":sundancer_beacon::now_ms()}),
+                    "sandbox":false,"slots":self.options.slots,
+                    "sampled_ms":sundancer_beacon::now_ms()}),
                 )
             }
             "task.submit" => self.submit(peer, params(value)?),
@@ -242,15 +381,31 @@ impl Context {
     }
 }
 
-pub async fn serve(dev: Device, listener: Listener, launch: Launch) -> Result<()> {
+pub async fn serve(
+    dev: Device,
+    listener: Listener,
+    launch: Launch,
+    options: Options,
+) -> Result<()> {
     let home = dev.home().to_owned();
     // Settle jobs whose supervisor vanished while no node was serving.
     spawn_blocking(move || Store::open(&home)?.reconcile()).await??;
-    let ctx = Arc::new(Context { dev, launch });
+    let ctx = Arc::new(Context {
+        dev,
+        launch,
+        options,
+        admission: Mutex::new(()),
+    });
     let mut active = JoinSet::new();
+    // Jobs end without telling anyone; a cheap local pass frees their slots.
+    let mut tick = tokio::time::interval(ADMISSION_TICK);
     loop {
         tokio::select! {
             Some(_) = active.join_next(), if !active.is_empty() => {}
+            _ = tick.tick() => {
+                let ctx = ctx.clone();
+                let _ = spawn_blocking(move || ctx.admit()).await;
+            }
             incoming = listener.accept(), if active.len() < 64 => {
                 let Some(incoming) = incoming else { break };
                 let ctx = ctx.clone();

@@ -6,13 +6,14 @@ Sundancer 用 Rust 构建轻量的分布式 Agent 执行系统。用户在一个
 
 ## 阅读指南
 
-M1 已支持本机持久执行，M2 已支持两台设备配对、授权和远程执行。无参数或 `--demo` 进入模拟 TUI。`cargo run -- job --help` 查看真实本机作业命令，`cargo run -- worker` 启动仅使用标准输入输出的本地 Worker，`cargo run -- grant --help` 与 `cargo run -- remote --help` 查看双机命令。这些入口只适用于可信程序。Raft、Agent 与调度仍是设计方案。
+M1 已支持本机持久执行，M2 已支持两台设备配对、授权和远程执行，M3 已支持输入快照、本机优先级队列和实验矩阵。无参数或 `--demo` 进入模拟 TUI。`cargo run -- job --help` 查看真实本机作业命令，`cargo run -- worker` 启动仅使用标准输入输出的本地 Worker，`cargo run -- grant --help` 与 `cargo run -- remote --help` 查看双机命令。这些入口只适用于可信程序。Raft、Agent 与调度仍是设计方案。
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 如何试用原型、查看截图和快捷键 | [终端交互](tui.md) |
 | 如何运行真实脚本、上报进度和重启 Worker | [Ignition 使用说明](../crates/ignition/README.md) · [五秒实验](../examples/squares.sh) |
 | 如何配对两台设备、批准脚本并取回结果 | [Runtime 使用说明](../crates/runtime/README.md) · [Docker 双节点演示](../dev/m2/demo.sh) |
+| 如何固定输入、排队和跑参数矩阵 | [Strata 说明](../crates/strata/README.md) · [矩阵与队列](../crates/runtime/README.md#快照排队与实验矩阵m3) |
 | 消息和数据库怎样对应 | [协议规范草案](protocol.md) · [数据模型](data-model.md) |
 | 下一步做什么、如何验收首版 | [MVP 路线图草案](roadmap.md) |
 | 七个 crate 怎么分工 | [工程架构](architecture.md) |

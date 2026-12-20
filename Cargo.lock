@@ -3361,8 +3361,22 @@ dependencies = [
  "sha2 0.10.9",
  "sundancer-beacon",
  "sundancer-ignition",
+ "sundancer-strata",
  "tempfile",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "sundancer-strata"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "nix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "uuid",
 ]
 
