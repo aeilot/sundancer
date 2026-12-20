@@ -1,0 +1,223 @@
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+use std::{env, ffi::OsString, io, path::PathBuf, process::Command};
+use sundancer_ignition::{self as ignition, DEFAULT_LOG_BYTES, Job, Spec, Store};
+
+#[derive(Parser)]
+#[command(
+    name = "sundancer",
+    version,
+    args_conflicts_with_subcommands = true,
+    about = "Persistent jobs and trusted device collaboration"
+)]
+pub struct Cli {
+    /// Start the simulated TUI at 64% progress.
+    #[arg(long)]
+    pub demo: bool,
+    #[command(subcommand)]
+    pub command: Option<Action>,
+}
+
+#[derive(Subcommand)]
+pub enum Action {
+    #[command(flatten)]
+    Network(crate::net::Network),
+    /// Manage real, trusted native processes on this machine.
+    Job(Jobs),
+    /// Serve trusted local JSON Lines requests on stdin/stdout. No network listener.
+    Worker,
+    #[command(hide = true)]
+    Supervise(Start),
+}
+
+#[derive(Args)]
+pub struct Jobs {
+    /// Print machine-readable records. Logs are always raw bytes.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: JobCommand,
+}
+
+#[derive(Subcommand)]
+enum JobCommand {
+    /// Start a trusted foreground program in the background.
+    Start(Start),
+    /// List persistent jobs, newest first.
+    List,
+    /// Inspect a job, its resources and optional application progress.
+    Status { id: String },
+    /// Wait for a terminal record. Interrupting this command leaves the job running.
+    Wait { id: String },
+    /// Print state transitions in revision order.
+    Events { id: String },
+    /// Print retained stdout or stderr, oldest segment first.
+    Logs {
+        id: String,
+        #[arg(long)]
+        stderr: bool,
+        /// Print at most the last N bytes, including across rotations.
+        #[arg(long)]
+        tail_bytes: Option<u64>,
+    },
+    /// Request cancellation of a job's process group.
+    Cancel { id: String },
+}
+
+#[derive(Args)]
+pub struct Start {
+    /// Stable idempotency key. Defaults to a new UUID.
+    #[arg(long)]
+    id: Option<String>,
+    /// Maximum runtime in seconds.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
+    timeout: Option<u64>,
+    /// Bytes per log segment. Two segments per stream, 4096 to 1073741824 bytes each.
+    #[arg(long, default_value_t = DEFAULT_LOG_BYTES)]
+    log_bytes: u64,
+    /// Working directory for the program. Defaults to the current directory.
+    #[arg(long)]
+    cwd: Option<PathBuf>,
+    /// Program and arguments after --. Runs as the local user without a sandbox.
+    #[arg(last = true, required = true, num_args = 1..)]
+    argv: Vec<OsString>,
+}
+
+impl Start {
+    fn spec(self) -> Result<Spec> {
+        let cwd = self.cwd.map(std::path::absolute).transpose()?;
+        Spec::new(self.id, self.argv, self.timeout)?
+            .with_log_bytes(self.log_bytes)?
+            .with_cwd(cwd)
+    }
+}
+
+pub(crate) fn start(store: &Store, spec: Spec) -> Result<Job> {
+    start_with_env(store, &spec, &[])
+}
+
+/// The supervisor and its payload inherit `env`. Environment variables are not
+/// part of the idempotency key.
+pub(crate) fn start_with_env(
+    store: &Store,
+    spec: &Spec,
+    env: &[(String, OsString)],
+) -> Result<Job> {
+    let mut helper = Command::new(env::current_exe()?);
+    helper.arg("supervise").arg(format!("--id={}", spec.id));
+    if let Some(secs) = spec.timeout_secs {
+        helper.arg("--timeout").arg(secs.to_string());
+    }
+    if let Some(dir) = &spec.cwd {
+        helper.arg("--cwd").arg(dir);
+    }
+    helper.arg("--log-bytes").arg(spec.log_bytes.to_string());
+    helper.arg("--").args(&spec.argv);
+    helper.envs(env.iter().map(|(k, v)| (k, v)));
+    ignition::launch(store, spec, helper)
+}
+
+fn show(job: &Job, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string(job)?);
+        return Ok(());
+    }
+    print!("{}  {}  rev={}", job.id, job.state, job.revision);
+    if let Some(pid) = job.pid {
+        print!("  pid={pid}")
+    }
+    if let Some(code) = job.exit_code {
+        print!("  exit={code}")
+    }
+    if let Some(sig) = job.signal {
+        print!("  signal={sig}")
+    }
+    let metrics = &job.metrics;
+    if let Some(ms) = metrics.elapsed_ms {
+        print!("  elapsed={ms}ms");
+    }
+    if let Some(ms) = metrics.cpu_ms {
+        print!("  cpu={ms}ms");
+    }
+    if let Some(bytes) = metrics.rss_bytes {
+        print!("  rss={bytes}B");
+    }
+    if let Some(bytes) = metrics.peak_rss_bytes {
+        print!("  peak_rss={bytes}B");
+    }
+    if let Some(progress) = &metrics.progress {
+        print!("  {progress}");
+    }
+    for (stream, bytes) in [
+        ("stdout", job.stdout_dropped_bytes),
+        ("stderr", job.stderr_dropped_bytes),
+    ] {
+        if let Some(dropped) = bytes.filter(|n| *n > 0) {
+            print!("  {stream}_dropped={dropped}B");
+        }
+    }
+    if let Some(detail) = &job.detail {
+        print!("  {detail}")
+    }
+    println!();
+    Ok(())
+}
+
+fn jobs(store: &Store, Jobs { json, command }: Jobs) -> Result<()> {
+    match command {
+        JobCommand::Start(args) => show(&start(store, args.spec()?)?, json)?,
+        JobCommand::List => {
+            let jobs = store.list()?;
+            if json {
+                println!("{}", serde_json::to_string(&jobs)?);
+            } else {
+                for job in jobs {
+                    show(&job, false)?;
+                }
+            }
+        }
+        JobCommand::Status { id } => show(&store.inspect(&id)?, json)?,
+        JobCommand::Wait { id } => show(&store.wait(&id)?, json)?,
+        JobCommand::Events { id } => {
+            let events = store.events(&id)?;
+            if json {
+                println!("{}", serde_json::to_string(&events)?);
+            } else {
+                for event in events {
+                    println!("{}  {}  rev={}", event.at_ms, event.state, event.revision);
+                }
+            }
+        }
+        JobCommand::Cancel { id } => {
+            let job = store.cancel(&id)?;
+            if job.active() && !json {
+                println!("{id}  cancellation requested")
+            } else {
+                show(&job, json)?;
+            }
+        }
+        JobCommand::Logs {
+            id,
+            stderr,
+            tail_bytes,
+        } => {
+            store.log_tail(&id, stderr, tail_bytes, io::stdout().lock())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn execute(action: Action) -> Result<()> {
+    let home = match env::var_os("SUNDANCER_HOME") {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(env::var_os("HOME").context("set HOME or SUNDANCER_HOME")?)
+            .join(".sundancer"),
+    };
+    let store = Store::open(&home)?;
+    match action {
+        Action::Network(action) => crate::net::execute(&home, action),
+        Action::Supervise(start) => ignition::supervise(&store, &start.spec()?),
+        Action::Worker => crate::worker::serve(&store, io::stdin().lock(), io::stdout().lock()),
+        Action::Job(args) => jobs(&store, args),
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "sundancer-runtime"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+sundancer-beacon = { path = "../beacon" }
+sundancer-ignition = { path = "../ignition" }
+nix = { version = "0.31", features = ["fs", "user"] }
+rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

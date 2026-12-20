@@ -1,0 +1,28 @@
+# Two workers on an isolated LAN. No published ports, credentials or Docker socket.
+x-worker: &worker
+  image: ${SUNDANCER_TEST_IMAGE:-alpine:3.23}
+  init: true
+  read_only: true
+  user: "10001:10001"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment:
+    SUNDANCER_HOME: /tmp/node
+    HOME: /tmp
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,mode=1777
+  volumes:
+    - ../../examples:/examples:ro
+    - ${SUNDANCER_BIN:-../../target/aarch64-unknown-linux-musl/debug/sundancer}:/usr/local/bin/sundancer:ro
+  command: ["sleep", "86400"]
+  networks: [lab]
+services:
+  mac:
+    <<: *worker
+    hostname: mac
+  arch:
+    <<: *worker
+    hostname: arch
+networks:
+  lab:
+    internal: true

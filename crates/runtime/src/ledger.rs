@@ -1,0 +1,673 @@
+//! Local authorization records. Only the user of this device writes grants;
+//! a remote request can reference a grant but never widen it.
+use crate::Refusal;
+use anyhow::{Context, Result, bail, ensure};
+use nix::libc;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior::Immediate, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use sundancer_beacon::{Device, EndpointId, now_ms};
+
+pub const MAX_SCRIPT: u64 = 16 * 1024 * 1024;
+pub const MAX_ARTIFACTS: usize = 64;
+pub const MAX_TTL: u64 = 30 * 24 * 3600;
+const MAX_CHOICES: usize = 64;
+const MAX_ARGS: usize = 32;
+
+/// One positional argument a remote device may choose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ArgRule {
+    Choice(Vec<String>),
+    Range(i64, i64),
+}
+
+impl ArgRule {
+    /// `a,b,c` lists exact values. `1..5` is an inclusive integer range.
+    pub fn parse(text: &str) -> Result<Self> {
+        if let Some((lo, hi)) = text.split_once("..")
+            && let (Ok(lo), Ok(hi)) = (lo.parse::<i64>(), hi.parse::<i64>())
+        {
+            ensure!(lo <= hi, "empty range {text}");
+            return Ok(Self::Range(lo, hi));
+        }
+        let values: Vec<String> = text.split(',').map(str::to_owned).collect();
+        let rule = Self::Choice(values);
+        rule.validate()?;
+        Ok(rule)
+    }
+
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Range(lo, hi) => ensure!(lo <= hi, "empty range"),
+            Self::Choice(values) => {
+                ensure!(
+                    (1..=MAX_CHOICES).contains(&values.len()),
+                    "a choice needs 1 to {MAX_CHOICES} values"
+                );
+                for (i, value) in values.iter().enumerate() {
+                    ensure!(
+                        (1..=256).contains(&value.len()) && !value.contains('\0'),
+                        "invalid choice value"
+                    );
+                    ensure!(!values[..i].contains(value), "duplicate choice {value}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn admits(&self, value: &str) -> bool {
+        match self {
+            Self::Choice(values) => values.iter().any(|v| v == value),
+            // Canonical decimal only, so "05" and "+5" cannot alias "5".
+            Self::Range(lo, hi) => value
+                .parse::<i64>()
+                .is_ok_and(|n| (lo..=hi).contains(&&n) && n.to_string() == value),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Grant {
+    pub id: String,
+    pub peer: String,
+    pub member_rev: u64,
+    pub mission: String,
+    pub interpreter: Option<String>,
+    pub script: String,
+    pub digest: String,
+    pub args: Vec<ArgRule>,
+    pub timeout_secs: Option<u64>,
+    pub created_ms: i64,
+    pub expires_ms: i64,
+    pub revoked_ms: Option<i64>,
+}
+
+impl Grant {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let args: String = row.get("args")?;
+        Ok(Self {
+            id: row.get("id")?,
+            peer: row.get("peer")?,
+            member_rev: row.get("member_rev")?,
+            mission: row.get("mission")?,
+            interpreter: row.get("interpreter")?,
+            script: row.get("script")?,
+            digest: row.get("digest")?,
+            args: serde_json::from_str(&args).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })?,
+            timeout_secs: row.get("timeout_secs")?,
+            created_ms: row.get("created_ms")?,
+            expires_ms: row.get("expires_ms")?,
+            revoked_ms: row.get("revoked_ms")?,
+        })
+    }
+
+    pub fn admits(&self, args: &[String]) -> bool {
+        args.len() == self.args.len() && self.args.iter().zip(args).all(|(r, a)| r.admits(a))
+    }
+}
+
+pub struct NewGrant {
+    pub id: Option<String>,
+    pub peer: EndpointId,
+    pub mission: String,
+    pub script: PathBuf,
+    pub interpreter: Option<PathBuf>,
+    pub args: Vec<ArgRule>,
+    pub timeout_secs: Option<u64>,
+    pub ttl_secs: u64,
+}
+
+pub struct Attempt {
+    pub peer: String,
+    pub mission: String,
+    pub attempt: String,
+    pub task: String,
+    pub grant_id: String,
+    pub args: Vec<String>,
+    pub job: String,
+    pub collected: bool,
+}
+
+impl Attempt {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let args: String = row.get("args")?;
+        Ok(Self {
+            peer: row.get("peer")?,
+            mission: row.get("mission")?,
+            attempt: row.get("attempt")?,
+            task: row.get("task")?,
+            grant_id: row.get("grant_id")?,
+            args: serde_json::from_str(&args).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })?,
+            job: row.get("job")?,
+            collected: row.get("collected")?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Artifact {
+    pub artifact_id: String,
+    pub name: String,
+    pub size: u64,
+    pub digest: String,
+}
+
+/// Opaque identifiers: 1 to 64 ASCII letters, digits, `_` or `-`.
+pub fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Result file names are reproduced on the receiving device. Keep them flat.
+pub fn valid_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn hex(bytes: impl AsRef<[u8]>) -> String {
+    bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn private_dir(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_dir() && meta.uid() == nix::unistd::Uid::effective().as_raw(),
+        "expected a private directory: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn open_nofollow(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+fn digest_reader(mut reader: impl Read, limit: u64) -> Result<(String, u64)> {
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        ensure!(total <= limit, "file exceeds {limit} bytes");
+        hash.update(&buf[..n]);
+    }
+    Ok((hex(hash.finalize()), total))
+}
+
+pub struct Ledger {
+    db: Connection,
+    root: PathBuf,
+}
+
+impl Ledger {
+    pub fn open(home: &Path) -> Result<Self> {
+        let root = home.join("runtime");
+        private_dir(&root)?;
+        private_dir(&root.join("scripts"))?;
+        private_dir(&root.join("attempts"))?;
+        let path = root.join("runtime.db");
+        if !path.try_exists()? {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)?;
+        }
+        ensure!(fs::symlink_metadata(&path)?.is_file(), "invalid runtime.db");
+        let mut db = Connection::open_with_flags(
+            &path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match version {
+            1 => {}
+            0 => {
+                let tx = db.transaction_with_behavior(Immediate)?;
+                tx.execute_batch(include_str!("ledger.sql"))?;
+                tx.commit()?;
+            }
+            v => bail!("unsupported runtime database version {v}"),
+        }
+        Ok(Self { db, root })
+    }
+
+    fn script_path(&self, digest: &str) -> PathBuf {
+        self.root.join("scripts").join(digest)
+    }
+
+    /// Directory a remote attempt may write results into, and its working directory.
+    pub fn outputs(&self, job: &str) -> Result<PathBuf> {
+        ensure!(valid_id(job), "invalid job");
+        let dir = self.root.join("attempts").join(job);
+        private_dir(&dir)?;
+        let out = dir.join("out");
+        private_dir(&out)?;
+        Ok(out)
+    }
+
+    /// Record a grant after copying the approved script. Later edits to the
+    /// original path do not change what this grant runs.
+    pub fn grant(&self, dev: &Device, new: NewGrant) -> Result<Grant> {
+        let id = new
+            .id
+            .unwrap_or_else(|| format!("g-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
+        ensure!(valid_id(&id), "invalid grant id");
+        ensure!(valid_id(&new.mission), "invalid mission id");
+        ensure!(
+            (1..=MAX_TTL).contains(&new.ttl_secs),
+            "grant duration must be 1 to {MAX_TTL} seconds"
+        );
+        ensure!(new.timeout_secs != Some(0), "timeout must be positive");
+        ensure!(new.args.len() <= MAX_ARGS, "too many arguments");
+        for rule in &new.args {
+            rule.validate()?;
+        }
+        ensure!(new.peer != dev.id(), "a grant names another device");
+        let peer = new.peer.to_string();
+        let member_rev = dev
+            .member(&peer)
+            .context("the device must join this fleet before it can be granted work")?;
+        let interpreter = match &new.interpreter {
+            Some(path) => {
+                ensure!(path.is_absolute(), "interpreter must be an absolute path");
+                Some(
+                    path.to_str()
+                        .context("interpreter path must be UTF-8")?
+                        .to_owned(),
+                )
+            }
+            None => None,
+        };
+        let source = new.script.canonicalize().context("read script")?;
+        let (digest, _) = digest_reader(open_nofollow(&source)?, MAX_SCRIPT)?;
+        let copy = self.script_path(&digest);
+        if !copy.try_exists()? {
+            let tmp = self.root.join("scripts").join(format!(".{digest}.tmp"));
+            let _ = fs::remove_file(&tmp);
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&tmp)?;
+            io::copy(&mut open_nofollow(&source)?, &mut out)?;
+            out.sync_all()?;
+            drop(out);
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o500))?;
+            // Recheck the copy, not the source, which might have changed meanwhile.
+            let (copied, _) = digest_reader(open_nofollow(&tmp)?, MAX_SCRIPT)?;
+            ensure!(
+                copied == digest,
+                "script changed while it was being approved"
+            );
+            fs::rename(&tmp, &copy)?;
+        }
+        let now = now_ms();
+        let grant = Grant {
+            id,
+            peer,
+            member_rev,
+            mission: new.mission,
+            interpreter,
+            script: source.display().to_string(),
+            digest,
+            args: new.args,
+            timeout_secs: new.timeout_secs,
+            created_ms: now,
+            expires_ms: now + new.ttl_secs as i64 * 1000,
+            revoked_ms: None,
+        };
+        let inserted = self.db.execute(
+            "INSERT OR IGNORE INTO grants VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL)",
+            params![
+                grant.id,
+                grant.peer,
+                grant.member_rev,
+                grant.mission,
+                grant.interpreter,
+                grant.script,
+                grant.digest,
+                serde_json::to_string(&grant.args)?,
+                grant.timeout_secs,
+                grant.created_ms,
+                grant.expires_ms
+            ],
+        )?;
+        ensure!(inserted == 1, "grant {} already exists", grant.id);
+        Ok(grant)
+    }
+
+    pub fn grants(&self) -> Result<Vec<Grant>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT * FROM grants ORDER BY created_ms, id")?;
+        Ok(stmt
+            .query_map([], Grant::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn revoke(&self, id: &str) -> Result<Grant> {
+        self.db.execute(
+            "UPDATE grants SET revoked_ms=?2 WHERE id=?1 AND revoked_ms IS NULL",
+            params![id, now_ms()],
+        )?;
+        self.db
+            .query_row("SELECT * FROM grants WHERE id=?1", [id], Grant::from_row)
+            .optional()?
+            .context("grant not found")
+    }
+
+    /// Every remote operation passes through here: the authenticated peer, the
+    /// signed roster, and a live local grant for this mission must all agree.
+    pub fn authorize(
+        &self,
+        dev: &Device,
+        peer: &str,
+        mission: &str,
+        grant_id: &str,
+    ) -> Result<Grant> {
+        let grant = self
+            .db
+            .query_row(
+                "SELECT * FROM grants WHERE id=?1",
+                [grant_id],
+                Grant::from_row,
+            )
+            .optional()?
+            .ok_or(Refusal("DENIED"))?;
+        if grant.peer != peer || grant.mission != mission || grant.revoked_ms.is_some() {
+            bail!(Refusal("DENIED"));
+        }
+        // Rejoining after removal yields a new join revision and voids old grants.
+        if dev.member(peer).ok() != Some(grant.member_rev) {
+            bail!(Refusal("DENIED"));
+        }
+        if grant.expires_ms <= now_ms() {
+            bail!(Refusal("EXPIRED"));
+        }
+        Ok(grant)
+    }
+
+    /// The exact program to run. The script copy is rechecked on every launch.
+    pub fn argv(&self, grant: &Grant, args: &[String]) -> Result<Vec<String>> {
+        let copy = self.script_path(&grant.digest);
+        let intact = open_nofollow(&copy)
+            .map_err(anyhow::Error::from)
+            .and_then(|f| digest_reader(f, MAX_SCRIPT))
+            .is_ok_and(|(d, _)| d == grant.digest);
+        if !intact {
+            bail!(Refusal("INTEGRITY"));
+        }
+        let mut argv: Vec<String> = grant.interpreter.iter().cloned().collect();
+        argv.push(copy.to_str().context("non UTF-8 home")?.to_owned());
+        argv.extend(args.iter().cloned());
+        Ok(argv)
+    }
+
+    pub fn job_id(peer: &str, mission: &str, attempt: &str) -> String {
+        let mut hash = Sha256::new();
+        for part in ["sundancer/attempt/1", peer, mission, attempt] {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part.as_bytes());
+        }
+        format!("r-{}", &hex(hash.finalize())[..40])
+    }
+
+    /// Persist the attempt before any process starts. Replaying the same
+    /// attempt returns the stored record; a changed one is a conflict.
+    pub fn accept(
+        &mut self,
+        peer: &str,
+        mission: &str,
+        attempt: &str,
+        task: &str,
+        grant_id: &str,
+        args: &[String],
+    ) -> Result<Attempt> {
+        let job = Self::job_id(peer, mission, attempt);
+        let tx = self.db.transaction_with_behavior(Immediate)?;
+        let existing = tx
+            .query_row(
+                "SELECT * FROM attempts WHERE peer=?1 AND mission=?2 AND attempt=?3",
+                params![peer, mission, attempt],
+                Attempt::from_row,
+            )
+            .optional()?;
+        let record = match existing {
+            Some(found) => {
+                if found.task != task || found.grant_id != grant_id || found.args != args {
+                    bail!(Refusal("CONFLICT"));
+                }
+                found
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                    params![
+                        peer,
+                        mission,
+                        attempt,
+                        task,
+                        grant_id,
+                        serde_json::to_string(args)?,
+                        job,
+                        now_ms()
+                    ],
+                )?;
+                Attempt {
+                    peer: peer.into(),
+                    mission: mission.into(),
+                    attempt: attempt.into(),
+                    task: task.into(),
+                    grant_id: grant_id.into(),
+                    args: args.to_vec(),
+                    job,
+                    collected: false,
+                }
+            }
+        };
+        tx.commit()?;
+        Ok(record)
+    }
+
+    pub fn attempt(&self, peer: &str, mission: &str, attempt: &str) -> Result<Attempt> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT * FROM attempts WHERE peer=?1 AND mission=?2 AND attempt=?3",
+                params![peer, mission, attempt],
+                Attempt::from_row,
+            )
+            .optional()?
+            .ok_or(Refusal("NOT_FOUND"))?)
+    }
+
+    pub fn artifacts(&self, job: &str) -> Result<Vec<Artifact>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id,name,size,digest FROM artifacts WHERE job=?1 ORDER BY name")?;
+        Ok(stmt
+            .query_map([job], |r| {
+                Ok(Artifact {
+                    artifact_id: r.get(0)?,
+                    name: r.get(1)?,
+                    size: r.get(2)?,
+                    digest: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Index result files once the job has ended. Only flat, regular files
+    /// with portable names are offered; anything else stays on this device.
+    pub fn collect(&mut self, record: &Attempt) -> Result<Vec<Artifact>> {
+        if record.collected {
+            return self.artifacts(&record.job);
+        }
+        let out = self.outputs(&record.job)?;
+        let mut found = Vec::new();
+        let mut names: Vec<_> = fs::read_dir(&out)?
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| valid_name(n))
+            .collect();
+        names.sort();
+        for name in names.into_iter().take(MAX_ARTIFACTS) {
+            let path = out.join(&name);
+            let Ok(file) = open_nofollow(&path) else {
+                continue;
+            };
+            let (digest, size) = digest_reader(file, u64::MAX)?;
+            let mut hash = Sha256::new();
+            hash.update(record.job.as_bytes());
+            hash.update([0]);
+            hash.update(name.as_bytes());
+            found.push(Artifact {
+                artifact_id: format!("f-{}", &hex(hash.finalize())[..32]),
+                name,
+                size,
+                digest,
+            });
+        }
+        let tx = self.db.transaction_with_behavior(Immediate)?;
+        let collected: bool = tx.query_row(
+            "SELECT collected FROM attempts WHERE job=?1",
+            [&record.job],
+            |r| r.get(0),
+        )?;
+        if !collected {
+            for a in &found {
+                tx.execute(
+                    "INSERT INTO artifacts VALUES (?1,?2,?3,?4,?5)",
+                    params![a.artifact_id, record.job, a.name, a.size, a.digest],
+                )?;
+            }
+            tx.execute(
+                "UPDATE attempts SET collected=1 WHERE job=?1",
+                [&record.job],
+            )?;
+        }
+        tx.commit()?;
+        self.artifacts(&record.job)
+    }
+
+    /// Locate a recorded artifact and the attempt that owns it.
+    pub fn artifact(&self, artifact_id: &str) -> Result<(Artifact, Attempt, PathBuf)> {
+        let (job, artifact) = self
+            .db
+            .query_row(
+                "SELECT job,id,name,size,digest FROM artifacts WHERE id=?1",
+                [artifact_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        Artifact {
+                            artifact_id: r.get(1)?,
+                            name: r.get(2)?,
+                            size: r.get(3)?,
+                            digest: r.get(4)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Refusal("NOT_FOUND"))?;
+        let record = self.db.query_row(
+            "SELECT * FROM attempts WHERE job=?1",
+            [&job],
+            Attempt::from_row,
+        )?;
+        let path = self.outputs(&job)?.join(&artifact.name);
+        Ok((artifact, record, path))
+    }
+
+    pub fn open_artifact(path: &Path) -> io::Result<File> {
+        open_nofollow(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argument_rules_are_exact() -> Result<()> {
+        let choice = ArgRule::parse("odd,even")?;
+        assert!(choice.admits("odd") && choice.admits("even"));
+        assert!(!choice.admits("odd ") && !choice.admits("") && !choice.admits("--odd"));
+        let range = ArgRule::parse("1..5")?;
+        assert!(range.admits("1") && range.admits("5"));
+        for bad in ["0", "6", "05", "+3", " 3", "3.0", "-0"] {
+            assert!(!range.admits(bad), "{bad}");
+        }
+        assert!(ArgRule::parse("5..1").is_err());
+        assert!(ArgRule::parse("a,a").is_err());
+        assert!(ArgRule::parse("a,,b").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn names_and_ids_cannot_escape() {
+        for bad in ["", ".hidden", "../x", "a/b", "a b", "é", &"x".repeat(129)] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+        assert!(valid_name("squares-odd.csv"));
+        assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn job_ids_are_scoped_to_peer_and_mission() {
+        let a = Ledger::job_id("p", "m1", "a1");
+        assert_eq!(a, Ledger::job_id("p", "m1", "a1"));
+        assert_ne!(a, Ledger::job_id("q", "m1", "a1"));
+        assert_ne!(a, Ledger::job_id("p", "m2", "a1"));
+        // Length prefixes keep ("ab","c") distinct from ("a","bc").
+        assert_ne!(
+            Ledger::job_id("ab", "c", "x"),
+            Ledger::job_id("a", "bc", "x")
+        );
+        assert!(valid_id(&a));
+    }
+}

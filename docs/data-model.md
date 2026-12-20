@@ -1,0 +1,87 @@
+# Data Model · 数据模型与持久化
+
+每台设备维护本地 SQLite 状态。M1 只落地 Ignition 作业与事件。其余为后续 Runtime、Beacon、Pilot、Strata 的逻辑模型，表名与索引可随实现调整。网络映射见[协议草案](protocol.md)。
+
+## 标识和所有权
+
+```mermaid
+erDiagram
+    WORKSPACE ||--o{ MISSION : contains
+    WORKSPACE ||--o{ WORKFLOW : saves
+    MISSION ||--|{ TASK : owns
+    TASK ||--o{ ATTEMPT : retries
+    ATTEMPT ||--o| JOB : launches
+    JOB ||--|{ JOB_EVENT : records
+    ATTEMPT ||--o{ ARTIFACT : produces
+    MISSION ||--o{ GRANT : authorizes
+    NODE ||--o{ GRANT : receives
+```
+
+Workflow 是模板，复跑创建新 Mission。每个 Mission 指向同一 Mission 内唯一根 Task。父子关系表达分工，依赖表表达执行顺序，提交计划前拒绝循环和跨 Mission 边。矩阵的每组参数及重复序号对应稳定 Task。重试追加 Attempt，不覆盖历史。只有本机进程类型的 Attempt 需要 Job，Ignition 不依赖这些领域对象。
+
+## M1 作业库
+
+默认目录为 `~/.sundancer`，测试可用 `SUNDANCER_HOME` 指定独立目录。目录由当前用户独占，权限为 0700。数据库为 `state.db`，建表以 [Ignition SQL](../crates/ignition/src/schema.sql) 为准。当前版本为 2，首次打开旧库时在写事务中[升级 v1](../crates/ignition/src/migrate_v1.sql)，保留原有状态和事件。未知版本拒绝打开。时间戳为 Unix 毫秒，未知值为 NULL。每个独立目录构成一个本机去重范围。
+
+| 表 | 标识与索引 | 写入规则 |
+| --- | --- | --- |
+| jobs | id 主键，按创建时间列出，未完成记录单独索引 | 命令参数、当前目录、超时和日志分段策略的指纹用于识别冲突。只存指纹，不保存完整参数和环境变量。PID 用于诊断与运行时采样 |
+| job_events | (job_id, revision) 主键，外键指向 jobs | 初始登记和每次状态变化各一条。更新当前状态、递增版本和写入事件必须在同一 SQLite 事务内完成 |
+
+输入标识限定为 1 至 64 个 ASCII 字母、数字、下划线或连字符。CLI 可以省略并自动生成，Worker 提交必须指定。相同 ID 和指纹返回已有作业，参数冲突拒绝。显式重跑使用新 ID。指纹不覆盖环境变量或脚本内容，不能替代 Strata 的输入版本校验。使用默认日志分段策略的提交保留 v1 指纹规则。
+
+### 运行时观测与文件
+
+- `jobs/<key>/` 的目录键在每个大写字母前插入 `~`，以便在大小写不敏感的卷上区分不同 ID。`supervisor.lock` 由独立 Supervisor 持有。`cancel` 保留本机取消意图，`wake.fifo` 只负责唤醒。
+- `stdout.log` 和 `stderr.log` 各保留当前分段与上一个 `.log.1` 分段，默认每段 8 MiB。`logs.lock` 在轮转与打开读取快照时协调文件名变更。终态记录 `stdout_dropped_bytes` 和 `stderr_dropped_bytes`，分别表示两路因轮转删除的字节数。日志写入失败或管道未及时关闭时在 `detail` 中提示。
+- 运行中查询按需读取主进程的 CPU 时间、当前 RSS 与 `progress.json`，不追加心跳事件。结束时写入 `elapsed_ms`、`cpu_ms`、`peak_rss_bytes` 和 `progress_json`。这些可选字段和退出证据在同一次状态更新中提交。脚本自报进度不会改变状态或触发重试。格式与限制见[脚本进度说明](../crates/ignition/README.md#脚本如何报告进度)。
+- 日志和自报进度可能含敏感数据，默认只保存在本机。程序应将需要完整保留的产物另存为文件。
+
+### 作业状态机
+
+| 当前状态 | 允许的下一步 | 证据 |
+| --- | --- | --- |
+| starting | running、failed、unknown | Supervisor 已取得独占锁并登记。尚未确认子进程启动 |
+| running | succeeded、failed、cancelled、timed_out、unknown | 子进程已启动，Supervisor 负责等待退出 |
+| succeeded、failed | 无 | 退出码、终止信号或启动失败原因 |
+| cancelled、timed_out | 无 | Supervisor 执行终止并回收主进程。取消请求本身不等于已结束 |
+| unknown | M1 保留记录，等待人工核对 | 存在未终结的记录但已能取得 Supervisor 独占锁。进程可能仍存活 |
+
+文件锁由 Supervisor 持有。读取旧状态时需在取得锁后重新核对，不能仅凭过时 PID 发信号。启动命令与 SQLite 事务无法原子提交，崩溃后优先保留不确定性。失联与本机 unknown 分开表示。进程退出与业务验收也分开表示，退出码 0 不能证明结果文件正确。
+
+子进程退出后若 SQLite 返回 `SQLITE_BUSY`，Supervisor 保留作业锁、退出证据和原时间戳，等待写锁释放后只重试终态写入。此时查询可能暂时看到旧状态，`job wait` 会等到 Supervisor 释放作业锁。若写入永久失败或 Supervisor 在提交前被强杀，下一次核对保留 `unknown`。
+
+## M2 设备与授权库
+
+M2 在同一目录新增两个库，均为 0600 且拒绝符号链接。未知的更高版本拒绝打开。
+
+| 文件 | 表 | 写入规则 |
+| --- | --- | --- |
+| `beacon.db` | identity、invitations、routes | 节点私钥与 Fleet 所有者签名的完整名册。邀请只存凭据的 SHA-256，消费与名册更新同一事务。路由只是寻址提示，不作为身份证明 |
+| `runtime/runtime.db` | grants | 执行端用户写入。绑定对端 EndpointId、其加入名册时的版本、Mission、脚本副本摘要、逐位置参数规则、超时和期限。撤销只写时间，不删除记录 |
+| | attempts | (对端, Mission, attempt_id) 主键，保存任务、grant、参数和派生的作业 ID。先持久化再启动作业，同键改换内容返回 CONFLICT |
+| | artifacts | 作业结束后登记的结果文件名、长度和摘要，与 attempts 的 `collected` 标记同事务写入 |
+
+批准的脚本复制到 `runtime/scripts/<sha256>`，每个 Attempt 的工作目录和结果目录为 `runtime/attempts/<job>/out`。
+
+## Runtime 目标表
+
+| 关系 | 关键字段与约束 |
+| --- | --- |
+| fleets、nodes、members | fleet_id、node_id 联合唯一，节点身份与地址分开更新，保存成员版本、撤销状态 |
+| workspaces、workflows | workspace_id 与可选资源映射，(workflow_id, revision) 对应不可变流程定义 |
+| missions、plans | mission_id、workspace_id、root_task_id、plan_rev、可选工作流版本、预算、验收条件、状态。按工作区和状态索引 |
+| grants | grant_id、mission_id、node_id、动作、资源、输入版本、预算和有效期。复跑重新匹配权限 |
+| tasks、dependencies | task_id、mission_id、parent_id、矩阵键、优先级、状态。依赖边唯一且无自环，按 Mission 和就绪优先级索引 |
+| attempts | attempt_id、task_id、ordinal、node_id、assignment_index、grant_id、spec_id、可选 job_id。唯一 (task_id, ordinal) 与 (node_id, job_id) |
+| artifacts、snapshots | 产物归属 Attempt，记录内容标识、长度、位置与验证状态。快照以版本引用文件，回收前核对所有引用 |
+| sessions、usage | 按适配器、会话与原生事件标识去重。累计量只记增量。外部用量无法归属时允许 Attempt 为空 |
+| quota_windows | 共享额度池、服务商限制标识、窗口和观测时间。未知与零分开记录 |
+| events、cursors | (mission_id, source_id, seq) 唯一。每个消费者单独保存已提交游标 |
+| raft_state | 每个投票组独立维护任期、投票、日志、快照和应用位置。具体存储交给选定的 Raft 实现 |
+
+## 一致性与迁移
+
+- 调度权、分派、授权和预算预留经过 [Raft 提交](state.md)。应用命令时同事务写入业务状态、事件与应用位置。作业日志与进度异步同步。
+- 接单后以稳定 Attempt 标识关联本机作业，超时重发查询原记录。重复结果只能产生一份有效样本。已提交的取消意图与 Worker 确认的终态分别保存。
+- 本地数据库按组件记录模式版本，启动时拒绝不认识的更高版本。变更在事务内迁移，迁移失败不能清空用户记录。业务事件的清理不得破坏 Raft 恢复所需的数据。
