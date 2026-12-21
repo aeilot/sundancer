@@ -1,6 +1,16 @@
 # Pilot 与 Master Agent
 
-> **M5 已实现：** Claude Code 与 Codex exec 适配器、额度耗尽时交接分析、`sundancer mcp` 入口，见 [Pilot 说明](../crates/pilot/README.md)。按阶段恢复会话尚未实现，目前每次分析都新建会话。
+## 已交付的入口
+
+- 在 `sundancer` 中输入目标，确认是否允许模型读取目标与已授权的程序目录。规划默认使用本机 Codex 或 Claude Code。显式输入 `@arch/claude @mission-ffn` 和目标，可选其他设备上的规划者。模型只能选择目录中的程序并填写矩阵字段。Runtime 再做范围校验，独立展示启动计划。
+- 在 Arch 上用 `sundancer agent allow --peer "$MAC" --mission ffn --agent claude --scope plan --calls 1` 授予一次规划调用。`analysis` 为默认用途，规划另行计次。模型只看到目标和该 Mission 的程序昵称、平台、参数范围与输出名，不能看到原始结果。参数内容可能敏感，需先核实可以分享。
+- `/draft sh` 与 `/draft python` 使用本机 CLI 生成脚本草稿。按[终端操作](tui.md#从目标生成脚本)审阅源码、另行授权。草稿不自动运行，也不能从模型返回的字段创建授权。与规划和分析一样，每次调用按可用的 CLI 事件记录用量。
+- `/run` 和保存模板的复跑完全由程序完成。脚本监控、排队、重试、断点续传、核验和生成对比报告均不调用模型。
+- `/analyze @codex @arch/claude 比较批次吞吐量` 可以把一次分析交给另一端已登录的 CLI。远端先在本机按请求设备、Mission、Agent、有效期和调用次数执行 `agent allow`。远端只接收问题、汇总和必要的状态，无法从请求里指定执行命令或访问本地原始文件。授权不会自动延长。
+- 收据在启动前登记。响应丢失时只查询原收据。状态不明时停止自动交接，保留请求 ID 供 `sundancer agent result --from ID --id RECEIPT` 核实。每次决策使用独立会话，按阶段恢复会话属于后续设计。
+- `sundancer mcp` 可在已打开的 Agent 中查询状态、读取结果摘要或启动已授权的矩阵和模板。操作示例与账户边界见 [Pilot 说明](../crates/pilot/README.md)。
+
+## 角色与扩展设计
 
 Master 是 Mission 在某个阶段需要的决策角色。Pilot 负责与设备上的官方 CLI 交互。Runtime 保存计划、执行记录和预算，即使原会话退出也能继续工作。
 

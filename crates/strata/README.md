@@ -1,18 +1,47 @@
-# Strata · 输入快照
+# Strata
 
-Strata 是独立的 Rust 库，记录一次实验用到的输入版本。它不依赖网络、模型或 Runtime，设计见[虚拟文件系统与快照](../../docs/vfs.md)。
+Strata is the Rust library for reproducible experiment inputs. It stores scripts and configuration by SHA-256, creates a private writable view for each attempt, and keeps external data in place. It has no network dependency. Runtime manages sharing and permissions.
 
-- **小文件按内容固定。** 脚本和配置以 SHA-256 存进 `strata/objects/<digest>`，相同内容只存一份。写入用 `fs::copy`，在 APFS 和支持 reflink 的 Linux 文件系统上是写时复制克隆。快照创建后修改源文件不影响快照。
-- **大数据只记位置。** `--external` 记录绝对路径和用户声明的版本，不读取、不扫描、不复制。Strata 无法验证声明的版本，因此物化结果里外部输入始终标为 `verified: false`。
-- **每个任务一份私有视图。** 物化时复制（克隆）文件并逐个核对摘要，外部输入以符号链接指向原位置。任务可以随意改写自己的副本，不影响快照和其他任务。外部位置缺失时报 `Unavailable`，不会当作空目录继续。
-- **快照 ID 由内容决定。** 条目按逻辑路径排序后取哈希，ID 形如 `s-<32 位十六进制>`。名称（如 `baseline`）只是别名，不能改指到另一份内容。
+## Create a snapshot
 
 ```sh
 sundancer snapshot create --name baseline \
-    --file bench.sh=examples/bench.sh --file conf=configs/ \
-    --external data=/data/imagenet --data-version data=2024-06
+  --file bench.sh=examples/accelerator.py \
+  --external data=/data/weights.bin --data-version data=v3
 sundancer snapshot show baseline
+sundancer snapshot verify baseline
 sundancer snapshot list
 ```
 
-逻辑路径限 ASCII 字母、数字、`.`、`-`、`_` 和 `/` 分隔，不能以点开头，也不能同时是文件和目录。复制部分合计不超过 1 GiB，大文件请用外部条目。首版不做跨节点物化，快照在使用它的设备上创建。符号链接只提供原地读取，不提供写保护或系统隔离。
+`--file` accepts a regular file or a directory of ordinary files. File content is stored once under `strata/objects/<digest>`. Materialization uses the platform copy implementation, which may use copy-on-write when available. Each view is writable independently. The stored executable flag is applied to the copy.
+
+`--external` records a local path and an optional declared version. By default, Strata checks availability without copying or scanning the data, and marks it unverified. Add `--verify-external` when creating a snapshot to hash each external regular file now and before materializing each new attempt. This costs a full read per file per check. `snapshot verify NAME --exact` requires all files to be pinned and matching. It cannot guarantee that an external file stays unchanged after verification.
+
+External entries are symbolic links. They confer no write protection or isolation. A missing or changed pinned input blocks the attempt. Never point an external binding at sensitive data that the script should not access.
+
+## Share with another device
+
+On the source machine, review the file list and issue a read-only share for one paired device. The share expires after one hour by default.
+
+```sh
+sundancer snapshot share baseline --peer "$ARCH" --ttl 3600
+sundancer snapshot shares
+```
+
+On the receiving workstation, assign the share's `id` to `SHARE`. Bind each external input to a location chosen on that workstation.
+
+```sh
+sundancer snapshot pull --from "$MAC" --share "$SHARE" --name baseline \
+  --external data=/mnt/local/weights.bin
+sundancer snapshot verify baseline
+```
+
+Use `--via HOST:PORT --no-mdns` when no route is cached and multicast is unavailable. Downloads resume from partial files and reuse verified cached objects. External locations are removed from the portable manifest. External bytes are never transferred by the snapshot service. Rebinding a different absolute path changes the device-local snapshot ID. Compare the portable `manifest` ID across devices.
+
+The source owner can stop new reads with `sundancer snapshot revoke "$SHARE"`. Existing copies remain on the receiver. A share grants no execution rights. The receiving user must review and approve the entry point separately with `grant add --snapshot baseline --run bench.sh`.
+
+## Limits and integrity
+
+Logical paths use ASCII letters, digits, underscores, hyphens, dots and slash separators. Hidden components, ambiguous casing, duplicates and file/directory collisions are rejected. A snapshot holds at most 10,000 entries and 1 GiB of copied inputs. The portable share manifest must fit within 192 KiB.
+
+The snapshot ID derives from sorted entries. A label cannot move to different content. Strata checks the manifest and the materialized bytes, and publishes a new view only after all required inputs pass. See the [library tests](src/manifest.rs) and [two-node acceptance test](../cli/tests/snapshots.rs).

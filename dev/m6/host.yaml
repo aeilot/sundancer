@@ -1,0 +1,11 @@
+# Native comparison only. A Docker-internal network cannot publish a port
+# to macOS. Expose one random UDP port only on the host loopback interface.
+services:
+  arch:
+    ports:
+      - "127.0.0.1::7400/udp"
+networks:
+  lab:
+    internal: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

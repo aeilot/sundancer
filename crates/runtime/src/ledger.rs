@@ -65,7 +65,7 @@ impl ArgRule {
         Ok(())
     }
 
-    fn admits(&self, value: &str) -> bool {
+    pub(crate) fn admits(&self, value: &str) -> bool {
         match self {
             Self::Choice(values) => values.iter().any(|v| v == value),
             // Canonical decimal only, so "05" and "+5" cannot alias "5".
@@ -95,6 +95,8 @@ pub struct Grant {
     pub run: Option<String>,
     /// Local admission pool. Pools without a configured limit admit at once.
     pub pool: String,
+    pub outputs: Vec<String>,
+    pub max_runs: Option<u32>,
 }
 
 impl Grant {
@@ -118,6 +120,10 @@ impl Grant {
             snapshot: row.get("snapshot")?,
             run: row.get("run")?,
             pool: row.get("pool")?,
+            outputs: serde_json::from_str(&row.get::<_, String>("outputs")?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })?,
+            max_runs: row.get("max_runs")?,
         })
     }
 
@@ -134,6 +140,16 @@ pub enum Program {
     Snapshot { snapshot: String, run: String },
 }
 
+/// Locally reviewed, immutable authorization. Preparing reads the script or
+/// snapshot but never copies a file or grants the controller any access.
+pub struct GrantPreview(Grant);
+
+impl GrantPreview {
+    pub fn details(&self) -> &Grant {
+        &self.0
+    }
+}
+
 pub struct NewGrant {
     pub id: Option<String>,
     pub peer: EndpointId,
@@ -144,6 +160,8 @@ pub struct NewGrant {
     pub args: Vec<ArgRule>,
     pub timeout_secs: Option<u64>,
     pub ttl_secs: u64,
+    pub outputs: Vec<String>,
+    pub max_runs: Option<u32>,
 }
 
 pub struct Attempt {
@@ -256,7 +274,7 @@ fn digest_reader(mut reader: impl Read, limit: u64) -> Result<(String, u64)> {
 }
 
 pub struct Ledger {
-    db: Connection,
+    pub(crate) db: Connection,
     root: PathBuf,
 }
 
@@ -264,6 +282,9 @@ impl Ledger {
     pub fn open(home: &Path) -> Result<Self> {
         let root = home.join("runtime");
         private_dir(&root)?;
+        // macOS temporary homes often start at /var, an alias of /private/var.
+        // Resolve parent aliases before asking SQLite to reject symlinks.
+        let root = root.canonicalize()?;
         private_dir(&root.join("scripts"))?;
         private_dir(&root.join("attempts"))?;
         let path = root.join("runtime.db");
@@ -284,23 +305,37 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 3 {
+        if version != 8 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            match version {
-                0 => {
-                    tx.execute_batch(include_str!("ledger.sql"))?;
-                    tx.execute_batch(include_str!("ledger_v2.sql"))?;
-                    tx.execute_batch(include_str!("ledger_v3.sql"))?;
-                }
-                1 => {
-                    tx.execute_batch(include_str!("ledger_v2.sql"))?;
-                    tx.execute_batch(include_str!("ledger_v3.sql"))?;
-                }
-                2 => tx.execute_batch(include_str!("ledger_v3.sql"))?,
-                3 => {}
-                v => bail!("unsupported runtime database version {v}"),
+            ensure!(
+                (0..=8).contains(&version),
+                "unsupported runtime database version {version}"
+            );
+            if version < 1 {
+                tx.execute_batch(include_str!("ledger.sql"))?;
+            }
+            if version < 2 {
+                tx.execute_batch(include_str!("ledger_v2.sql"))?;
+            }
+            if version < 3 {
+                tx.execute_batch(include_str!("ledger_v3.sql"))?;
+            }
+            if version < 4 {
+                tx.execute_batch(include_str!("ledger_v4.sql"))?;
+            }
+            if version < 5 {
+                tx.execute_batch(include_str!("ledger_v5.sql"))?;
+            }
+            if version < 6 {
+                tx.execute_batch(include_str!("ledger_v6.sql"))?;
+            }
+            if version < 7 {
+                tx.execute_batch(include_str!("ledger_v7.sql"))?;
+            }
+            if version < 8 {
+                tx.execute_batch(include_str!("ledger_v8.sql"))?;
             }
             tx.commit()?;
         }
@@ -332,6 +367,10 @@ impl Ledger {
     /// Record a grant after pinning what it runs: a copied script or a
     /// snapshot entry. Later edits to the source do not change the grant.
     pub fn grant(&self, dev: &Device, new: NewGrant) -> Result<Grant> {
+        self.approve_grant(dev, self.preview_grant(dev, new)?)
+    }
+
+    pub fn preview_grant(&self, dev: &Device, new: NewGrant) -> Result<GrantPreview> {
         let pool = new.pool.clone().unwrap_or_else(|| "default".into());
         ensure!(valid_id(&pool), "invalid pool name");
         let id = new
@@ -345,10 +384,20 @@ impl Ledger {
         );
         ensure!(new.timeout_secs != Some(0), "timeout must be positive");
         ensure!(new.args.len() <= MAX_ARGS, "too many arguments");
+        ensure!(new.max_runs != Some(0), "max runs must be positive");
+        let mut names = std::collections::HashSet::new();
+        ensure!(
+            new.outputs.len() <= MAX_ARTIFACTS
+                && new
+                    .outputs
+                    .iter()
+                    .all(|name| valid_name(name) && names.insert(name.to_ascii_lowercase())),
+            "invalid or duplicate output name"
+        );
         for rule in &new.args {
             rule.validate()?;
         }
-        ensure!(new.peer != dev.id(), "a grant names another device");
+        // The controller can also execute a lane locally under its own explicit grant.
         let peer = new.peer.to_string();
         let member_rev = dev
             .member(&peer)
@@ -366,8 +415,17 @@ impl Ledger {
         };
         let (script, digest, snapshot, run) = match new.program {
             Program::Script(path) => {
-                let (source, digest) = self.copy_script(&path)?;
-                (source, digest, None, None)
+                let source = path.canonicalize().context("read script")?;
+                let (digest, _) = digest_reader(open_nofollow(&source)?, MAX_SCRIPT)?;
+                (
+                    source
+                        .to_str()
+                        .context("script path must be UTF-8")?
+                        .to_string(),
+                    digest,
+                    None,
+                    None,
+                )
             }
             Program::Snapshot { snapshot, run } => {
                 let snap = Strata::open(dev.home())?.get(&snapshot)?;
@@ -392,6 +450,8 @@ impl Ledger {
             script,
             digest,
             args: new.args,
+            outputs: new.outputs,
+            max_runs: new.max_runs,
             timeout_secs: new.timeout_secs,
             created_ms: now,
             expires_ms: now + new.ttl_secs as i64 * 1000,
@@ -400,10 +460,25 @@ impl Ledger {
             run,
             pool,
         };
+        Ok(GrantPreview(grant))
+    }
+
+    /// Bind the reviewed bytes and membership revision. Re-reading a changed
+    /// script or using an invitation after a rejoin requires a fresh review.
+    pub fn approve_grant(&self, dev: &Device, preview: GrantPreview) -> Result<Grant> {
+        let grant = preview.0;
+        ensure!(grant.expires_ms > now_ms(), "grant preview expired");
+        ensure!(
+            dev.member(&grant.peer)? == grant.member_rev,
+            "membership changed, review again"
+        );
+        if grant.snapshot.is_none() {
+            self.pin_script(Path::new(&grant.script), &grant.digest)?;
+        }
         let inserted = self.db.execute(
             "INSERT OR IGNORE INTO grants(id,peer,member_rev,mission,interpreter,script,digest,
-             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool,outputs,max_runs)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
             params![
                 grant.id,
                 grant.peer,
@@ -418,39 +493,55 @@ impl Ledger {
                 grant.expires_ms,
                 grant.snapshot,
                 grant.run,
-                grant.pool
+                grant.pool,
+                serde_json::to_string(&grant.outputs)?,
+                grant.max_runs
             ],
         )?;
         ensure!(inserted == 1, "grant {} already exists", grant.id);
         Ok(grant)
     }
 
-    fn copy_script(&self, path: &Path) -> Result<(String, String)> {
-        let source = path.canonicalize().context("read script")?;
-        let (digest, _) = digest_reader(open_nofollow(&source)?, MAX_SCRIPT)?;
-        let copy = self.script_path(&digest);
-        if !copy.try_exists()? {
-            let tmp = self.root.join("scripts").join(format!(".{digest}.tmp"));
-            let _ = fs::remove_file(&tmp);
-            let mut out = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&tmp)?;
-            io::copy(&mut open_nofollow(&source)?, &mut out)?;
+    fn pin_script(&self, source: &Path, digest: &str) -> Result<()> {
+        let copy = self.script_path(digest);
+        let changed = "script changed since review, preview it again";
+        if copy.try_exists()? {
+            ensure!(
+                digest_reader(open_nofollow(source)?, MAX_SCRIPT)?.0 == digest,
+                "{changed}"
+            );
+            ensure!(
+                digest_reader(open_nofollow(&copy)?, MAX_SCRIPT)?.0 == digest,
+                "stored script failed integrity check"
+            );
+            return Ok(());
+        }
+        let tmp = self
+            .root
+            .join("scripts")
+            .join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)?;
+        let result = (|| -> Result<()> {
+            io::copy(&mut open_nofollow(source)?.take(MAX_SCRIPT + 1), &mut out)?;
             out.sync_all()?;
             drop(out);
             fs::set_permissions(&tmp, fs::Permissions::from_mode(0o500))?;
-            // Recheck the copy, not the source, which might have changed meanwhile.
-            let (copied, _) = digest_reader(open_nofollow(&tmp)?, MAX_SCRIPT)?;
             ensure!(
-                copied == digest,
-                "script changed while it was being approved"
+                digest_reader(open_nofollow(&tmp)?, MAX_SCRIPT)?.0 == digest,
+                "{changed}"
             );
             fs::rename(&tmp, &copy)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
         }
-        Ok((source.display().to_string(), digest))
+        result
     }
 
     pub fn grants(&self) -> Result<Vec<Grant>> {
@@ -606,6 +697,26 @@ impl Ledger {
                 }
             }
             None => {
+                // Charge a grant exactly once per new durable attempt, including
+                // retries. A duplicate after a lost acknowledgement is free.
+                let grant = tx.query_row(
+                    "SELECT * FROM grants WHERE id=?1",
+                    [grant_id],
+                    Grant::from_row,
+                )?;
+                ensure!(
+                    grant.revoked_ms.is_none() && grant.peer == peer && grant.mission == mission,
+                    Refusal("DENIED")
+                );
+                ensure!(grant.expires_ms > now_ms(), Refusal("EXPIRED"));
+                if let Some(limit) = grant.max_runs {
+                    let used: u32 = tx.query_row(
+                        "SELECT count(*) FROM attempts WHERE grant_id=?1",
+                        [grant_id],
+                        |r| r.get(0),
+                    )?;
+                    ensure!(used < limit, Refusal("BUDGET_EXCEEDED"));
+                }
                 tx.execute(
                     "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,
                      priority,queued_ms,phase) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued')",
@@ -716,16 +827,17 @@ impl Ledger {
             return self.artifacts(&record.job);
         }
         let out = self.outputs(&record.job)?;
+        let permitted = self.grant_by_id(&record.grant_id)?.outputs;
         let mut found = Vec::new();
         let mut names: Vec<_> = fs::read_dir(&out)?
             .filter_map(|e| e.ok())
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| valid_name(n))
+            .filter(|n| valid_name(n) && (permitted.is_empty() || permitted.contains(n)))
             .collect();
         names.sort();
         for name in names.into_iter().take(MAX_ARTIFACTS) {
             let path = out.join(&name);
-            let Ok(file) = open_nofollow(&path) else {
+            let Ok(file) = Self::open_artifact(&path) else {
                 continue;
             };
             let (digest, size) = digest_reader(file, u64::MAX)?;
@@ -793,7 +905,11 @@ impl Ledger {
     }
 
     pub fn open_artifact(path: &Path) -> io::Result<File> {
-        open_nofollow(path)
+        let file = open_nofollow(path)?;
+        if file.metadata()?.nlink() != 1 {
+            return Err(io::Error::other("result has extra links"));
+        }
+        Ok(file)
     }
 }
 
@@ -824,6 +940,46 @@ mod tests {
         }
         assert!(valid_name("squares-odd.csv"));
         assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn upgrading_agent_grants_preserves_scope_and_spent_calls() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        fs::create_dir_all(home.join("runtime"))?;
+        {
+            let db = Connection::open(home.join("runtime/runtime.db"))?;
+            for sql in [
+                include_str!("ledger.sql"),
+                include_str!("ledger_v2.sql"),
+                include_str!("ledger_v3.sql"),
+                include_str!("ledger_v4.sql"),
+                include_str!("ledger_v5.sql"),
+                include_str!("ledger_v6.sql"),
+                include_str!("ledger_v7.sql"),
+            ] {
+                db.execute_batch(sql)?;
+            }
+            db.execute_batch(
+                "INSERT INTO agent_grants VALUES ('g-old','p',1,'m','claude',1,1234,NULL);
+                 INSERT INTO agent_calls VALUES ('receipt','g-old','digest',1,2,NULL);",
+            )?;
+        }
+        let ledger = Ledger::open(&home)?;
+        let scope: String = ledger.db.query_row(
+            "SELECT scope FROM agent_grants JOIN agent_calls ON grant_id=agent_grants.id
+             WHERE agent_calls.id='receipt' AND outcome IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(scope, "analysis");
+        ledger.db.execute_batch(
+            "INSERT INTO agent_grants VALUES ('g-plan','p',1,'m','claude',1,1234,NULL,'plan');",
+        )?;
+        assert!(ledger.db.execute_batch(
+            "INSERT INTO agent_grants VALUES ('g-more','p',1,'m','claude',1,1234,NULL,'analysis');"
+        ).is_err());
+        Ok(())
     }
 
     #[test]

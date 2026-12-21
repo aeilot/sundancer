@@ -63,6 +63,11 @@ x mac /tmp/ctl fleet members
 step "workers serve; membership alone runs nothing"
 serve mac /tmp/node 7400
 serve arch /tmp/node 7400
+step "find the paired worker by identity before any explicit route is cached"
+x mac /tmp/ctl remote --to "$ARCH" ping
+peers=$(x arch /tmp/node node discover --seconds 5)
+printf '%s\n' "$peers" | grep -q "$CTL" || fail "no controller found via mDNS"
+printf '%s\n' "$peers" | grep -q "$MAC" || fail "no mac worker found via mDNS"
 SUBMIT="submit --mission m1 --grant g1"
 if remote "$ARCH" arch:7400 $SUBMIT --task even --attempt even-1 -- even 2>/dev/null; then
     fail "ran without a grant"

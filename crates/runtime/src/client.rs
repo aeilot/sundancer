@@ -1,5 +1,6 @@
 //! Controller side of the task and artifact methods.
 use crate::{Artifact, Submit, valid_name};
+use crate::{Ledger, matrix::Settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,8 +12,99 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use sundancer_beacon::{Session, wire};
+use sundancer_beacon::{Device, Dial, Session, wire};
+
+/// The same controller identity may also be one of the workers. Its requests
+/// use the private local node socket and the same grant checks as a peer.
+pub(crate) enum Worker {
+    Local(Device),
+    Remote(Session),
+}
+
+impl Worker {
+    pub(crate) async fn connect(dev: &Device, device: &str, settings: &Settings) -> Result<Self> {
+        dev.member(device)?;
+        if device == dev.id().to_string() {
+            return Ok(Self::Local(dev.clone()));
+        }
+        let dial = Dial {
+            via: settings.routes.get(device).cloned(),
+            no_mdns: settings.no_mdns,
+            ..Default::default()
+        };
+        Ok(Self::Remote(dial.node(dev, device.parse()?).await?))
+    }
+
+    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        match self {
+            Self::Remote(session) => session.call(method, params).await,
+            Self::Local(dev) => {
+                timeout(
+                    Duration::from_secs(15),
+                    crate::control::local(dev.home(), method, params),
+                )
+                .await?
+            }
+        }
+    }
+
+    pub(crate) async fn status(&self, mission: &str, attempt: &str) -> Result<Value> {
+        self.call(
+            "task.status",
+            json!({"mission_id":mission,"attempt_id":attempt}),
+        )
+        .await
+    }
+
+    pub(crate) async fn fetch(
+        &self,
+        mission: &str,
+        artifact: &Artifact,
+        into: &Path,
+    ) -> Result<PathBuf> {
+        match self {
+            Self::Remote(session) => fetch(session, mission, artifact, into).await,
+            Self::Local(dev) => {
+                let ledger = Ledger::open(dev.home())?;
+                let (item, record, source) = ledger.artifact(&artifact.artifact_id)?;
+                ensure!(
+                    record.peer == dev.id().to_string()
+                        && record.mission == mission
+                        && &item == artifact,
+                    crate::Refusal("DENIED")
+                );
+                ledger.authorize(dev, &record.peer, mission, &record.grant_id)?;
+                let input = Ledger::open_artifact(&source)?;
+                let (target, part) = paths(into, artifact)?;
+                if verified_existing(&target, artifact)? {
+                    return Ok(target);
+                }
+                let mut out = open_part(&part)?;
+                out.set_len(0)?;
+                std::io::copy(&mut input.take(artifact.size), &mut out)?;
+                publish(&part, &target, artifact, out)?;
+                Ok(target)
+            }
+        }
+    }
+
+    pub(crate) async fn close(&self) {
+        if let Self::Remote(session) = self {
+            session.close().await;
+        }
+    }
+}
 use tokio::{io::AsyncReadExt, time::timeout};
+
+/// Distinguish temporary transport interruption from a local output error.
+#[derive(Debug)]
+pub(crate) struct Interrupted;
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("transfer interrupted")
+    }
+}
+impl std::error::Error for Interrupted {}
 
 const CHUNK_IDLE: Duration = Duration::from_secs(30);
 
@@ -45,9 +137,13 @@ pub fn artifacts(status: &Value) -> Result<Vec<Artifact>> {
         .get("artifacts")
         .context("results are listed once the attempt has ended")?;
     let artifacts: Vec<Artifact> = serde_json::from_value(list.clone())?;
+    let mut names = std::collections::HashSet::new();
     for a in &artifacts {
         ensure!(
-            valid_name(&a.name) && a.digest.len() == 64,
+            valid_name(&a.name)
+                && names.insert(a.name.to_ascii_lowercase())
+                && a.digest.len() == 64
+                && a.digest.bytes().all(|c| c.is_ascii_hexdigit()),
             "remote listed an invalid artifact name"
         );
     }
@@ -65,8 +161,18 @@ struct Meta {
     digest: String,
 }
 
-fn digest_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = fs::File::open(path)?;
+pub(crate) fn read_regular(path: &Path) -> Result<fs::File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "expected regular file");
+    Ok(file)
+}
+
+pub(crate) fn digest_file(path: &Path) -> Result<(String, u64)> {
+    let mut file = read_regular(path)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0;
@@ -82,6 +188,61 @@ fn digest_file(path: &Path) -> Result<(String, u64)> {
     Ok((hex, total))
 }
 
+fn paths(into: &Path, artifact: &Artifact) -> Result<(PathBuf, PathBuf)> {
+    ensure!(valid_name(&artifact.name), "invalid artifact name");
+    fs::create_dir_all(into)?;
+    ensure!(
+        fs::symlink_metadata(into)?.is_dir(),
+        "invalid task directory"
+    );
+    Ok((
+        into.join(&artifact.name),
+        into.join(format!(".{}.part", artifact.name)),
+    ))
+}
+
+fn verified_existing(target: &Path, artifact: &Artifact) -> Result<bool> {
+    match fs::symlink_metadata(target) {
+        Ok(meta) => ensure!(meta.is_file(), "target is not a regular file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    let (digest, size) = digest_file(target)?;
+    ensure!(
+        digest == artifact.digest && size == artifact.size,
+        "{} already exists with different content",
+        target.display()
+    );
+    Ok(true)
+}
+
+fn open_part(part: &Path) -> Result<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(part)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file() && meta.nlink() == 1, "invalid partial file");
+    file.try_lock().context("another download is active")?;
+    Ok(file)
+}
+
+fn publish(part: &Path, target: &Path, artifact: &Artifact, file: fs::File) -> Result<()> {
+    file.sync_all()?;
+    let (digest, size) = digest_file(part)?;
+    if digest != artifact.digest || size != artifact.size {
+        fs::remove_file(part)?;
+        bail!("artifact digest mismatch, discarded the partial file");
+    }
+    // Atomic publication without overwriting an existing result or a symlink.
+    fs::hard_link(part, target)?;
+    fs::remove_file(part)?;
+    Ok(())
+}
+
 /// Download one artifact into `into`. An interrupted transfer resumes from
 /// the partial file; nothing is published until length and digest match.
 pub async fn fetch(
@@ -90,35 +251,44 @@ pub async fn fetch(
     artifact: &Artifact,
     into: &Path,
 ) -> Result<PathBuf> {
-    ensure!(valid_name(&artifact.name), "invalid artifact name");
-    fs::create_dir_all(into)?;
-    let target = into.join(&artifact.name);
-    if target.try_exists()? {
-        let (digest, size) = digest_file(&target)?;
-        ensure!(
-            digest == artifact.digest && size == artifact.size,
-            "{} already exists with different content",
-            target.display()
-        );
+    download(session, Source::Result(mission), artifact, into).await
+}
+
+pub(crate) enum Source<'a> {
+    Result(&'a str),
+    Snapshot(&'a str),
+}
+
+pub(crate) async fn download(
+    session: &Session,
+    source: Source<'_>,
+    artifact: &Artifact,
+    into: &Path,
+) -> Result<PathBuf> {
+    let (target, part) = paths(into, artifact)?;
+    if verified_existing(&target, artifact)? {
         return Ok(target);
     }
-    let part = into.join(format!(".{}.part", artifact.name));
-    let mut offset = match fs::symlink_metadata(&part) {
-        Ok(meta) if meta.is_file() => meta.len(),
-        Ok(_) => bail!("{} is not a regular file", part.display()),
-        Err(_) => 0,
-    };
+    let mut file = open_part(&part)?;
+    let mut offset = file.metadata()?.len();
     if offset > artifact.size {
-        fs::remove_file(&part)?;
+        file.set_len(0)?;
         offset = 0;
     }
-    let (value, mut rx) = session
-        .request(
-            wire::ARTIFACT,
+    let (method, request) = match source {
+        Source::Result(mission) => (
             "artifact.fetch",
             json!({"mission_id":mission,"artifact_id":artifact.artifact_id,"offset":offset}),
-        )
-        .await?;
+        ),
+        Source::Snapshot(id) => (
+            "snapshot.fetch",
+            json!({"share_id":id,"digest":artifact.digest,"offset":offset}),
+        ),
+    };
+    let (value, mut rx) = session
+        .request(wire::ARTIFACT, method, request)
+        .await
+        .context(Interrupted)?;
     let meta: Meta = serde_json::from_value(value)?;
     ensure!(
         meta.artifact_id == artifact.artifact_id
@@ -129,29 +299,22 @@ pub async fn fetch(
             && meta.length == artifact.size - offset,
         "artifact metadata changed"
     );
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(&part)?;
     let mut remaining = meta.length;
     let mut buf = vec![0u8; 64 * 1024];
     while remaining > 0 {
         let want = remaining.min(buf.len() as u64) as usize;
-        let n = timeout(CHUNK_IDLE, AsyncReadExt::read(&mut rx, &mut buf[..want])).await??;
-        ensure!(n > 0, "transfer interrupted, run fetch again to resume");
+        let n = timeout(CHUNK_IDLE, AsyncReadExt::read(&mut rx, &mut buf[..want]))
+            .await
+            .context(Interrupted)?
+            .context(Interrupted)?;
+        ensure!(n > 0, Interrupted);
         file.write_all(&buf[..n])?;
         remaining -= n as u64;
     }
-    file.sync_all()?;
-    drop(file);
-    timeout(CHUNK_IDLE, wire::expect_fin(&mut rx)).await??;
-    let (digest, size) = digest_file(&part)?;
-    if digest != artifact.digest || size != artifact.size {
-        fs::remove_file(&part)?;
-        bail!("artifact digest mismatch, discarded the partial file");
-    }
-    fs::rename(&part, &target)?;
+    timeout(CHUNK_IDLE, wire::expect_fin(&mut rx))
+        .await
+        .context(Interrupted)?
+        .context(Interrupted)?;
+    publish(&part, &target, artifact, file)?;
     Ok(target)
 }

@@ -1,78 +1,83 @@
-# Protocol Specification · v1 草案
+# Protocol Specification · v1
 
-本规范定义 Beacon 与 Runtime 的互操作边界，供 M2 及后续阶段实现。M1 只在本机使用 [Job 与事件模型](data-model.md)，不监听端口。[本地 Worker](../crates/ignition/README.md#本地-worker) 的 JSON Lines 输入仅供可信本机控制程序使用，允许传入原始参数，禁止直接转发给网络客户端。下文的 ALPN、消息大小与方法名是首版提案，尚无线上兼容承诺。M2 已实现握手、配对、任务和产物方法，与本草案的差异见 [Runtime 使用说明](../crates/runtime/README.md#已实现的协议子集)。
+本文描述 Sundancer MVP 在 Beacon 上实际使用的帧与方法。两端请使用同一版本。协议没有跨版本兼容承诺。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络端只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
 
 ## 建立连接
 
-1. LAN 发现或 Tailscale 地址只提供路由。使用 [Beacon 的 iroh 配置](network.md)，完成握手并读取对端 EndpointId 后再处理请求。禁止用 0-RTT 发送有副作用的请求。
-2. `sundancer/pair/1` 仅在用户打开配对窗口时接受 `pair.request`。加入方从可信渠道获得含目标身份、地址、过期时间和一次性随机凭据的邀请，先核对目标身份。发起方核对申请设备并同意后，原子消费邀请、记录成员关系。拒绝过期、重放或身份不符的邀请。凭据不写入日志，TUI 演示数字不能单独充当凭据。
-3. 成员使用 `sundancer/node/1` 重新连接。先调用 `node.hello` 协商可选能力与收帧上限。未知主版本拒绝连接。可忽略未知的描述字段，涉及权限或执行语义的未知字段必须拒绝。
-4. Worker 从连接身份、成员记录、已提交的任务归属、有效授权与本机策略核对每次操作。消息里的自报身份、任期或 Agent 的确认文字不能授权。离线节点按[离线规则](state.md)执行。
+1. 使用 iroh Minimal、私网直连和各端持久身份。通过 LAN 发现或现有 Tailscale 网络找到地址，再由 QUIC 握手确认 EndpointId。地址、昵称和远端提供的文本均不能证明身份。
+2. `sundancer/pair/1` 只处理 `pair.request`。加入方核对所有者身份，提交 `credential`。通用邀请先返回 `pending: true`，所有者核对并同意后，服务端原子消费邀请并返回签名名册。定向邀请提前绑定加入方 EndpointId。设备加入时不会得到任务、数据或 Agent 权限。
+3. `sundancer/node/1` 以 `node.hello` 开始，双方交换 `version`、`max_frame`、`features` 和 `roster`。主版本为 1，服务端返回双方特性的交集。使用双方较小的帧上限。节点检查所有者签名、名册版本及握手身份，拒绝已移除的设备。
+4. 各业务方法再次检查成员关系及对应授权。旧成员重新加入后必须取得新授权。权限更新只对已收到新名册的设备生效。离线期间不能假定已得知其他节点的撤销。
 
 ## 线格式
 
-每个流以一个字节标识用途。JSON 帧为 4 字节大端无符号长度加 UTF-8 JSON 对象，长度只计正文。首版每帧上限 256 KiB，协商后取两端较小值。读取正文前检查长度，零长度、超限、重复键、截断和非法编码均拒绝。时间字段以 `_ms` 结尾，表示 Unix 毫秒。各类 ID 是不透明字符串，不作为文件路径。
+每个请求新开一个 QUIC 双向流。首字节表示用途，随后是 4 字节大端无符号长度和 UTF-8 JSON 对象，长度只计 JSON 正文。默认上限 256 KiB。拒绝零长度、超限、重复键、非法编码和截断帧。请求方写完一帧后关闭写端。响应方使用相同的 JSON 帧格式，结束时发 FIN。`_ms` 时间戳为 Unix 毫秒。
 
-| 字节 | 流 | 内容 |
+| 字节 | 用途 | 响应 |
 | --- | --- | --- |
-| 0x01 | 双向控制流 | 一问一答，各一帧，发送方随后关闭写端。请求可并发，响应按 id 关联 |
-| 0x02 | 服务端单向事件流 | 首帧含 subscription_id、mission_id、source_id，随后每个事件一帧 |
-| 0x03 | 双向产物流 | 请求一帧 artifact.fetch，响应一帧元数据或错误。成功时紧随约定长度的原始字节和 FIN |
+| `0x01` | 控制 | 一帧结果或错误 |
+| `0x02` | `event.subscribe` | 首帧确认订阅，后续事件、心跳或错误每条一帧 |
+| `0x03` | `artifact.fetch` 或 `snapshot.fetch` | 一帧元数据加指定长度的原始字节，或一帧错误 |
 
-控制请求包含 `id`、`method`、`params`。响应回显 `id`，且仅含 `result` 或 `error` 之一。请求 ID 仅用于关联一次往返。任务执行以持久化的 Attempt 去重。
+请求包含 `id`、`method`、`params`。响应回显 `id`，且仅含 `result` 或 `error` 中的一项。请求 ID 只关联一次传输，禁止用它替代持久化的 Attempt ID 或分析回执 ID。
 
 ## 接单示例
 
-前提是计划已提交，目标节点持有执行描述及授权。调度方只传引用。Worker 要核对描述内容、目标节点和授权版本，不能把任意远端字符串直接交给 Shell。
+直接分派模式的一次提交如下。参数数组对应执行端批准的逐位置规则，合法参数不会被拼入新的 Shell 命令。
 
 ```json
-{"id":"r7","method":"task.submit","params":{"mission_id":"m1","task_id":"t9","attempt_id":"a3","plan_rev":4,"assignment_index":81,"grant_id":"g2","spec_id":"s5"}}
+{"id":"r7","method":"task.submit","params":{"mission_id":"bench","task_id":"c000-r1","attempt_id":"trial-c000-r1-a1","grant_id":"gpu","args":["1"],"priority":0}}
 ```
 
-```json
-{"id":"r7","result":{"attempt_id":"a3","state":"queued","revision":1}}
-```
+`queued` 表示节点已持久接单。请求也可能直接返回 `starting`、`running` 或终态。执行端按 `(peer, mission_id, attempt_id)` 去重。同一请求重放读取原状态，修改任务、grant 或参数返回 `CONFLICT`。新 Attempt 在同一写事务中核算执行预算，重放不重复计数。计划允许的明确失败或不完整结果才能进入下一次尝试。
 
-`queued` 只承诺节点已持久接单。相同 Attempt 与相同已解析描述重复提交时返回已有状态，即使第一次响应丢失。相同 ID 改换参数、输入版本、目标或授权时拒绝。任务重试必须由 Runtime 明确创建新的 Attempt。超时或断线不构成重试依据。
+已有 Raft 组的 Mission 不允许直接 `task.submit`。控制端通过本机私有通道提出 `mission.assign`，必要时转发给 Leader。多数派提交后由目标 Worker 本地应用并检查 grant。提交成功不等于执行端已接单。目标设备已知拒绝时会保留拒绝原因。
 
 ## 方法与授权边界
 
-除配对和握手外，任务、计划、事件和产物操作必须带 mission_id。表中字段在此前提下列出。
-
-| 方法 | 关键输入 | 成功结果与约束 |
+| 方法 | 关键输入 | 授权和结果 |
 | --- | --- | --- |
-| node.hello | features、max_frame | 协商后的功能集合和上限。只向已验证成员开放 |
-| node.capabilities | 可选的资源类型 | 授权可见的执行能力和采样时间，不能返回凭据 |
-| task.submit | 见示例 | 只有可验证的已提交分派能创建 Attempt。接单、去重与事件同事务 |
-| task.status | attempt_id | 状态、revision、终态证据。查不到记录不能推断别处未执行 |
-| task.cancel | attempt_id | 登记取消意图或返回已知终态。重复请求不影响其他尝试 |
-| event.subscribe | source_id、after_seq | subscription_id，随后发送授权范围内的增量事件 |
-| mission.snapshot | source_id | 对应来源的状态与一致游标。超出帧上限时返回授权的快照产物引用 |
-| artifact.fetch | artifact_id、offset | size、offset、length、digest。校验范围和授权，按内容版本续传 |
+| `node.capabilities` | 空对象 | 当前成员可读设备身份、Native 后端、沙箱状态、资源池槽位和采样时间 |
+| `grant.list`、`grant.describe` | 空对象或 `mission_id, grant_id` | 仅列出调用方有效的脚本权限，含参数、摘要、输出、剩余次数及到期时间，隐藏主机路径 |
+| `task.submit` | 见上例 | 仅限直接分派，不能创建或扩大 grant |
+| `task.status`、`task.cancel` | `mission_id, attempt_id` | 只操作属于请求方的 Attempt，检查授权和当前状态 |
+| `event.subscribe` | `mission_id, source_id, after_seq` | `source_id` 是该请求方的 Attempt ID。首次从 0 开始，重连提交本地游标 |
+| `artifact.fetch` | `mission_id, artifact_id, offset` | 仅限已登记的结果，检查授权、归属及长度 |
+| `snapshot.manifest` | `share_id` | 指定成员的只读分享授权。只返回文件摘要、逻辑路径和外部输入要求，隐藏源端绝对路径 |
+| `snapshot.fetch` | `share_id, digest, offset` | 只允许传输该清单中固定的普通文件对象，不传外部引用的数据 |
+| `pilot.offer` | `mission_id, agent, scope?` | 单独授权后可读剩余调用次数与已记录的窗口，无模型调用 |
+| `pilot.submit` | `id, grant_id, mission_id, agent, question, brief, handoff, timeout_secs, scope?` | 一次分析或规划，按用途单独授权，先登记预算。分析 `brief` 上限 48 KiB，规划清单上限 32 KiB，问题上限 4096 字节，超时上限 600 秒 |
+| `pilot.result` | `id` | 在授权有效期内读取原回执。状态为 `pending`、`finished` 或 `unknown`。不启动推理 |
 
-Raft 投票、日志复制及成员变更走独立的内部协议，具体编码随 Raft 库确定。M4 复用节点 ALPN 上的控制流：`raft.append`、`raft.vote`、`raft.prevote`、`raft.snapshot`、`raft.transfer` 携带 `mission` 和 openraft 的 serde 编码；`mission.propose` 把提案转给领导者，`mission.status` 只对投票节点开放。事件订阅者不能通过业务消息伪造共识提交。
+Raft 复用节点控制流。`raft.append`、`raft.vote`、`raft.prevote`、`raft.snapshot` 和 `raft.transfer` 携带 `mission` 和 openraft 的 serde 结构。`mission.propose` 使用 `mission` 与 `command`，其中 `by` 必须等于已认证的直接发送者。`mission.status` 只对参与该组的节点开放。当前版本使用固定投票组。
 
-## 恢复与错误
+## 事件游标
 
-事件至少一次投递。接收端按 (mission_id, source_id, seq) 去重，应用事件和推进游标同事务。来源按授权视图维护连续序号，不能用跨 Mission 的本地 SQLite 行号推断缺口。遇到缺口从上一游标补发。游标过期则安装授权快照再订阅。授权变化使旧订阅失效。文件接收先写临时文件，核对长度和完整内容摘要后再发布。中断时保留可验证的偏移。
+首次响应携带 `subscription_id`、`mission_id` 和 `source_id`。事件正文包含 `seq`、`state`、`revision`、`progress`、`at_ms` 和 `snapshot`。心跳的 `result` 为 `null`，不改变游标。Worker 在状态变化后以 250 毫秒间隔检查本地证据，无变化时退避到最多 4 秒。空闲约 5 秒后发送心跳，读取超时 11 秒。
+
+每个已授权 Attempt 保留最近 32 条变化。游标落后于保留范围时，直接返回 `snapshot: true` 的最新状态。游标超前时返回 `CURSOR_EXPIRED`。控制端在一次事务中更新投影和游标，忽略重复序号，终态仍回到 `task.status` 核对身份、授权和结果清单。订阅中断后从已提交游标恢复。事件流没有开放独立的 `mission.snapshot` 方法。
+
+## 文件与恢复
+
+传输元数据含 `artifact_id, name, size, digest, offset, length`，其中 `length = size - offset`。超出范围的偏移会被拒绝。下载先写同目录中锁定的 `.part` 文件，根据现有长度续传。核对完整 SHA-256 和长度后原子发布，目标文件已存在且内容不一致时拒绝覆盖。长传输按写入进度定期重新检查授权。
 
 ```json
-{"id":"r8","error":{"code":"CONFLICT","message":"attempt specification changed","retryable":false}}
+{"id":"r8","error":{"code":"CONFLICT","message":"request not completed","retryable":false}}
 ```
 
-| 错误 | 客户端动作 |
+| 错误 | 处理 |
 | --- | --- |
-| INVALID_ARGUMENT、UNSUPPORTED | 修正消息或版本，不自动重发 |
-| DENIED、EXPIRED | 停止相关操作，重新核对身份与授权 |
-| NOT_FOUND、CONFLICT | 核对归属与原记录，禁止自动生成新 Attempt |
-| NO_QUORUM、BUSY | 等待恢复或按 retry_after_ms 退避。重发保留业务标识 |
-| CURSOR_EXPIRED | 获取对应来源的状态快照 |
-| OUTCOME_UNKNOWN | 对照 Worker 与 Ignition 作业证据，未核清前不改派 |
+| `INVALID_ARGUMENT`、`UNSUPPORTED` | 检查版本、方法及字段 |
+| `DENIED`、`EXPIRED` | 核对设备成员关系与本机授权 |
+| `NOT_FOUND`、`CONFLICT`、`INTEGRITY` | 核对持久化标识与证据，不能据此重复执行 |
+| `BUSY`、`NOT_READY`、`NO_QUORUM` | 等待并重查同一请求。未确认的 Raft 提案可能随后提交 |
+| `BUDGET_EXCEEDED`、`QUOTA_EXHAUSTED` | 检查授权计数和额度窗口，不自动扩大范围 |
+| `CURSOR_EXPIRED` | 重新核对状态与游标，避免跳过缺失的事实 |
 
-错误文本须脱敏。不可解码的流直接重置，不回显原始内容。断流、超时和 retryable 只决定是否可再次查询或重发同一请求。外部命令不承诺严格只执行一次。
+`scope` 省略时默认为 `analysis`。现有分析回执的请求摘要不变。`plan` 只允许单个 Mission 的已授权程序清单，模型响应包含索引和矩阵字段，控制端重新核验后再交由用户确认。规划请求和分析请求各自查找对应的有效授权。
+
+远端决策的 `params.id` 在启动前持久化。同 ID 改内容会被拒绝。丢失回包后只查回执，超过截止时间仍无持久结果时保留 `unknown`，不会自行再花一次额度。外部程序与模型服务没有全局严格一次执行保证。
 
 ## 互操作验收
 
-- 分片发送长度头和多字节中文正文，验证精确解帧。发送超限长度时不分配对应正文缓冲区。
-- 同一 Attempt 并发提交两次，模拟确认丢失后再换请求 ID 重发。作业仍只有一个，变更参数返回 CONFLICT。
-- 撤销权限后终止既有订阅，拒绝断点续传。乱序、重复事件与游标过期恢复后，投影和有效样本数一致。
+[Beacon](../crates/beacon/src/wire.rs) 覆盖解帧和异常长度。[任务测试](../crates/cli/tests/fleet.rs)、[事件与预算测试](../crates/cli/tests/experiment.rs)、[快照共享](../crates/cli/tests/snapshots.rs)、[跨机分析](../crates/cli/tests/agent.rs)和[共识分派](../crates/cli/tests/mission.rs)用真实进程和私网 QUIC 复验协议。

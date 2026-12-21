@@ -311,7 +311,30 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     );
     assert_eq!(saved["version"], 1);
 
-    // Rerun with a one-off override; the saved default stays as it was.
+    // Explicitly select a new, independently authorized grant for this run.
+    ok(
+        &arch.home,
+        &[
+            "grant",
+            "add",
+            "--id",
+            "renewed",
+            "--peer",
+            &ctl.id,
+            "--mission",
+            "m5",
+            "--script",
+            script.to_str().unwrap(),
+            "--interpreter",
+            "/bin/sh",
+            "--arg",
+            "1..9",
+            "--max-runs",
+            "6",
+            "--output",
+            "r.csv",
+        ],
+    );
     let again = root.join("again");
     let rerun = agents.json(
         &ctl.home,
@@ -321,6 +344,8 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
             "squares",
             "--id",
             "again",
+            "--grant",
+            "renewed",
             "--repeats",
             "2",
             "--into",
@@ -334,6 +359,16 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     assert_eq!(rerun["version"], 1);
     let shown = agents.json(&ctl.home, &["workflow", "show", "squares"]);
     assert_eq!(shown["spec"]["repeats"], 1);
+    assert_eq!(shown["spec"]["targets"][0]["grant"], "g");
+    let repeated = agents.json(&ctl.home, &["matrix", "report", "again"]);
+    assert!(
+        repeated["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| { s["receipt"]["program"]["grant"] == "renewed" })
+    );
+    assert_eq!(repeated["summary"]["devices"][0]["valid"], 6);
     // The earlier run's results are still there to compare.
     assert_eq!(json(&ctl.home, &["matrix", "status", "base"])["valid"], 3);
     assert!(first.join("summary.json").exists());
@@ -404,4 +439,92 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     assert!(agents.calls().is_empty(), "{:?}", agents.calls());
     let q = agents.json(&ctl.home, &["quota", "show"]);
     assert_eq!(q["turns"], 0);
+    assert_eq!(q["requests"]["attempts"], 0);
+}
+
+#[test]
+fn quota_probes_are_read_only_coalesced_and_drop_ambient_keys() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let home = root.join("home");
+    let cli = root.join("codex");
+    fs::write(&cli,r#"#!/bin/sh
+set -e
+[ "$*" = "app-server --listen stdio://" ]
+[ -z "$OPENAI_API_KEY$CODEX_API_KEY$ANTHROPIC_API_KEY" ]
+echo started >> "$0.calls"
+IFS= read -r hello
+case "$hello" in *'"method":"initialize"'*) ;; *) exit 1;; esac
+echo '{"id":1,"result":{}}'
+IFS= read -r ready
+IFS= read -r request
+case "$ready" in *'"method":"initialized"'*) ;; *) exit 2;; esac
+case "$request" in *'"method":"account/rateLimits/read"'*) ;; *) exit 3;; esac
+echo '{"method":"notification"}'
+echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":4102444800},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":4102444800}}}}'
+if IFS= read -r extra; then echo "unexpected call" >> "$0.calls"; fi
+"#).unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let refresh = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_sundancer"))
+            .env("SUNDANCER_HOME", &home)
+            .env("SUNDANCER_CODEX_BIN", &cli)
+            .env("SUNDANCER_CODEX_POOL", "fixture")
+            .env("CODEX_API_KEY", "test-only")
+            .env("OPENAI_API_KEY", "test-only")
+            .env("ANTHROPIC_API_KEY", "test-only")
+            .args(["quota", "refresh"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(v["model_calls"], 0);
+        v
+    };
+    // Initializing the identity and probe database is not an inference request.
+    assert_eq!(json(&home, &["quota", "show"])["requests"]["attempts"], 0);
+    let responses = thread::scope(|scope| {
+        let tasks: Vec<_> = (0..6).map(|_| scope.spawn(refresh)).collect();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        responses
+            .iter()
+            .filter(|v| v["source"] == "codex:app-server")
+            .count(),
+        1
+    );
+    let cached = refresh();
+    assert_eq!(cached["source"], "cache");
+    assert_eq!(cached["windows"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        fs::read_to_string(root.join("codex.calls")).unwrap(),
+        "started\n"
+    );
+    let line = r#"{"transcript_path":"/private/should-not-persist","rate_limits":{"five_hour":{"used_percentage":7,"resets_at":4102444800}}}"#;
+    let response = sd(&home, &["quota", "claude-status"], Some(line));
+    assert!(response.status.success());
+    let result: Value = serde_json::from_slice(&response.stdout).unwrap();
+    assert_eq!(result["windows"][0]["used_pct"], 7.0);
+    assert_eq!(result["model_calls"], 0);
+    let q = json(&home, &["quota", "show"]);
+    assert_eq!(q["turns"], 0);
+    assert_eq!(q["requests"]["attempts"], 0);
+    assert!(
+        q["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["pool"] == "fixture" && p["availability"] == "exhausted")
+    );
+    let bytes = fs::read(home.join("pilot/pilot.db")).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("should-not-persist"));
 }

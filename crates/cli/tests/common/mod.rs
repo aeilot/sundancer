@@ -72,6 +72,10 @@ impl Device {
     }
 
     pub fn serve_with(&mut self, extra: &[&str]) {
+        self.serve_with_env(extra, &[]);
+    }
+
+    pub fn serve_with_env(&mut self, extra: &[&str], env: &[(&str, &Path)]) {
         self.stop();
         // A restarted device keeps its address, as a real machine would.
         let bind = if self.addr.is_empty() {
@@ -82,18 +86,21 @@ impl Device {
         let mut child = Command::new(env!("CARGO_BIN_EXE_sundancer"))
             .env("SUNDANCER_HOME", &self.home)
             .env("SUNDANCER_TEST_PARTITION", self.partition())
+            .envs(env.iter().copied())
             .args(["node", "serve", "--bind", &bind, "--no-mdns"])
             .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
-        let info: Value = serde_json::from_str(&line).unwrap();
+        let info: Value = serde_json::from_str(&line).expect(
+            "node failed to announce its endpoint, check stderr and local socket permissions",
+        );
         assert_eq!(info["endpoint"], self.id.as_str());
         self.addr = info["addresses"][0].as_str().unwrap().to_owned();
         self.serve = Some(child);

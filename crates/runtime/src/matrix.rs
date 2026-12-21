@@ -2,20 +2,27 @@
 //! dispatch attempts under a concurrency cap, retry clear failures with a new
 //! attempt, and collect one verified result per task. Every decision is a
 //! rule; no model is involved. State is kept in SQLite so a run can resume.
-use crate::{Submit, client, terminal, valid_id, valid_name};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{
+    Submit,
+    client::{self, Worker},
+    plan::{self, Plan},
+    report::Receipt,
+    terminal, valid_id, valid_name,
+};
+use anyhow::{Context, Result, ensure};
 use nix::libc;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, OpenOptions},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
-use sundancer_beacon::{Device, Dial, EndpointId, Session, now_ms, wire::Failure};
+use sundancer_beacon::{Device, EndpointId, now_ms, wire::Failure};
 
 /// What defines the run. Resuming requires the same spec.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -29,6 +36,9 @@ pub struct Spec {
     /// Result files every valid sample must have.
     pub expect: Vec<String>,
     pub targets: Vec<Target>,
+    /// Benchmark each device independently instead of sharing the work.
+    #[serde(default)]
+    pub each_target: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -40,6 +50,7 @@ pub struct Target {
 
 /// How this invocation runs. May change between resumes, for example after
 /// a device moved to another network.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub concurrency: usize,
     pub priority: i64,
@@ -48,6 +59,41 @@ pub struct Settings {
     pub no_mdns: bool,
     pub into: PathBuf,
     pub poll: Duration,
+}
+
+impl Settings {
+    pub fn validate(&self, spec: &Spec) -> Result<()> {
+        ensure!(
+            (1..=256).contains(&self.concurrency),
+            "concurrency must be 1 to 256"
+        );
+        ensure!(
+            self.per_device != Some(0),
+            "per-device concurrency must be positive"
+        );
+        ensure!(!self.poll.is_zero(), "poll interval must be positive");
+        ensure!(
+            self.routes
+                .keys()
+                .all(|d| spec.targets.iter().any(|t| t.device == *d)),
+            "route for non-target"
+        );
+        ensure!(
+            !self.into.as_os_str().is_empty(),
+            "missing results directory"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeviceProgress {
+    pub device: String,
+    /// A split matrix has no fixed allocation per device.
+    pub assigned: Option<usize>,
+    pub valid: usize,
+    pub active: usize,
+    pub attempts: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,6 +107,7 @@ pub struct Summary {
     pub pending: usize,
     pub attempts: usize,
     pub retried: usize,
+    pub devices: Vec<DeviceProgress>,
     pub problems: Vec<Value>,
 }
 
@@ -87,21 +134,65 @@ impl Spec {
             "max attempts must be 1 to 20"
         );
         ensure!(!self.targets.is_empty(), "add at least one --target");
+        ensure!(self.params.len() <= 32, "too many parameters");
+        ensure!(self.targets.len() <= 128, "too many targets");
+        let mut count = self.repeats as usize * self.fanout();
+        let mut seen = HashSet::new();
+        let mut row_bytes = 0;
         for (name, values) in &self.params {
+            ensure!(seen.insert(name), "duplicate parameter {name}");
             ensure!(valid_id(name), "invalid parameter name {name}");
             ensure!(!values.is_empty(), "parameter {name} has no values");
+            ensure!(values.len() <= 100_000 / count, "matrix too large");
+            count *= values.len();
+            let mut unique = HashSet::new();
+            for value in values {
+                ensure!(
+                    (1..=256).contains(&value.len()) && !value.chars().any(char::is_control),
+                    "invalid value for {name}"
+                );
+                ensure!(unique.insert(value), "duplicate value for {name}");
+            }
+            row_bytes += values.iter().map(String::len).max().unwrap_or(0) + 24;
         }
+        ensure!(
+            count * row_bytes <= 64 * 1024 * 1024,
+            "expanded arguments too large"
+        );
+        let mut names = HashSet::new();
         for name in &self.expect {
-            ensure!(valid_name(name), "invalid expected file name {name}");
-        }
-        for t in &self.targets {
             ensure!(
-                t.device.parse::<EndpointId>().is_ok() && valid_id(&t.grant),
-                "invalid target"
+                valid_name(name) && names.insert(name),
+                "invalid or duplicate expected file name {name}"
             );
         }
-        ensure!(self.tasks().len() <= 100_000, "matrix too large");
+        let mut devices = HashSet::new();
+        for t in &self.targets {
+            let id: EndpointId = t.device.parse().context("invalid target device")?;
+            ensure!(
+                id.to_string() == t.device && devices.insert(id) && valid_id(&t.grant),
+                "invalid or duplicate target"
+            );
+        }
         Ok(())
+    }
+
+    fn fanout(&self) -> usize {
+        if self.each_target {
+            self.targets.len()
+        } else {
+            1
+        }
+    }
+
+    pub fn sample_count(&self) -> Result<usize> {
+        self.validate()?;
+        Ok(self
+            .params
+            .iter()
+            .fold(self.repeats as usize * self.fanout(), |n, (_, v)| {
+                n * v.len()
+            }))
     }
 
     /// Every parameter combination and repeat, in a stable order. The first
@@ -124,7 +215,14 @@ impl Spec {
         let mut out = Vec::new();
         for (i, args) in combos.iter().enumerate() {
             for rep in 1..=self.repeats {
-                out.push((format!("c{i:0width$}-r{rep}"), args.clone()));
+                let suffix = format!("c{i:0width$}-r{rep}");
+                if self.each_target {
+                    for device in 1..=self.targets.len() {
+                        out.push((format!("d{device}-{suffix}"), args.clone()));
+                    }
+                } else {
+                    out.push((suffix, args.clone()));
+                }
             }
         }
         out
@@ -163,15 +261,30 @@ impl Runs {
         )?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
-        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
-            0 => {
-                db.execute_batch(include_str!("runs.sql"))?;
-                db.execute_batch(include_str!("runs_v2.sql"))?;
+        // Serialize concurrent first opens, including upgrades from v1/v2.
+        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 4 {
+            let tx = rusqlite::Transaction::new_unchecked(
+                &db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            ensure!(
+                (0..=4).contains(&version),
+                "unsupported runs database version {version}"
+            );
+            if version < 1 {
+                tx.execute_batch(include_str!("runs.sql"))?;
             }
-            1 => db.execute_batch(include_str!("runs_v2.sql"))?,
-            2 => {}
-            v => bail!("unsupported runs database version {v}"),
+            if version < 2 {
+                tx.execute_batch(include_str!("runs_v2.sql"))?;
+            }
+            if version < 3 {
+                tx.execute_batch(include_str!("runs_v3.sql"))?;
+            }
+            if version < 4 {
+                tx.execute_batch(include_str!("runs_v4.sql"))?;
+            }
+            tx.commit()?;
         }
         Ok(Self { db })
     }
@@ -179,8 +292,24 @@ impl Runs {
     /// Create the run, or confirm that an existing one has the same spec.
     pub fn prepare(&mut self, spec: &Spec) -> Result<()> {
         spec.validate()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::prepare_tasks(&tx, spec)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn exists(&self, run: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
+            [run],
+            |r| r.get(0),
+        )?)
+    }
+
+    fn prepare_tasks(tx: &Connection, spec: &Spec) -> Result<()> {
         let text = serde_json::to_string(spec)?;
-        let tx = self.db.transaction()?;
         let existing: Option<String> = tx
             .query_row("SELECT spec FROM runs WHERE id=?1", [&spec.run], |r| {
                 r.get(0)
@@ -208,7 +337,210 @@ impl Runs {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Persist settings before detaching. An approved UI plan never silently
+    /// changes its program, scheduler, or result directory on resume.
+    pub fn configure(
+        &mut self,
+        dev: &Device,
+        spec: &Spec,
+        mut settings: Settings,
+        approved: Option<&Plan>,
+    ) -> Result<Settings> {
+        spec.validate()?;
+        settings.validate(spec)?;
+        for target in &spec.targets {
+            dev.member(&target.device)
+                .with_context(|| format!("target {} is not a fleet member", &target.device[..8]))?;
+        }
+        let replicated = plan::replicated(dev, &spec.mission)?;
+        if let Some(plan) = approved {
+            ensure!(
+                plan.spec == *spec
+                    && plan.replicated == replicated
+                    && serde_json::to_value(&plan.settings)? == serde_json::to_value(&settings)?,
+                "plan changed, preview again"
+            );
+        }
+        fs::create_dir_all(&settings.into)?;
+        settings.into = settings.into.canonicalize()?;
+        let destination = settings.into.to_str().context("non UTF-8 results path")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::prepare_tasks(&tx, spec)?;
+        let saved: Option<(String, bool, Option<String>)> = tx
+            .query_row(
+                "SELECT destination,replicated,approved FROM run_context WHERE run=?1",
+                [&spec.run],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let approval = approved
+            .map(|p| serde_json::to_string(&p.programs))
+            .transpose()?;
+        if let Some((path, use_raft, old)) = saved {
+            ensure!(path == destination, "results for this run belong in {path}");
+            ensure!(
+                use_raft == replicated,
+                "mission replication changed, create a new run"
+            );
+            if let Some(plan) = approved {
+                let prior: BTreeMap<String, plan::ProgramInfo> = serde_json::from_str(
+                    old.as_deref()
+                        .context("run already started without this approval")?,
+                )?;
+                ensure!(
+                    prior.len() == plan.programs.len()
+                        && plan
+                            .programs
+                            .iter()
+                            .all(|(id, p)| prior.get(id).is_some_and(|old| old.matches(p.clone()))),
+                    "approval differs, use a new run id"
+                );
+            }
+        } else {
+            for name in ["summary.json", "report.json", "report.md"] {
+                ensure!(
+                    !settings.into.join(name).try_exists()?,
+                    "results directory already contains {name}, choose a new directory"
+                );
+            }
+        }
+        tx.execute("INSERT INTO run_context(run,destination,settings,replicated,approved)
+                     VALUES (?1,?2,?3,?4,?5) ON CONFLICT(run) DO UPDATE SET settings=excluded.settings",
+            params![spec.run,destination,serde_json::to_string(&settings)?,replicated,approval])
+            .context("use a separate results directory for each run")?;
         tx.commit()?;
+        Ok(settings)
+    }
+
+    pub fn settings(&self, run: &str) -> Result<Settings> {
+        let text: String = self
+            .db
+            .query_row(
+                "SELECT settings FROM run_context WHERE run=?1",
+                [run],
+                |r| r.get(0),
+            )
+            .optional()?
+            .context("no saved settings, resume with the original matrix command")?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    pub fn supervisor(&self, run: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT supervisor FROM run_context WHERE run=?1",
+                [run],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_supervisor(&self, run: &str, job: &str) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE run_context SET supervisor=?2 WHERE run=?1",
+                params![run, job]
+            )? == 1,
+            "unknown run"
+        );
+        Ok(())
+    }
+
+    /// Pausing holds new admissions. Active jobs and result collection continue.
+    pub fn pause(&self, run: &str, paused: bool) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE run_context SET paused=?2 WHERE run=?1",
+                params![run, paused]
+            )? == 1,
+            "run has no active controller settings"
+        );
+        Ok(())
+    }
+
+    pub fn paused(&self, run: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .query_row("SELECT paused FROM run_context WHERE run=?1", [run], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    fn cursor(&self, run: &str, attempt: &str) -> Result<i64> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT seq FROM run_cursors WHERE run=?1 AND attempt=?2",
+                params![run, attempt],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    /// Only progress is projected from the event stream. Terminal evidence
+    /// always goes through the full authorized status and artifact checks.
+    fn project(&self, run: &str, attempt: &str, event: &crate::events::Event) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let last = self.cursor(run, attempt)?;
+        if event.seq <= last {
+            return Ok(());
+        }
+        ensure!(
+            event.snapshot || last + 1 == event.seq,
+            "progress cursor gap"
+        );
+        ensure!(
+            !terminal(&event.state),
+            "terminal events require status verification"
+        );
+        self.set_attempt(run, attempt, &event.state, None)?;
+        self.observe(run, attempt, event.progress.as_ref(), None)?;
+        tx.execute(
+            "INSERT INTO run_cursors VALUES (?1,?2,?3)
+            ON CONFLICT(run,attempt) DO UPDATE SET seq=excluded.seq",
+            params![run, attempt, event.seq],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn recent(&self, run: &str) -> Result<Vec<Value>> {
+        let mut stmt = self.db.prepare("SELECT a.task, a.device, a.state, o.progress, o.detail, a.attempt,c.seq
+            FROM run_attempts a LEFT JOIN run_observations o USING(run,attempt)
+            LEFT JOIN run_cursors c USING(run,attempt)
+            WHERE a.run=?1 ORDER BY a.state IN ('submitting','committed','accepted','queued','starting','running','collecting') DESC,
+            coalesce(o.updated_ms,a.updated_ms) DESC, a.rowid DESC LIMIT 12")?;
+        let items = stmt.query_map([run], |r| {
+            let progress: Option<String> = r.get(3)?;
+            Ok(json!({"task":r.get::<_,String>(0)?,"device":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,
+            "progress":progress.and_then(|s| serde_json::from_str::<Value>(&s).ok()),"detail":r.get::<_,Option<String>>(4)?,
+            "attempt": r.get::<_,String>(5)?,"cursor":r.get::<_,Option<i64>>(6)?}))
+        })?;
+        Ok(items.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn observe(
+        &self,
+        run: &str,
+        attempt: &str,
+        progress: Option<&Value>,
+        detail: Option<&str>,
+    ) -> Result<()> {
+        self.db.execute("INSERT INTO run_observations VALUES (?1,?2,?3,?4,?5)
+            ON CONFLICT(run,attempt) DO UPDATE SET progress=coalesce(excluded.progress,progress),detail=excluded.detail,
+            updated_ms=excluded.updated_ms WHERE (excluded.progress IS NOT NULL AND progress IS NOT excluded.progress)
+            OR detail IS NOT excluded.detail",
+            params![run,attempt,progress.map(Value::to_string),detail,now_ms()])?;
         Ok(())
     }
 
@@ -224,7 +556,7 @@ impl Runs {
     fn active(&self, run: &str) -> Result<Vec<Row>> {
         let mut stmt = self.db.prepare(
             "SELECT attempt,task,ordinal,device,state FROM run_attempts WHERE run=?1
-             AND state IN ('submitting','accepted','queued','starting','running','collecting')
+             AND state IN ('submitting','committed','accepted','queued','starting','running','collecting')
              ORDER BY rowid",
         )?;
         Ok(stmt
@@ -240,13 +572,17 @@ impl Runs {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    fn next_pending(&self, run: &str) -> Result<Option<(String, Vec<String>, u32)>> {
+    fn next_pending(
+        &self,
+        run: &str,
+        lane: Option<(usize, usize)>,
+    ) -> Result<Option<(String, Vec<String>, u32)>> {
         let row: Option<(String, String)> = self
             .db
             .query_row(
                 "SELECT task,args FROM run_tasks WHERE run=?1 AND state='pending'
-                 ORDER BY position LIMIT 1",
-                [run],
+                 AND position % ?2 = ?3 ORDER BY position LIMIT 1",
+                params![run, lane.map_or(1, |(_, n)| n), lane.map_or(0, |(i, _)| i)],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -286,7 +622,7 @@ impl Runs {
     fn set_attempt(&self, run: &str, attempt: &str, state: &str, exit: Option<i64>) -> Result<()> {
         self.db.execute(
             "UPDATE run_attempts SET state=?3, exit_code=coalesce(?4,exit_code), updated_ms=?5
-             WHERE run=?1 AND attempt=?2",
+             WHERE run=?1 AND attempt=?2 AND (state != ?3 OR (?4 IS NOT NULL AND exit_code IS NOT ?4))",
             params![run, attempt, state, exit, now_ms()],
         )?;
         Ok(())
@@ -301,6 +637,13 @@ impl Runs {
     }
 
     pub fn summary(&self, run: &str) -> Result<Summary> {
+        // Keep counts from separate tables on one revision, also when called
+        // inside the report's existing read transaction.
+        let _snapshot = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
         let spec = self.spec(run)?;
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut stmt = self
@@ -310,11 +653,42 @@ impl Runs {
             let (state, n) = row?;
             counts.insert(state, n as usize);
         }
-        let attempts: i64 = self.db.query_row(
-            "SELECT count(*) FROM run_attempts WHERE run=?1",
-            [run],
-            |r| r.get(0),
+        let tasks: usize = counts.values().sum();
+        let mut stmt = self.db.prepare(
+            "SELECT device, count(*), sum(state='valid'),
+                    sum(state IN ('submitting','committed','accepted','queued','starting','running','collecting'))
+             FROM run_attempts WHERE run=?1 GROUP BY device",
         )?;
+        let per_device = stmt
+            .query_map([run], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (
+                        r.get::<_, usize>(1)?,
+                        r.get::<_, usize>(2)?,
+                        r.get::<_, usize>(3)?,
+                    ),
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        let attempts = per_device.values().map(|(n, _, _)| n).sum();
+        let assigned =
+            (spec.each_target || spec.targets.len() == 1).then(|| tasks / spec.targets.len());
+        let devices = spec
+            .targets
+            .iter()
+            .map(|target| {
+                let (attempts, valid, active) =
+                    per_device.get(&target.device).copied().unwrap_or_default();
+                DeviceProgress {
+                    device: target.device.clone(),
+                    assigned,
+                    valid,
+                    active,
+                    attempts,
+                }
+            })
+            .collect();
         let retried: i64 = self.db.query_row(
             "SELECT count(DISTINCT task) FROM run_attempts WHERE run=?1 AND ordinal>1",
             [run],
@@ -336,15 +710,33 @@ impl Runs {
         Ok(Summary {
             run: run.into(),
             mission: spec.mission,
-            tasks: counts.values().sum(),
+            tasks,
+            devices,
             valid: get("valid"),
             failed: get("failed"),
             blocked: get("blocked"),
             pending: get("pending") + get("active"),
-            attempts: attempts as usize,
+            attempts,
             retried: retried as usize,
             problems,
         })
+    }
+
+    /// The newest run of each mission in the same order as list(). Retrieve
+    /// only the two identifiers instead of decoding each complete matrix.
+    pub fn missions(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT mission,id FROM (
+                SELECT json_extract(spec,'$.mission') AS mission,id,created_ms,
+                       row_number() OVER (
+                           PARTITION BY json_extract(spec,'$.mission')
+                           ORDER BY created_ms DESC,id
+                       ) AS rank
+                FROM runs
+             ) WHERE rank=1 ORDER BY created_ms DESC,id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Every run, newest first.
@@ -391,7 +783,9 @@ enum Outcome {
 }
 
 fn failure_code(err: &anyhow::Error) -> Option<&str> {
-    err.downcast_ref::<Failure>().map(|f| f.code.as_str())
+    err.downcast_ref::<Failure>()
+        .map(|f| f.code.as_str())
+        .or_else(|| err.downcast_ref::<crate::Refusal>().map(|f| f.0))
 }
 
 struct Runner<'a> {
@@ -399,12 +793,17 @@ struct Runner<'a> {
     spec: Spec,
     settings: Settings,
     runs: Runs,
-    sessions: HashMap<String, Session>,
+    sessions: HashMap<String, Arc<Worker>>,
+    replicated: bool,
+    programs: BTreeMap<String, plan::ProgramInfo>,
     down_until: HashMap<String, Instant>,
+    watches: HashMap<String, crate::events::Watch>,
+    wake: Arc<tokio::sync::Notify>,
+    fallback: HashSet<String>,
 }
 
 impl Runner<'_> {
-    async fn session(&mut self, device: &str) -> Option<&Session> {
+    async fn session(&mut self, device: &str) -> Option<Arc<Worker>> {
         if self
             .down_until
             .get(device)
@@ -413,15 +812,9 @@ impl Runner<'_> {
             return None;
         }
         if !self.sessions.contains_key(device) {
-            let dial = Dial {
-                via: self.settings.routes.get(device).cloned(),
-                no_mdns: self.settings.no_mdns,
-                ..Default::default()
-            };
-            let peer = device.parse::<EndpointId>().ok()?;
-            match dial.node(self.dev, peer).await {
+            match Worker::connect(self.dev, device, &self.settings).await {
                 Ok(session) => {
-                    self.sessions.insert(device.to_owned(), session);
+                    self.sessions.insert(device.to_owned(), Arc::new(session));
                 }
                 Err(err) => {
                     eprintln!("device {} unreachable: {err}", &device[..8]);
@@ -431,10 +824,15 @@ impl Runner<'_> {
                 }
             }
         }
-        self.sessions.get(device)
+        self.sessions.get(device).cloned()
     }
 
     async fn offline(&mut self, device: &str) {
+        if let Ok(active) = self.runs.active(&self.spec.run) {
+            for row in active.iter().filter(|a| a.device == device) {
+                self.watches.remove(&row.attempt);
+            }
+        }
         if let Some(session) = self.sessions.remove(device) {
             session.close().await;
         }
@@ -451,152 +849,377 @@ impl Runner<'_> {
             .context("device is no longer a target")
     }
 
-    fn retry_or_fail(&self, row: &Row, reason: &str) -> Result<()> {
+    /// Atomic attempt + task transition. A crash before commit leaves the same
+    /// attempt active, including when its verified files have already arrived.
+    fn finish(
+        &self,
+        row: &Row,
+        state: &str,
+        exit: Option<i64>,
+        reason: Option<&str>,
+        receipt: Option<Receipt>,
+    ) -> Result<()> {
         let run = &self.spec.run;
-        if row.ordinal < self.spec.max_attempts {
-            self.runs.set_task(run, &row.task, "pending", Some(reason))
-        } else {
-            self.runs.set_task(run, &row.task, "failed", Some(reason))
-        }
+        let tx = self.runs.db.unchecked_transaction()?;
+        let task_state = match state {
+            "valid" => {
+                let receipt = receipt.context("missing receipt")?;
+                tx.execute(
+                    "INSERT INTO run_receipts VALUES (?1,?2,?3,?4)",
+                    params![run, row.task, row.attempt, serde_json::to_string(&receipt)?],
+                )?;
+                "valid"
+            }
+            "failed" | "timed_out" | "invalid" if row.ordinal < self.spec.max_attempts => "pending",
+            "failed" | "timed_out" | "invalid" => "failed",
+            _ => "blocked",
+        };
+        self.runs.set_attempt(run, &row.attempt, state, exit)?;
+        self.runs.set_task(run, &row.task, task_state, reason)?;
+        tx.commit()?;
+        Ok(())
     }
 
-    /// Apply a remote attempt state to the local records.
+    fn refuse(&self, row: &Row, code: &str) -> Result<()> {
+        self.finish(row, "refused", None, Some(code), None)
+    }
+
     fn apply(&self, row: &Row, status: &Value) -> Result<()> {
         let run = &self.spec.run;
-        let state = status["state"].as_str().unwrap_or("accepted");
+        let state = status["state"].as_str().unwrap_or("unknown");
         let exit = status["exit_code"].as_i64();
+        self.runs
+            .observe(run, &row.attempt, status.get("progress"), None)?;
         if !terminal(state) {
+            if state == row.state {
+                return Ok(());
+            }
             return self.runs.set_attempt(run, &row.attempt, state, exit);
         }
         match state {
             "succeeded" => {
-                let names: Vec<String> = client::artifacts(status)
-                    .map(|a| a.into_iter().map(|a| a.name).collect())
-                    .unwrap_or_default();
-                if let Some(missing) = self.spec.expect.iter().find(|n| !names.contains(n)) {
-                    self.runs.set_attempt(run, &row.attempt, "invalid", exit)?;
-                    self.retry_or_fail(row, &format!("missing result {missing}"))
+                let Ok(files) = client::artifacts(status) else {
+                    return self.refuse(row, "invalid artifact manifest");
+                };
+                if let Some(missing) = self
+                    .spec
+                    .expect
+                    .iter()
+                    .find(|n| !files.iter().any(|a| &a.name == *n))
+                {
+                    self.finish(
+                        row,
+                        "invalid",
+                        exit,
+                        Some(&format!("missing result {missing}")),
+                        None,
+                    )
                 } else {
                     self.runs.set_attempt(run, &row.attempt, "collecting", exit)
                 }
             }
-            "failed" | "timed_out" => {
-                self.runs.set_attempt(run, &row.attempt, state, exit)?;
-                self.retry_or_fail(row, state)
-            }
-            // A human decision or an unclear outcome: never retried automatically.
-            other => {
-                self.runs.set_attempt(run, &row.attempt, other, exit)?;
-                let reason = if other == "unknown" {
-                    "outcome unknown; check the worker before retrying".to_owned()
-                } else {
-                    other.to_owned()
-                };
-                self.runs.set_task(run, &row.task, "blocked", Some(&reason))
-            }
+            "failed" | "timed_out" => self.finish(row, state, exit, Some(state), None),
+            "cancelled" | "denied" | "blocked" => self.finish(row, state, exit, Some(state), None),
+            _ => self.finish(
+                row,
+                "unknown",
+                exit,
+                Some("outcome unknown, check the worker"),
+                None,
+            ),
         }
     }
 
-    fn refuse(&self, row: &Row, code: &str) -> Result<()> {
-        self.runs
-            .set_attempt(&self.spec.run, &row.attempt, "refused", None)?;
-        self.runs
-            .set_task(&self.spec.run, &row.task, "blocked", Some(code))
+    async fn submit(&self, worker: &Worker, row: &Row, req: Submit) -> Result<Value> {
+        if let Some(expected) = self.programs.get(&row.device) {
+            let actual: plan::ProgramInfo = serde_json::from_value(
+                worker
+                    .call(
+                        "grant.describe",
+                        json!({"mission_id":req.mission_id,"grant_id":req.grant_id}),
+                    )
+                    .await?,
+            )?;
+            ensure!(expected.matches(actual), crate::Refusal("INTEGRITY"));
+        }
+        if self.replicated {
+            let ack = crate::control::local(
+                self.dev.home(),
+                "mission.assign",
+                json!({
+                "mission":req.mission_id,"task":req.task_id,"attempt":req.attempt_id,
+                "device":row.device,"grant":req.grant_id,"args":req.args,"priority":req.priority,
+                "wait_ms":2500}),
+            )
+            .await?;
+            ensure!(
+                ack["committed"] == true && ack["attempt"] == row.attempt,
+                crate::Refusal("CONFLICT")
+            );
+            return Ok(json!({"state":"committed"}));
+        }
+        worker.call("task.submit", serde_json::to_value(req)?).await
+    }
+
+    async fn collect(&self, worker: &Worker, row: &Row, status: &Value) -> Result<Receipt> {
+        let mut files = client::artifacts(status)?;
+        if !self.spec.expect.is_empty() {
+            files.retain(|a| self.spec.expect.contains(&a.name));
+            ensure!(
+                files.len() == self.spec.expect.len(),
+                "result manifest changed"
+            );
+        }
+        let program: plan::ProgramInfo = serde_json::from_value(status["program"].clone())
+            .context("worker did not supply program provenance")?;
+        ensure!(
+            program.grant == self.grant_for(&row.device)?
+                && program.mission == self.spec.mission
+                && self
+                    .programs
+                    .get(&row.device)
+                    .is_none_or(|p| p.matches(program.clone())),
+            "grant changed"
+        );
+        let into = self.settings.into.join(&row.task);
+        for artifact in &files {
+            let output = worker.fetch(&self.spec.mission, artifact, &into).await?;
+            if artifact.name == "benchmark.json" && self.spec.expect.contains(&artifact.name) {
+                let bytes = crate::report::verified_bytes(&output, artifact, 65536)?;
+                let args: Vec<String> = serde_json::from_value(status["args"].clone())?;
+                crate::report::Measurement::check(&bytes, &row.task, &row.attempt, &args)?;
+            }
+        }
+        Ok(Receipt {
+            device: row.device.clone(),
+            program,
+            artifacts: files,
+            inputs: status["inputs"].clone(),
+            elapsed_ms: status["elapsed_ms"].as_u64(),
+            collected_ms: now_ms(),
+        })
+    }
+
+    /// A subscribed attempt needs no status RPC until terminal evidence,
+    /// a connection error, or a change in authorization.
+    fn progress(&mut self, worker: &Arc<Worker>, row: &Row) -> Result<bool> {
+        if self.fallback.contains(&row.attempt)
+            || !matches!(**worker, Worker::Remote(_))
+            || !matches!(
+                row.state.as_str(),
+                "starting" | "running" | "queued" | "accepted"
+            )
+        {
+            return Ok(false);
+        }
+        let run = &self.spec.run;
+        if !self.watches.contains_key(&row.attempt) {
+            let after = self.runs.cursor(run, &row.attempt)?;
+            let watch = crate::events::Watch::start(
+                worker.clone(),
+                &self.spec.mission,
+                &row.attempt,
+                after,
+                self.wake.clone(),
+            );
+            self.watches.insert(row.attempt.clone(), watch);
+        }
+        let watch = self.watches.get_mut(&row.attempt).expect("watch");
+        loop {
+            match watch.read() {
+                Ok(None) => return Ok(true),
+                Ok(Some(e)) if !terminal(&e.state) => self.runs.project(run, &row.attempt, &e)?,
+                Ok(Some(_)) => break,
+                Err(err) => {
+                    if failure_code(&err).is_none() {
+                        self.watches.remove(&row.attempt);
+                        return Err(err.context(client::Interrupted));
+                    }
+                    if matches!(
+                        failure_code(&err),
+                        Some("UNSUPPORTED" | "BUSY" | "CURSOR_EXPIRED")
+                    ) {
+                        self.fallback.insert(row.attempt.clone());
+                    }
+                    // Reconcile against task.status. It rechecks the grant
+                    // and tells us whether the connection is still usable.
+                    break;
+                }
+            }
+        }
+        self.watches.remove(&row.attempt);
+        Ok(false)
     }
 
     async fn step(&mut self, row: &Row) -> Result<Outcome> {
-        let mission = self.spec.mission.clone();
-        let grant = self.grant_for(&row.device)?;
-        let args: Vec<String> = serde_json::from_str(&self.runs.db.query_row(
-            "SELECT args FROM run_tasks WHERE run=?1 AND task=?2",
-            params![self.spec.run, row.task],
-            |r| r.get::<_, String>(0),
-        )?)?;
-        let priority = self.settings.priority;
-        let into = self.settings.into.join(&row.task);
-        let Some(session) = self.session(&row.device).await else {
+        let Some(worker) = self.session(&row.device).await else {
+            self.runs
+                .observe(&self.spec.run, &row.attempt, None, Some("device offline"))?;
             return Ok(Outcome::Offline);
         };
-        let result = match row.state.as_str() {
-            "submitting" => {
-                let req = Submit {
+        match self.progress(&worker, row) {
+            Ok(true) => return Ok(Outcome::Wait),
+            Ok(false) => {}
+            Err(e) if e.is::<client::Interrupted>() => {
+                self.runs.observe(
+                    &self.spec.run,
+                    &row.attempt,
+                    None,
+                    Some("event stream interrupted"),
+                )?;
+                self.offline(&row.device).await;
+                return Ok(Outcome::Offline);
+            }
+            Err(e) => return Err(e),
+        }
+        let run = &self.spec.run;
+        let mission = &self.spec.mission;
+        let args: Vec<String> = serde_json::from_str(&self.runs.db.query_row(
+            "SELECT args FROM run_tasks WHERE run=?1 AND task=?2",
+            params![run, row.task],
+            |r| r.get::<_, String>(0),
+        )?)?;
+        let grant = self.grant_for(&row.device)?;
+        let result = if row.state == "submitting" {
+            self.submit(
+                &worker,
+                row,
+                Submit {
                     mission_id: mission.clone(),
                     task_id: row.task.clone(),
                     attempt_id: row.attempt.clone(),
-                    grant_id: grant,
-                    args,
-                    priority,
-                };
-                client::submit(session, &req).await
-            }
-            "collecting" => {
-                let fetched = async {
-                    let status = client::status(session, &mission, &row.attempt).await?;
-                    for artifact in client::artifacts(&status)? {
-                        client::fetch(session, &mission, &artifact, &into).await?;
-                    }
-                    Ok::<_, anyhow::Error>(())
-                }
-                .await;
-                return match fetched {
-                    Ok(()) => {
-                        self.runs
-                            .set_attempt(&self.spec.run, &row.attempt, "valid", None)?;
-                        self.runs
-                            .set_task(&self.spec.run, &row.task, "valid", None)?;
-                        Ok(Outcome::Wait)
-                    }
-                    Err(err) if failure_code(&err).is_some() => {
-                        self.refuse(row, failure_code(&err).unwrap_or("REMOTE_ERROR"))?;
-                        Ok(Outcome::Wait)
-                    }
-                    Err(_) => {
-                        self.offline(&row.device).await;
-                        Ok(Outcome::Offline)
-                    }
-                };
-            }
-            _ => client::status(session, &mission, &row.attempt).await,
+                    grant_id: grant.clone(),
+                    args: args.clone(),
+                    priority: self.settings.priority,
+                },
+            )
+            .await
+        } else {
+            worker.status(mission, &row.attempt).await
         };
-        match result {
+        let err = match result {
+            Ok(status)
+                if self.replicated
+                    && row.state == "submitting"
+                    && status["state"] == "committed" =>
+            {
+                self.runs
+                    .set_attempt(run, &row.attempt, "committed", None)?;
+                self.runs
+                    .observe(run, &row.attempt, None, Some("waiting for dispatch"))?;
+                return Ok(Outcome::Wait);
+            }
             Ok(status) => {
-                self.apply(row, &status)?;
+                if status["mission_id"] != *mission
+                    || status["attempt_id"] != row.attempt
+                    || status["task_id"] != row.task
+                    || status["grant_id"] != grant
+                    || status["args"] != json!(args)
+                {
+                    self.refuse(row, "mismatched attempt")?;
+                    return Ok(Outcome::Wait);
+                }
+                if row.state != "collecting" {
+                    self.apply(row, &status)?;
+                    return Ok(Outcome::Wait);
+                }
+                if status["state"] != "succeeded" {
+                    self.refuse(row, "outcome changed during collection")?;
+                    return Ok(Outcome::Wait);
+                }
+                match self.collect(&worker, row, &status).await {
+                    Ok(receipt) => {
+                        self.finish(row, "valid", None, None, Some(receipt))?;
+                        return Ok(Outcome::Wait);
+                    }
+                    Err(e)
+                        if failure_code(&e).is_none()
+                            && e.downcast_ref::<client::Interrupted>().is_none() =>
+                    {
+                        self.refuse(row, &format!("collection failed: {e}"))?;
+                        return Ok(Outcome::Wait);
+                    }
+                    Err(e) => e,
+                }
+            }
+            Err(e) => e,
+        };
+        match failure_code(&err) {
+            Some("NOT_FOUND") if row.state == "committed" => Ok(Outcome::Wait),
+            Some(code @ ("BUSY" | "NOT_READY" | "NO_QUORUM")) => {
+                self.runs.observe(run, &row.attempt, None, Some(code))?;
                 Ok(Outcome::Wait)
             }
-            Err(err) => match failure_code(&err) {
-                // The attempt was never persisted remotely: send it again.
-                Some("NOT_FOUND") if row.state != "submitting" => {
-                    self.runs
-                        .set_attempt(&self.spec.run, &row.attempt, "submitting", None)?;
-                    Ok(Outcome::Wait)
-                }
-                Some("BUSY" | "NOT_READY" | "NO_QUORUM" | "OUTCOME_UNKNOWN") => Ok(Outcome::Wait),
-                Some(code) => {
-                    let code = code.to_owned();
-                    self.refuse(row, &code)?;
-                    Ok(Outcome::Wait)
-                }
-                None => {
-                    self.offline(&row.device).await;
-                    Ok(Outcome::Offline)
-                }
-            },
+            Some(code) => {
+                // A missing accepted attempt is ambiguous. Never turn it
+                // back into a new submission after a worker loses evidence.
+                self.refuse(row, code)?;
+                Ok(Outcome::Wait)
+            }
+            None => {
+                self.runs
+                    .observe(run, &row.attempt, None, Some("connection interrupted"))?;
+                self.offline(&row.device).await;
+                Ok(Outcome::Offline)
+            }
         }
     }
 
-    fn pick_target(&self, load: &HashMap<String, usize>) -> Option<String> {
-        self.spec
+    fn pick_target(&self, load: &HashMap<String, usize>) -> Result<Option<(String, String, u32)>> {
+        // For shared runs a fast target may use up its allowance long
+        // before the other targets. Include all in-flight reservations
+        // and retries in the local estimate. Admission remains authoritative.
+        let mut depleted = HashSet::<String>::new();
+        if !self.spec.each_target && self.programs.values().any(|g| g.remaining_runs.is_some()) {
+            let mut totals = self
+                .runs
+                .db
+                .prepare("SELECT device,count(*) FROM run_attempts WHERE run=?1 GROUP BY device")?;
+            let used: HashMap<String, u32> = totals
+                .query_map([&self.spec.run], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (device, grant) in &self.programs {
+                if grant
+                    .remaining_runs
+                    .is_some_and(|n| used.get(device).copied().unwrap_or(0) >= n)
+                {
+                    depleted.insert(device.clone());
+                }
+            }
+        }
+        let mut choices: Vec<_> = self
+            .spec
             .targets
             .iter()
-            .map(|t| &t.device)
-            .filter(|d| !self.down_until.get(*d).is_some_and(|t| Instant::now() < *t))
-            .filter(|d| {
+            .enumerate()
+            .filter(|(_, t)| {
+                depleted.len() == self.spec.targets.len() || !depleted.contains(&t.device)
+            })
+            .filter(|(_, t)| {
+                self.down_until
+                    .get(&t.device)
+                    .is_none_or(|until| Instant::now() >= *until)
+            })
+            .filter(|(_, t)| {
                 self.settings
                     .per_device
-                    .is_none_or(|cap| load.get(*d).copied().unwrap_or(0) < cap)
+                    .is_none_or(|cap| load.get(&t.device).copied().unwrap_or(0) < cap)
             })
-            .min_by_key(|d| load.get(*d).copied().unwrap_or(0))
-            .cloned()
+            .collect();
+        choices.sort_by_key(|(_, t)| load.get(&t.device).copied().unwrap_or(0));
+        for (i, target) in choices {
+            let lane = self
+                .spec
+                .each_target
+                .then_some((i, self.spec.targets.len()));
+            if let Some((task, _, ordinal)) = self.runs.next_pending(&self.spec.run, lane)? {
+                return Ok(Some((target.device.clone(), task, ordinal)));
+            }
+            if !self.spec.each_target {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     async fn run(&mut self) -> Result<Summary> {
@@ -607,17 +1230,14 @@ impl Runner<'_> {
             }
             let mut active = self.runs.active(&run)?;
             loop {
-                if active.len() >= self.settings.concurrency {
+                if active.len() >= self.settings.concurrency || self.runs.paused(&run)? {
                     break;
                 }
                 let mut load: HashMap<String, usize> = HashMap::new();
                 for row in &active {
                     *load.entry(row.device.clone()).or_default() += 1;
                 }
-                let Some(device) = self.pick_target(&load) else {
-                    break;
-                };
-                let Some((task, _, ordinal)) = self.runs.next_pending(&run)? else {
+                let Some((device, task, ordinal)) = self.pick_target(&load)? else {
                     break;
                 };
                 let attempt = self.runs.begin(&run, &task, ordinal, &device)?;
@@ -631,42 +1251,103 @@ impl Runner<'_> {
                 self.step(&row).await?;
                 active = self.runs.active(&run)?;
             }
-            let summary = self.runs.summary(&run)?;
-            if summary.pending == 0 {
-                fs::create_dir_all(&self.settings.into)?;
-                fs::write(
-                    self.settings.into.join("summary.json"),
-                    serde_json::to_vec_pretty(
-                        &json!({"summary":summary,"tasks":self.runs.table(&run)?}),
-                    )?,
-                )?;
+            // The active list was refreshed after each admission. Skip the
+            // full matrix aggregation while a worker is still running.
+            if active.is_empty() && !self.runs.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM run_tasks WHERE run=?1 AND state IN ('pending','active'))",
+                [&run], |r| r.get::<_,bool>(0),
+            )? {
+                let report = self.runs.publish(&run)?;
+                ensure!(
+                    report.verified == report.summary.valid,
+                    "collected results missing or changed, see report.md"
+                );
                 for (_, session) in self.sessions.drain() {
                     session.close().await;
                 }
-                return Ok(summary);
+                return Ok(report.summary);
             }
-            tokio::time::sleep(self.settings.poll).await;
+            let interval = if !active.is_empty()
+                && active.iter().all(|r| self.watches.contains_key(&r.attempt))
+            {
+                Duration::from_secs(2)
+            } else {
+                self.settings.poll
+            };
+            tokio::select! {
+                _=self.wake.notified()=>{},
+                _=tokio::time::sleep(interval)=>{},
+            }
         }
     }
+}
+
+fn lock_file(home: &Path, run: &str, kind: &str) -> Result<fs::File> {
+    ensure!(valid_id(run) && run.len() <= 24, "invalid run id");
+    Ok(OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(home.join("runtime").join(format!("{kind}-{run}.lock")))?)
+}
+
+/// Serialize registration of foreground and background controllers. The
+/// short-lived launch guard is separate from the controller's lifetime lock.
+pub fn launch_guard(home: &Path, run: &str) -> Result<fs::File> {
+    let lock = lock_file(home, run, "launch")?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+pub fn controller_active(home: &Path, run: &str) -> Result<bool> {
+    let lock = lock_file(home, run, "controller")?;
+    match lock.try_lock() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+fn controller_lock(home: &Path, run: &str) -> Result<fs::File> {
+    let lock = lock_file(home, run, "controller")?;
+    lock.try_lock()
+        .context("this run already has a controller")?;
+    Ok(lock)
 }
 
 /// Run or resume a matrix until every task is valid, failed after its
 /// attempts, or blocked on something a person must decide.
 pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary> {
-    ensure!(settings.concurrency >= 1, "concurrency must be at least 1");
+    spec.validate()?;
     let mut runs = Runs::open(dev.home())?;
-    runs.prepare(&spec)?;
-    for t in &spec.targets {
-        dev.member(&t.device)
-            .with_context(|| format!("target {} is not a fleet member", &t.device[..8]))?;
-    }
+    let launch = launch_guard(dev.home(), &spec.run)?;
+    let _lock = controller_lock(dev.home(), &spec.run)?;
+    let settings = runs.configure(dev, &spec, settings, None)?;
+    drop(launch);
+    let replicated = plan::replicated(dev, &spec.mission)?;
+    let approved: Option<String> = runs.db.query_row(
+        "SELECT approved FROM run_context WHERE run=?1",
+        [&spec.run],
+        |r| r.get(0),
+    )?;
+    let programs = approved
+        .map(|s| serde_json::from_str(&s))
+        .transpose()?
+        .unwrap_or_default();
     let mut runner = Runner {
         dev,
         spec,
         settings,
         runs,
+        replicated,
+        programs,
         sessions: HashMap::new(),
         down_until: HashMap::new(),
+        watches: HashMap::new(),
+        wake: Arc::new(tokio::sync::Notify::new()),
+        fallback: HashSet::new(),
     };
     runner.run().await
 }
@@ -678,6 +1359,7 @@ mod tests {
     fn spec() -> Spec {
         Spec {
             run: "bench".into(),
+            each_target: false,
             mission: "m1".into(),
             params: vec![
                 ("batch".into(), vec!["1".into(), "2".into()]),
@@ -691,6 +1373,32 @@ mod tests {
                 grant: "g1".into(),
             }],
         }
+    }
+
+    #[test]
+    fn cursors_cannot_skip_or_overwrite_progress() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut runs = Runs::open(dir.path())?;
+        runs.prepare(&spec())?;
+        let attempt = runs.begin("bench", "c000-r1", 1, "device")?;
+        let e = |seq, snapshot| crate::events::Event {
+            seq,
+            state: "running".into(),
+            progress: Some(json!({"step":seq})),
+            at_ms: 1000,
+            revision: 2,
+            snapshot,
+        };
+        runs.project("bench", &attempt, &e(1, false))?;
+        assert!(runs.project("bench", &attempt, &e(3, false)).is_err());
+        assert_eq!(runs.cursor("bench", &attempt)?, 1);
+        runs.project("bench", &attempt, &e(50, true))?;
+        runs.project("bench", &attempt, &e(1, false))?;
+        drop(runs);
+        let runs = Runs::open(dir.path())?;
+        assert_eq!(runs.recent("bench")?[0]["progress"]["step"], 50);
+        assert_eq!(runs.cursor("bench", &attempt)?, 50);
+        Ok(())
     }
 
     #[test]
@@ -718,17 +1426,17 @@ mod tests {
         assert!(runs.prepare(&changed).is_err());
 
         // Attempt ordinals continue after a failure; a valid task is not rerun.
-        let (task, _, n) = runs.next_pending("bench")?.unwrap();
+        let (task, _, n) = runs.next_pending("bench", None)?.unwrap();
         assert_eq!((task.as_str(), n), ("c000-r1", 1));
         let a1 = runs.begin("bench", &task, n, "dev")?;
         runs.set_attempt("bench", &a1, "failed", Some(1))?;
         runs.set_task("bench", &task, "pending", Some("failed"))?;
-        let (_, _, n) = runs.next_pending("bench")?.unwrap();
+        let (_, _, n) = runs.next_pending("bench", None)?.unwrap();
         assert_eq!(n, 2);
         let a2 = runs.begin("bench", &task, n, "dev")?;
         assert_eq!(a2, "bench-c000-r1-a2");
         runs.set_task("bench", &task, "valid", None)?;
-        let (next, _, _) = runs.next_pending("bench")?.unwrap();
+        let (next, _, _) = runs.next_pending("bench", None)?.unwrap();
         assert_eq!(next, "c000-r2");
         let s = runs.summary("bench")?;
         assert_eq!((s.valid, s.attempts, s.retried), (1, 2, 1));

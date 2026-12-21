@@ -38,6 +38,21 @@ pub enum Network {
     /// Replicate a Mission's assignments with Raft. Workers run only committed work.
     #[command(subcommand)]
     Mission(MissionCmd),
+    /// Allow scoped model calls on this device for a paired controller.
+    #[command(subcommand)]
+    Agent(AgentCmd),
+    /// Draft a script locally for review. This never grants access or starts work.
+    Draft {
+        #[arg(long, value_parser = ["python", "sh"])]
+        language: String,
+        #[arg(long)]
+        goal: String,
+        /// Local CLI in preference order. Repeat to permit a fallback.
+        #[arg(long = "agent", value_parser = ["codex", "claude"], default_values_t = ["claude".to_owned(), "codex".to_owned()])]
+        agents: Vec<String>,
+    },
+    /// List recent local script drafts without calling a model.
+    Drafts,
     /// Ask an agent about a run's results; hand over to another on quota exhaustion.
     Analyze {
         /// The matrix run to analyse.
@@ -45,7 +60,8 @@ pub enum Network {
         run: String,
         #[arg(long)]
         question: String,
-        /// `claude` or `codex`, in order of preference. Repeatable.
+        /// Local codex or claude, or claude@ENDPOINT / codex@ENDPOINT for
+        /// aggregate-only analysis on an explicitly authorized device. Repeatable.
         #[arg(long = "agent", default_values_t = ["claude".to_owned(), "codex".to_owned()])]
         agents: Vec<String>,
         /// The run's results directory, to include small result files.
@@ -66,9 +82,48 @@ pub enum Network {
 }
 
 #[derive(Subcommand)]
+pub enum AgentCmd {
+    /// Replace the grant for this peer, mission, CLI and scope. Calls may cost money.
+    Allow {
+        #[arg(long)]
+        peer: EndpointId,
+        #[arg(long)]
+        mission: String,
+        #[arg(long, value_parser=["codex","claude"])]
+        agent: String,
+        /// Keep planning and analysis permissions and budgets separate.
+        #[arg(long, default_value="analysis", value_parser=["analysis","plan"])]
+        scope: String,
+        /// CLI launches, including failed calls. This is not a token limit.
+        #[arg(long, default_value_t = 1)]
+        calls: u32,
+        /// Grant lifetime in seconds (at most one day).
+        #[arg(long, default_value_t = 3600)]
+        ttl: u64,
+    },
+    /// Show local agent grants and counted calls.
+    List,
+    /// Block further calls and reads. Does not cancel an in-flight turn.
+    Revoke { id: String },
+    /// Recover an existing remote decision receipt without a new model call.
+    Result {
+        #[arg(long)]
+        from: EndpointId,
+        #[arg(long)]
+        id: String,
+        #[command(flatten)]
+        route: Route,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum QuotaCmd {
     /// Each pool's windows, as last observed, and whether it can take work.
     Show,
+    /// Query this device's logged-in Codex app-server without starting a model turn.
+    Refresh,
+    /// Read only rate_limits from a Claude Code status line JSON object on stdin.
+    ClaudeStatus,
     /// Record an observation, e.g. one reported by another device on the same pool.
     Record {
         #[arg(long)]
@@ -113,6 +168,9 @@ pub enum WorkflowCmd {
         repeats: Option<u32>,
         #[arg(long)]
         max_attempts: Option<u32>,
+        /// Use an existing grant with this ID on every saved target.
+        #[arg(long)]
+        grant: Option<String>,
         /// `NAME=V1,V2,...` or `NAME=LO..HI` replacing a saved parameter's values.
         #[arg(long = "param", value_parser = parse_param)]
         params: Vec<(String, Vec<String>)>,
@@ -196,12 +254,46 @@ pub enum SnapshotCmd {
         /// `PATH=SOURCE`: copy a file, or a directory's files, into the snapshot.
         #[arg(long = "file", value_parser = parse_pair)]
         files: Vec<(String, PathBuf)>,
-        /// `PATH=LOCATION`: refer to data in place. Never copied or read.
+        /// `PATH=LOCATION`: refer to data in place. Never copied.
         #[arg(long = "external", value_parser = parse_pair)]
         externals: Vec<(String, PathBuf)>,
         /// `PATH=VERSION`: the version you know an external input has. Not verified.
         #[arg(long = "data-version", value_parser = parse_pair)]
         versions: Vec<(String, PathBuf)>,
+        /// Hash each external regular file now and before every fresh attempt.
+        #[arg(long)]
+        verify_external: bool,
+    },
+    /// Recheck object bytes and pinned files. With --exact all data must be pinned.
+    Verify {
+        key: String,
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Let one paired device read the files in a snapshot, excluding external data.
+    Share {
+        key: String,
+        #[arg(long)]
+        peer: EndpointId,
+        #[arg(long, default_value_t = 3600)]
+        ttl: u64,
+    },
+    /// Show issued snapshot shares.
+    Shares,
+    /// Stop serving this snapshot share.
+    Revoke { id: String },
+    /// Import only missing objects, rebinding external inputs to local paths.
+    Pull {
+        #[arg(long)]
+        from: EndpointId,
+        #[arg(long)]
+        share: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long="external",value_parser=parse_pair)]
+        externals: Vec<(String, PathBuf)>,
+        #[command(flatten)]
+        route: Route,
     },
     /// Show a snapshot's entries.
     Show { key: String },
@@ -212,48 +304,119 @@ pub enum SnapshotCmd {
 #[derive(Subcommand)]
 pub enum MatrixCmd {
     /// Run, or resume, a matrix until every sample is valid or needs a decision.
-    Run {
-        /// Stable run id. Running it again resumes; nothing valid is rerun.
-        #[arg(long = "id")]
-        run: String,
-        #[arg(long)]
-        mission: String,
-        /// `NAME=V1,V2,...` or `NAME=LO..HI`. One per positional argument, in order.
-        #[arg(long = "param", value_parser = parse_param, required = true)]
-        params: Vec<(String, Vec<String>)>,
-        /// Runs per parameter combination.
-        #[arg(long, default_value_t = 1)]
-        repeats: u32,
-        /// Attempts per sample, including the first. Only clear failures are retried.
-        #[arg(long, default_value_t = 3)]
-        max_attempts: u32,
-        /// Result file a valid sample must produce. Repeatable.
-        #[arg(long = "expect")]
-        expect: Vec<String>,
-        /// `DEVICE:GRANT`, a device and the grant it approved for this mission.
-        #[arg(long = "target", value_parser = parse_target, required = true)]
-        targets: Vec<(String, String)>,
-        /// `DEVICE=HOST:PORT` route for a target, if LAN discovery cannot find it.
-        #[arg(long = "route", value_parser = parse_route)]
-        routes: Vec<(String, String)>,
-        /// Attempts in flight across all devices.
-        #[arg(long, default_value_t = 4)]
-        concurrency: usize,
-        /// Attempts in flight per device.
-        #[arg(long)]
-        per_device: Option<usize>,
-        /// Priority of submitted attempts on the workers.
-        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
-        priority: i64,
-        /// Directory for results: one subdirectory per sample and summary.json.
-        #[arg(long)]
-        into: PathBuf,
-        /// Skip LAN discovery.
-        #[arg(long)]
-        no_mdns: bool,
-    },
-    /// Show a run's progress from local records, without contacting devices.
+    Run(MatrixArgs),
+    /// Show the progress and current device observations without network calls.
     Status { id: String },
+    /// Hold new admissions. Already started work and transfers continue.
+    Pause { id: String },
+    /// Continue a paused run, or restart its background controller.
+    Resume { id: String },
+    /// Verify the collected files and summarize measurements, without a model.
+    Report {
+        id: String,
+        /// Refresh report.json, report.md and summary.json in the results directory.
+        #[arg(long)]
+        write: bool,
+    },
+    #[command(hide = true)]
+    Drive { id: String },
+}
+
+#[derive(Args, Debug)]
+pub struct MatrixArgs {
+    /// Stable run id. Running it again resumes; nothing valid is rerun.
+    #[arg(long = "id")]
+    run: String,
+    #[arg(long)]
+    mission: String,
+    /// `NAME=V1,V2,...` or `NAME=LO..HI`. One per positional argument, in order.
+    #[arg(long = "param", value_parser = parse_param, required = true)]
+    params: Vec<(String, Vec<String>)>,
+    /// Runs per parameter combination.
+    #[arg(long, default_value_t = 1)]
+    repeats: u32,
+    /// Attempts per sample, including the first. Only clear failures are retried.
+    #[arg(long, default_value_t = 3)]
+    max_attempts: u32,
+    /// Result file a valid sample must produce. Repeatable.
+    #[arg(long = "expect")]
+    expect: Vec<String>,
+    /// Run every combination and repeat on each device, with retries pinned to it.
+    #[arg(long)]
+    each_target: bool,
+    /// `DEVICE:GRANT`, a device and the grant it approved for this mission.
+    #[arg(long = "target", value_parser = parse_target, required = true)]
+    targets: Vec<(String, String)>,
+    /// `DEVICE=HOST:PORT` route for a target, if LAN discovery cannot find it.
+    #[arg(long = "route", value_parser = parse_route)]
+    routes: Vec<(String, String)>,
+    /// Attempts in flight across all devices.
+    #[arg(long, default_value_t = 4)]
+    concurrency: usize,
+    /// Attempts in flight per device.
+    #[arg(long)]
+    per_device: Option<usize>,
+    /// Priority of submitted attempts on the workers.
+    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    priority: i64,
+    /// Directory for results: one subdirectory per sample and summary.json.
+    #[arg(long)]
+    into: PathBuf,
+    /// Skip LAN discovery.
+    #[arg(long)]
+    no_mdns: bool,
+    /// Check grants and print the proposed plan without running or saving anything.
+    #[arg(long, conflicts_with = "detach")]
+    plan: bool,
+    /// Preflight and start an independent background controller.
+    #[arg(long)]
+    detach: bool,
+}
+
+impl MatrixArgs {
+    pub fn parts(self) -> (matrix::Spec, matrix::Settings) {
+        let Self {
+            run,
+            mission,
+            params,
+            repeats,
+            max_attempts,
+            expect,
+            each_target,
+            targets,
+            routes,
+            concurrency,
+            per_device,
+            priority,
+            into,
+            no_mdns,
+            ..
+        } = self;
+        (
+            matrix::Spec {
+                run,
+                mission,
+                params,
+                repeats,
+                max_attempts,
+                expect,
+                each_target,
+                targets: targets
+                    .into_iter()
+                    .map(|(device, grant)| matrix::Target { device, grant })
+                    .collect(),
+            },
+            matrix::Settings {
+                concurrency,
+                priority,
+                routes: routes.into_iter().collect(),
+                per_device,
+                no_mdns,
+                into,
+                poll: Duration::from_millis(250),
+            },
+        )
+    }
 }
 
 fn parse_pair(text: &str) -> Result<(String, PathBuf), String> {
@@ -269,12 +432,12 @@ fn parse_slot(text: &str) -> Result<(String, usize), String> {
     ))
 }
 
-fn parse_param(text: &str) -> Result<(String, Vec<String>), String> {
+pub(crate) fn parse_param(text: &str) -> Result<(String, Vec<String>), String> {
     let (name, values) = text.split_once('=').ok_or("expected NAME=VALUES")?;
     if let Some((lo, hi)) = values.split_once("..")
         && let (Ok(lo), Ok(hi)) = (lo.parse::<i64>(), hi.parse::<i64>())
     {
-        if lo > hi || hi - lo >= 10_000 {
+        if lo > hi || hi.abs_diff(lo) >= 10_000 {
             return Err("invalid range".into());
         }
         return Ok((name.to_owned(), (lo..=hi).map(|n| n.to_string()).collect()));
@@ -312,8 +475,11 @@ pub enum GrantCmd {
         #[arg(long)]
         mission: String,
         /// Script to approve. Its current content is what will run.
-        #[arg(long, conflicts_with_all = ["snapshot", "run"], required_unless_present = "snapshot")]
+        #[arg(long, conflicts_with_all = ["snapshot", "run", "draft"], required_unless_present_any = ["snapshot", "draft"])]
         script: Option<PathBuf>,
+        /// A reviewed draft ID on this device. Supply its interpreter explicitly.
+        #[arg(long, conflicts_with_all = ["snapshot", "run"], requires = "interpreter")]
+        draft: Option<String>,
         /// Snapshot (id or name) whose files each attempt gets a private copy of.
         #[arg(long, requires = "run")]
         snapshot: Option<String>,
@@ -329,6 +495,12 @@ pub enum GrantCmd {
         /// One rule per positional argument: `a,b,c` for exact values, `1..5` for integers.
         #[arg(long = "arg")]
         args: Vec<String>,
+        /// Only expose this output file to the controller. Repeatable.
+        #[arg(long = "output")]
+        outputs: Vec<String>,
+        /// Total permitted attempts over this grant's lifetime, including retries.
+        #[arg(long)]
+        max_runs: Option<u32>,
         /// Per-attempt runtime limit in seconds.
         #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
@@ -474,6 +646,19 @@ enum Command {
     },
 }
 
+async fn drive(dev: &Device, spec: matrix::Spec, settings: matrix::Settings) -> Result<()> {
+    let summary = matrix::run(dev, spec, settings).await?;
+    println!("{}", json!(summary));
+    if !summary.complete() {
+        bail!(
+            "{} of {} samples are not valid, see report.md",
+            summary.tasks - summary.valid,
+            summary.tasks
+        );
+    }
+    Ok(())
+}
+
 pub fn execute(home: &Path, action: Network) -> Result<()> {
     let dev = Device::open(home)?;
     tokio::runtime::Builder::new_multi_thread()
@@ -545,6 +730,50 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         Network::Grant(cmd) => grant(&dev, cmd)?,
         Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Mcp => return crate::mcp::serve(&dev).await,
+        Network::Agent(cmd) => {
+            use sundancer_runtime::delegation;
+            match cmd {
+                AgentCmd::Allow {
+                    peer,
+                    mission,
+                    agent,
+                    scope,
+                    calls,
+                    ttl,
+                } => delegation::allow(
+                    &dev,
+                    &peer.to_string(),
+                    &mission,
+                    &agent,
+                    &scope,
+                    calls,
+                    ttl,
+                )?,
+                AgentCmd::List => delegation::list(&dev)?,
+                AgentCmd::Revoke { id } => delegation::revoke(&dev, &id)?,
+                AgentCmd::Result { from, id, route } => {
+                    let session = Dial::from(route).node(&dev, from).await?;
+                    let result = session.call("pilot.result", json!({"id":id})).await;
+                    session.close().await;
+                    let receipt = result?;
+                    sundancer_runtime::analysis::reconcile_receipt(
+                        dev.home(),
+                        &from.to_string(),
+                        &id,
+                        &receipt,
+                    )?;
+                    receipt
+                }
+            }
+        }
+        Network::Draft {
+            language,
+            goal,
+            agents,
+        } => {
+            json!(sundancer_runtime::draft::create(&dev, &language, goal, agents).await?)
+        }
+        Network::Drafts => json!(sundancer_runtime::draft::list(dev.home())?),
         Network::Analyze {
             run,
             question,
@@ -561,6 +790,24 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             };
             sundancer_runtime::analysis::analyze(dev.home(), &dev.id().to_string(), req).await?
         }
+        Network::Quota(QuotaCmd::Refresh) => {
+            sundancer_runtime::pilot::limits::refresh(dev.home(), &dev.id().to_string()).await?
+        }
+        Network::Quota(QuotaCmd::ClaudeStatus) => {
+            use sundancer_runtime::pilot::{Adapter, limits, now_ms, quota::Quota};
+            let mut text = String::new();
+            io::stdin().take(1048577).read_to_string(&mut text)?;
+            ensure!(text.len() <= 1048576, "status line input too large");
+            let input: Value =
+                serde_json::from_str(&text).context("expected a Claude status line JSON object")?;
+            let pool = Adapter::named("claude")?.pool;
+            let rows = limits::claude_status(&input, &pool, now_ms())?;
+            let quota = Quota::open(dev.home())?;
+            for row in &rows {
+                quota.observe(&dev.id().to_string(), row)?;
+            }
+            json!({"source":"claude:statusline","windows":rows,"model_calls":0})
+        }
         Network::Quota(QuotaCmd::Show) => {
             use sundancer_runtime::pilot::{now_ms, quota::Quota};
             let q = Quota::open(dev.home())?;
@@ -572,7 +819,8 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     "windows": q.windows(&pool)?}),
                 );
             }
-            json!({"pools": pools, "usage": q.usage(None)?, "turns": q.turns(None)?})
+            json!({"pools": pools, "usage": q.usage(None)?, "turns": q.turns(None)?,
+                "requests":q.requests(None)?, "unresolved":q.unresolved()?, "by_agent": q.by_agent()?})
         }
         Network::Quota(QuotaCmd::Record {
             pool,
@@ -613,6 +861,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     into,
                     repeats,
                     max_attempts,
+                    grant,
                     params,
                     keep,
                     routes,
@@ -624,6 +873,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     let o = workflow::Overrides {
                         repeats,
                         max_attempts,
+                        grant,
                         params,
                     };
                     let (spec, version) = workflow::instantiate(dev.home(), &name, &run, &o, keep)?;
@@ -652,54 +902,52 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                 }
             }
         }
-        Network::Snapshot(cmd) => snapshot(&dev, cmd)?,
-        Network::Matrix(MatrixCmd::Status { id }) => json!(Runs::open(dev.home())?.summary(&id)?),
-        Network::Matrix(MatrixCmd::Run {
-            run,
-            mission,
-            params,
-            repeats,
-            max_attempts,
-            expect,
-            targets,
-            routes,
-            concurrency,
-            per_device,
-            priority,
-            into,
-            no_mdns,
-        }) => {
-            let spec = matrix::Spec {
-                run,
-                mission,
-                params,
-                repeats,
-                max_attempts,
-                expect,
-                targets: targets
-                    .into_iter()
-                    .map(|(device, grant)| matrix::Target { device, grant })
-                    .collect(),
+        Network::Snapshot(cmd) => snapshot(&dev, cmd).await?,
+        Network::Matrix(MatrixCmd::Status { id }) => {
+            let runs = Runs::open(dev.home())?;
+            let mut summary = json!(runs.summary(&id)?);
+            summary["paused"] = json!(runs.paused(&id)?);
+            summary["controller"] = json!(runs.supervisor(&id)?);
+            summary["recent"] = json!(runs.recent(&id)?);
+            summary
+        }
+        Network::Matrix(MatrixCmd::Report { id, write }) => {
+            let runs = Runs::open(dev.home())?;
+            let report = if write {
+                runs.publish(&id)?
+            } else {
+                runs.report(&id)?
             };
-            let settings = matrix::Settings {
-                concurrency,
-                priority,
-                routes: routes.into_iter().collect(),
-                per_device,
-                no_mdns,
-                into,
-                poll: Duration::from_millis(250),
-            };
-            let summary = matrix::run(&dev, spec, settings).await?;
-            println!("{}", json!(summary));
-            if !summary.complete() {
-                bail!(
-                    "{} of {} samples are not valid; see summary.json",
-                    summary.tasks - summary.valid,
-                    summary.tasks
-                );
+            json!(report)
+        }
+        Network::Matrix(MatrixCmd::Pause { id }) => {
+            Runs::open(dev.home())?.pause(&id, true)?;
+            json!({"run":id,"paused":true})
+        }
+        Network::Matrix(MatrixCmd::Resume { id }) => crate::controller::resume(&dev, &id)?,
+        Network::Matrix(MatrixCmd::Drive { id }) => {
+            let runs = Runs::open(dev.home())?;
+            return drive(&dev, runs.spec(&id)?, runs.settings(&id)?).await;
+        }
+        Network::Matrix(MatrixCmd::Run(args)) => {
+            let (preview, detach) = (args.plan, args.detach);
+            let (spec, settings) = args.parts();
+            if preview || detach {
+                let plan = sundancer_runtime::plan::preview(&dev, spec, settings).await?;
+                if detach {
+                    crate::controller::start(
+                        &dev,
+                        &plan.spec,
+                        plan.settings.clone(),
+                        Some(&plan),
+                        "matrix",
+                    )?
+                } else {
+                    json!(plan)
+                }
+            } else {
+                return drive(&dev, spec, settings).await;
             }
-            return Ok(());
         }
         Network::Remote(Remote { to, route, action }) => {
             let dial = Dial::from(route);
@@ -717,46 +965,59 @@ async fn run(dev: Device, action: Network) -> Result<()> {
     Ok(())
 }
 
+/// CLI and terminal use the same program, argument and budget rules.
+pub(super) fn grant_request(dev: &Device, cmd: GrantCmd) -> Result<NewGrant> {
+    let GrantCmd::Add {
+        peer,
+        mission,
+        script,
+        draft,
+        snapshot,
+        run,
+        pool,
+        interpreter,
+        args,
+        outputs,
+        max_runs,
+        timeout,
+        ttl,
+        id,
+    } = cmd
+    else {
+        bail!("use grant add")
+    };
+    let script = match draft {
+        Some(id) => Some(sundancer_runtime::draft::resolve(dev.home(), &id)?),
+        None => script,
+    };
+    let program = match (script, snapshot, run) {
+        (Some(path), None, None) => Program::Script(path),
+        (None, Some(snapshot), Some(run)) => Program::Snapshot { snapshot, run },
+        _ => bail!("give --script, --draft with --interpreter, or --snapshot with --run"),
+    };
+    let args = args
+        .iter()
+        .map(|a| ArgRule::parse(a))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(NewGrant {
+        id,
+        peer,
+        mission,
+        program,
+        pool,
+        interpreter,
+        args,
+        timeout_secs: timeout,
+        ttl_secs: ttl,
+        outputs,
+        max_runs,
+    })
+}
+
 fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {
     let ledger = Ledger::open(dev.home())?;
     Ok(match cmd {
-        GrantCmd::Add {
-            peer,
-            mission,
-            script,
-            snapshot,
-            run,
-            pool,
-            interpreter,
-            args,
-            timeout,
-            ttl,
-            id,
-        } => {
-            let program = match (script, snapshot, run) {
-                (Some(path), None, None) => Program::Script(path),
-                (None, Some(snapshot), Some(run)) => Program::Snapshot { snapshot, run },
-                _ => bail!("give either --script, or --snapshot with --run"),
-            };
-            let args = args
-                .iter()
-                .map(|a| ArgRule::parse(a))
-                .collect::<Result<Vec<_>>>()?;
-            json!(ledger.grant(
-                dev,
-                NewGrant {
-                    id,
-                    peer,
-                    mission,
-                    program,
-                    pool,
-                    interpreter,
-                    args,
-                    timeout_secs: timeout,
-                    ttl_secs: ttl,
-                }
-            )?)
-        }
+        grant @ GrantCmd::Add { .. } => json!(ledger.grant(dev, grant_request(dev, grant)?)?),
         GrantCmd::List => json!(ledger.grants()?),
         GrantCmd::Revoke { id } => json!(ledger.revoke(&id)?),
     })
@@ -871,7 +1132,8 @@ async fn wait(
     }
 }
 
-fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
+async fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
+    use sundancer_runtime::sharing;
     let strata = Strata::open(dev.home())?;
     Ok(match cmd {
         SnapshotCmd::Create {
@@ -879,11 +1141,14 @@ fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
             files,
             externals,
             versions,
+            verify_external,
         } => {
+            let count = versions.len();
             let mut versions: std::collections::HashMap<String, String> = versions
                 .into_iter()
                 .map(|(k, v)| (k, v.to_string_lossy().into_owned()))
                 .collect();
+            ensure!(versions.len() == count, "duplicate version");
             let mut sources: Vec<Source> = files
                 .into_iter()
                 .map(|(path, from)| Source::Copy { path, from })
@@ -901,7 +1166,38 @@ fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
                 versions.is_empty(),
                 "--data-version names an input that is not --external"
             );
-            json!(strata.create(sources, name.as_deref())?)
+            json!(strata.create_with_checks(sources, name.as_deref(), verify_external)?)
+        }
+        SnapshotCmd::Verify { key, exact } => {
+            let snapshot = strata.get(&key)?;
+            let unverified = strata.verify(&snapshot)?;
+            ensure!(
+                !exact || unverified.is_empty(),
+                "unverified external inputs: {}",
+                unverified.join(", ")
+            );
+            json!({"snapshot":snapshot.id,"manifest":snapshot.manifest()?.id,
+                   "verified":snapshot.entries.len()-unverified.len(),"unverified":unverified,"exact":unverified.is_empty()})
+        }
+        SnapshotCmd::Share { key, peer, ttl } => sharing::share(dev, &key, &peer.to_string(), ttl)?,
+        SnapshotCmd::Shares => sharing::list(dev)?,
+        SnapshotCmd::Revoke { id } => sharing::revoke(dev, &id)?,
+        SnapshotCmd::Pull {
+            from,
+            share,
+            name,
+            externals,
+            route,
+        } => {
+            let count = externals.len();
+            let bindings = externals
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            ensure!(bindings.len() == count, "duplicate external binding");
+            let session = Dial::from(route).node(dev, from).await?;
+            let result = sharing::pull(dev, &session, &share, name.as_deref(), bindings).await;
+            session.close().await;
+            result?
         }
         SnapshotCmd::Show { key } => json!(strata.get(&key)?),
         SnapshotCmd::List => json!(

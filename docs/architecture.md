@@ -1,8 +1,8 @@
 # 工程架构与模块边界
 
-Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交付一个 `sundancer` 二进制。Beacon、Strata、Pilot、Ignition 是内部模块名。四个库从一开始就可以单独测试，成熟后再考虑独立仓库、发布和品牌。当前 Cargo Workspace 包含 CLI、[Ignition](../crates/ignition/README.md)、Beacon、[Strata](../crates/strata/README.md)、[Pilot](../crates/pilot/README.md) 和 [Runtime](../crates/runtime/README.md)。Strata 不依赖其他 crate，Runtime 在启动 Attempt 前用它物化快照。CLI 的单次管理命令和本地 Worker 直接调用 Ignition；`node serve` 由 Runtime 处理经 Beacon 认证的远程请求，核对授权后交给 Ignition。下面的依赖图描述 Runtime 接入后的目标结构。
+Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交付一个 `sundancer` 二进制。Beacon、Strata、Pilot、Ignition 是内部模块名。四个库从一开始就可以单独测试，成熟后再考虑独立仓库、发布和品牌。当前 Cargo Workspace 包含 CLI、[Ignition](../crates/ignition/README.md)、Beacon、[Strata](../crates/strata/README.md)、[Pilot](../crates/pilot/README.md) 和 [Runtime](../crates/runtime/README.md)。Strata 不依赖其他 crate，Runtime 在启动 Attempt 前用它物化快照。CLI 的单次管理命令和本地 Worker 直接调用 Ignition；`node serve` 由 Runtime 处理经 Beacon 认证的远程请求，核对授权后交给 Ignition。下图对应实际 Cargo 依赖。
 
-## 七个 crate
+## 六个 crate
 
 | 目录 | Cargo 包名 | 职责 |
 | --- | --- | --- |
@@ -10,7 +10,6 @@ Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交�
 | `crates/strata` | `sundancer-strata` | [虚拟文件系统](vfs.md)、快照、私有修改层、缓存和按需物化 |
 | `crates/pilot` | `sundancer-pilot` | [适配 Codex 和 Claude Code](pilot.md)，统一会话、事件、用量和额度观测 |
 | `crates/ignition` | `sundancer-ignition` | 本机进程托管、日志、退出状态、超时、取消和恢复核对 |
-| `crates/core` | `sundancer-core` | [Workspace、Mission、Task](mission.md) 等领域类型与状态规则 |
 | `crates/runtime` | `sundancer-runtime` | [Workflow](workflow.md) 展开、任务调度、授权、预算、持久化和跨模块协作 |
 | `crates/cli` | `sundancer-cli` | 构建 `sundancer`，提供命令行、交互界面和进程入口 |
 
@@ -21,21 +20,22 @@ Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交�
 ```mermaid
 flowchart TD
     CLI --> Runtime
-    Runtime --> Core
+    CLI --> Beacon
+    CLI --> Ignition
     Runtime --> Beacon
     Runtime --> Strata
     Runtime --> Pilot
     Runtime --> Ignition
 ```
 
-- 四个可复用库不依赖 Core、Runtime 或 CLI。各自的公开接口使用本领域的类型。Core 只承载 Sundancer 领域模型，避免把跨模块实现塞进公共库。
+- 四个可复用库不依赖 Runtime 或 CLI。领域类型和状态规则目前归 Runtime 管理，后续视复用情况再提取独立包。
 - 跨库适配放在 Runtime。例如 Strata 只需要按内容标识获取字节，Runtime 检查 Mission 权限后通过 Beacon 读取远程内容。Strata 无需了解 iroh。
 - Pilot 报告额度和会话状态，Runtime 的 [Quota Manager](quota.md) 汇总共享额度池，为调度与交接提供依据。Ignition 管理本机作业，Runtime 维护作业与 Task 执行尝试的对应关系，决定是否重试。
 - 每个可复用库配备自己的 README、最小示例和独立测试。跨节点、跨模块行为在仓库级集成测试中验证。首版不为各库分别部署服务。
 
 ## 一次双机实验
 
-1. Mac 上的 Runtime 通过 Pilot 调用 Claude Code 生成脚本，Strata 固定这次使用的脚本版本。
+1. 先准备并审阅脚本。Strata 可固定输入，按需把缺少的对象共享给 Arch。Mac 从已有授权生成计划，也可由 Pilot 提议参数，确认后才启动。
 2. Runtime 通过 Beacon 向 Arch 提交已授权的执行请求。Arch 核对请求与已有执行记录，借助 Strata 将脚本放入任务目录，复用本地数据。
 3. Arch 上的 Ignition 运行脚本并记录输出。等待期间无需保留 Claude Code 会话。Mac 断线不会触发新一轮执行。
 4. 恢复连接后，Runtime 核对原执行记录，通过 Beacon 按需收集结果。仅在需要分析时通过 Pilot 调用 Agent。

@@ -1,0 +1,28 @@
+/node   Start the worker on this device
+/pair   Create a five-minute invitation, then /join on the other device
+/fleet   Check the full identity before /approve
+/name @device arch   Set a local nickname
+/route @arch HOST:PORT   Verify a new address. Pair with /join --via HOST:PORT INVITATION
+/draft sh @claude GOAL   Save a script to review, without running it
+/drafts   List local files   ·   /drafts ID   Review a saved script
+On each worker, approve a reviewed script for its controller.
+ /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
+Use --draft ID with --interpreter instead of --script for local drafts.
+/grants here   Local grants   ·   /revoke ID   Stop new requests
+/grants   Inspect runnable programs
+
+/run compare mib=1..10 x5 --each --expect benchmark.json
+Add @local @arch to select devices. Omit --each to share the samples.
+/save quick   Save this workflow   ·   /run quick x2   Replay it
+/run quick --grant NEW   Replay with an approved replacement grant
+/pause   Finish active work without scheduling more   ·   /resume
+/runs   Browse experiments   ·   /watch ID   Switch focus
+/report   Recheck files   ·   /analyze QUESTION   Ask Pilot
+
+Plain text proposes a plan using Pilot after confirmation.
+Use @codex or @claude to pin the next decision. Auto can hand off once.
+/analyze @codex @arch/claude Which batch is fastest?
+Remote analysis needs sundancer agent allow on that device.
+@arch/claude @mission-ffn Compare both machines   ·   needs --scope plan
+Monitoring, waiting, retrying and reporting never invoke a model.
+Esc closes a panel. Ctrl+U clears input. Press Ctrl+C twice to leave.

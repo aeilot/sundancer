@@ -1,6 +1,6 @@
 # Data Model · 数据模型与持久化
 
-每台设备维护本地 SQLite 状态。M1 只落地 Ignition 作业与事件。其余为后续 Runtime、Beacon、Pilot、Strata 的逻辑模型，表名与索引可随实现调整。网络映射见[协议草案](protocol.md)。
+各设备维护自己的 SQLite 状态。下文列出 MVP 的实际落盘结构，并将后续扩展单列为目标表。网络映射见[通信协议](protocol.md)。
 
 ## 标识和所有权
 
@@ -19,6 +19,8 @@ erDiagram
 
 Workflow 是模板，复跑创建新 Mission。每个 Mission 指向同一 Mission 内唯一根 Task。父子关系表达分工，依赖表表达执行顺序，提交计划前拒绝循环和跨 Mission 边。矩阵的每组参数及重复序号对应稳定 Task。重试追加 Attempt，不覆盖历史。只有本机进程类型的 Attempt 需要 Job，Ignition 不依赖这些领域对象。
 
+以下领域对象描述目标设计。当前实现中一个 Mission 可包含多次运行，复跑生成独立的 Run，沿用已获授权的 Mission 与任务范围。MVP 只支持固定矩阵。下文按数据库版本记录实际表结构。
+
 ## M1 作业库
 
 默认目录为 `~/.sundancer`，测试可用 `SUNDANCER_HOME` 指定独立目录。目录由当前用户独占，权限为 0700。数据库为 `state.db`，建表以 [Ignition SQL](../crates/ignition/src/schema.sql) 为准。当前版本为 2，首次打开旧库时在写事务中[升级 v1](../crates/ignition/src/migrate_v1.sql)，保留原有状态和事件。未知版本拒绝打开。时间戳为 Unix 毫秒，未知值为 NULL。每个独立目录构成一个本机去重范围。
@@ -34,7 +36,7 @@ Workflow 是模板，复跑创建新 Mission。每个 Mission 指向同一 Missi
 
 - `jobs/<key>/` 的目录键在每个大写字母前插入 `~`，以便在大小写不敏感的卷上区分不同 ID。`supervisor.lock` 由独立 Supervisor 持有。`cancel` 保留本机取消意图，`wake.fifo` 只负责唤醒。
 - `stdout.log` 和 `stderr.log` 各保留当前分段与上一个 `.log.1` 分段，默认每段 8 MiB。`logs.lock` 在轮转与打开读取快照时协调文件名变更。终态记录 `stdout_dropped_bytes` 和 `stderr_dropped_bytes`，分别表示两路因轮转删除的字节数。日志写入失败或管道未及时关闭时在 `detail` 中提示。
-- 运行中查询按需读取主进程的 CPU 时间、当前 RSS 与 `progress.json`，不追加心跳事件。结束时写入 `elapsed_ms`、`cpu_ms`、`peak_rss_bytes` 和 `progress_json`。这些可选字段和退出证据在同一次状态更新中提交。脚本自报进度不会改变状态或触发重试。格式与限制见[脚本进度说明](../crates/ignition/README.md#脚本如何报告进度)。
+- 运行中查询按需读取主进程的 CPU 时间、当前 RSS 与 `progress.json`，不追加心跳事件。结束时写入 `elapsed_ms`、`cpu_ms`、`peak_rss_bytes` 和 `progress_json`。这些可选字段和退出证据在同一次状态更新中提交。脚本自报进度不会改变状态或触发重试。格式与限制见[脚本进度说明](../crates/ignition/README.md#reporting-progress)。
 - 日志和自报进度可能含敏感数据，默认只保存在本机。程序应将需要完整保留的产物另存为文件。
 
 ### 作业状态机
@@ -68,14 +70,36 @@ M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Att
 
 M4 把 `runtime.db` 升级到版本 3，新增 `voting(mission, peer, member_rev)`，记录只投票、不执行的同意。每个 Mission 组一个 `runtime/missions/<mission>.db`：`meta` 存投票、提交位置、应用位置、成员配置和快照；`log` 存 Raft 日志；`assignments` 是复制的已提交分派，按 Attempt 唯一；`dispatched` 只在本机记录对指定给本机的分派做了什么。应用命令与应用位置在同一事务内写入。`runtime/control.json` 保存本机控制通道的端口和令牌。
 
-M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` 保存矩阵规格的各个版本；`analyses(id, step, run, agent, session, status, output)` 记录每次分析的每一步，包括交接。`pilot/pilot.db` 中，`observations` 按 (pool, window) 只保留最新观测；`usage_records` 按原生记录标识去重；`baselines` 保存累计型来源每个会话上次的累计值。
+M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` 保存矩阵规格的各个版本；`analyses(id, step, run, agent, session, status, output)` 记录分析、规划和草稿每次决策的每一步，包括交接。草稿使用 `d-` 开头的标识关联本地 `drafts/<id>/experiment.py` 或 `experiment.sh`，目录权限为 0700，文件权限为 0600。草稿不创建工作项或执行授权。`pilot/pilot.db` 中，`observations` 按 (pool, window) 只保留最新观测；`usage_records` 按原生记录标识去重；`baselines` 保存累计型来源每个会话上次的累计值。
 
 | 文件 | 表或目录 | 写入规则 |
 | --- | --- | --- |
 | `strata/` | `objects/<sha256>`、`snapshots/<id>.json`、`labels/<name>` | 对象只读且按内容去重。快照 ID 由排序后的条目决定，名称不能改指 |
 | `runtime/runs.db`（控制端） | runs、run_tasks、run_attempts | 矩阵规格与稳定 Task 一次写入。Attempt 先记为 `submitting` 再发送，(run, task, ordinal) 唯一 |
 
+## M6 控制器、授权与证据
+
+| 库和版本 | 新增表或字段 | 核心约束 |
+| --- | --- | --- |
+| `runtime/runtime.db` v4 | `attempt_events(job, seq, state, revision, progress, at_ms)` | 以作业为单位保留最近 32 条变化。新订阅仍核对当前成员及 grant |
+| v5 | `grants.outputs`、`grants.max_runs` | 旧授权的输出列表为空、次数无上限。新尝试与预算计数在同一写事务中检查，重放不加次数 |
+| v6 | `agent_grants`、`agent_calls` | 同一设备、Mission、CLI 只有一份未撤销的分析授权。调用 ID 全局唯一，持久化请求摘要、截止时间和脱敏结果，未确认的调用仍占用次数 |
+| v7 | `snapshot_shares` | 绑定成员加入版本、固定快照、期限和撤销时间，只允许读取清单及其中的固定对象 |
+| v8 | `agent_grants.scope` | 旧授权只保留 `analysis`。同一设备、Mission 和 CLI 可以同时持有 `plan` 和 `analysis` 授权，分别计次、替换和撤销 |
+| `runtime/runs.db` v3 | `run_context`、`run_observations`、`run_receipts` | 结果目录按 Run 唯一，保存执行参数、分派模式、批准的程序、暂停标志和后台控制器作业 ID。任务结束与有效收据同事务提交 |
+| v4 | `run_cursors(run, attempt, seq)` | 以 Run 和 Attempt 绑定来源，进度投影和游标一起提交，重复序号不回退 |
+| `pilot/pilot.db` | `agent_requests(id, scope, agent, pool, created_ms, status, reported)` | 先记录请求，再提交。`status` 为空表示尚无确认结果，`reported` 标识是否有用量报告。远端收据按 `delegated:<id>` 去重 |
+| `pilot/pilot.db` | `quota_refreshes(pool, next_ms)` | 同一额度池的显式刷新在 30 秒内复用观测，避免并发启动多个查询 |
+
+矩阵规格的 `each_target` 对旧记录默认为假。分摊模式下每个参数组合和重复号生成一项任务。比较模式的任务 ID 额外带 `d1-`、`d2-` 等前缀，目标顺序固定。一个任务可以有多次尝试，只有一份有效收据。控制端锁阻止同时推进同一 Run。直接分派和 Raft 分派不能在同一次运行中互换。
+
+`summary.json` 保留任务和尝试历史。`report.json` 和 `report.md` 从历史记录及重新校验的文件生成。已完成记录与本次可核验的样本数分别存放。文件丢失不会重写曾经完成的事实，也不能继续参加统计。吞吐量按设备、脚本摘要、参数、硬件、后端、单位和输入指纹分组。
+
+本机设备别名保存在 `runtime/names.json`。快照清单对外分享时移除本机外部路径，接收方显式绑定本地数据。已启用外部文件校验的条目保存 SHA-256。不同机器的本地快照 ID 可以不同，可移植清单 ID 用于比对逻辑输入。
+
 ## Runtime 目标表
+
+以下是后续设计，不能将表名作为已发布的 SQLite 接口。
 
 | 关系 | 关键字段与约束 |
 | --- | --- |

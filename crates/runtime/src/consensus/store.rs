@@ -114,6 +114,12 @@ impl Store {
     }
 
     /// Committed assignments, oldest first.
+    pub fn assignment(&self, attempt: &str) -> Result<Option<Assignment>> {
+        Ok(self.db().query_row(
+            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments WHERE attempt=?1",
+            [attempt], Assignment::from_row).optional()?)
+    }
+
     pub fn assignments(&self) -> Result<Vec<Assignment>> {
         let db = self.db();
         let mut stmt = db.prepare(
@@ -332,7 +338,7 @@ impl RaftLogStorage<Cfg> for Store {
 
 /// The state machine view of the same database.
 #[derive(Clone)]
-pub struct Machine(pub Store);
+pub struct Machine(pub Store, pub Arc<tokio::sync::Notify>);
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -409,6 +415,11 @@ impl RaftStateMachine<Cfg> for Machine {
                 tx.commit().map_err(ioe)?;
                 applied
             };
+            // Never wake admission for an uncommitted append, heartbeat
+            // or replay. One permit covers all committed work in a burst.
+            if applied.fresh {
+                self.1.notify_one();
+            }
             if let Some(responder) = responder {
                 responder.send(applied);
             }
@@ -442,7 +453,9 @@ impl RaftStateMachine<Cfg> for Machine {
                 data: snapshot,
             },
         )?;
-        tx.commit().map_err(ioe)
+        tx.commit().map_err(ioe)?;
+        self.1.notify_one();
+        Ok(())
     }
 
     async fn get_current_snapshot(
@@ -470,7 +483,7 @@ mod tests {
         async fn build(&self) -> Result<(TempDir, Store, Machine), StorageError<Cfg>> {
             let dir = TempDir::new().unwrap();
             let store = Store::open(&dir.path().canonicalize().unwrap().join("m.db")).unwrap();
-            Ok((dir, store.clone(), Machine(store)))
+            Ok((dir, store.clone(), Machine(store, Arc::default())))
         }
     }
 
@@ -509,11 +522,15 @@ mod tests {
             .unwrap();
         assert!(store.undispatched("dev").unwrap().is_empty());
         // Committed entries reach the state machine through apply.
-        let mut machine = Machine(store.clone());
+        use futures_util::FutureExt;
+        let ready: Arc<tokio::sync::Notify> = Arc::default();
+        let mut machine = Machine(store.clone(), ready.clone());
+        assert!(ready.notified().now_or_never().is_none());
         machine
             .apply(futures_util::stream::iter([Ok((entry.clone(), None))]))
             .await
             .unwrap();
+        assert!(ready.notified().now_or_never().is_some());
         assert_eq!(store.undispatched("dev").unwrap(), std::slice::from_ref(&a));
         assert!(store.undispatched("other").unwrap().is_empty());
         store.mark("a1", "accepted").unwrap();
@@ -524,6 +541,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.assignments().unwrap().len(), 1);
+        assert!(ready.notified().now_or_never().is_none());
     }
 
     #[tokio::test]

@@ -1,4 +1,6 @@
+mod controller;
 mod jobs;
+mod live;
 mod mcp;
 mod net;
 use clap::Parser;
@@ -407,7 +409,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(action) = cli.command {
         return jobs::execute(action);
     }
-    let result = run(cli.demo);
+    if !cli.demo {
+        return live::run();
+    }
+    let result = run(true);
     ratatui::restore();
     Ok(result?)
 }

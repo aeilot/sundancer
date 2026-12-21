@@ -23,6 +23,10 @@ services:
   arch:
     <<: *worker
     hostname: arch
+  third:
+    <<: *worker
+    hostname: third
+    profiles: [quorum]
 networks:
   lab:
     internal: true

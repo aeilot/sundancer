@@ -1,9 +1,9 @@
 //! Strata: content-addressed snapshots of experiment inputs.
 //!
 //! A snapshot pins the bytes of small mutable inputs (scripts, configs) and
-//! records large external inputs by location and declared version only.
+//! records large external inputs by reference with optional verification.
 //! Materializing a snapshot gives each task a private, writable directory;
-//! external inputs are linked in place, never copied or scanned.
+//! external inputs stay in place and are read only with explicit opt-in.
 use anyhow::{Context, Result, bail, ensure};
 use nix::{libc, unistd::Uid};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,10 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+mod manifest;
+pub use manifest::Manifest;
+use manifest::{content_id, validate_entries, validate_label, verify_external};
 
 pub const MAX_ENTRIES: usize = 10_000;
 pub const MAX_COPIED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -32,11 +36,13 @@ pub enum Entry {
         executable: bool,
     },
     /// An input that stays where it is. `version` is what the user declared;
-    /// Strata cannot verify it without reading the data, so it never claims to.
+    /// Optional SHA-256 pins a regular file's contents at admission.
     External {
         path: String,
         location: String,
         version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
 }
 
@@ -83,7 +89,7 @@ pub struct Input {
     pub digest: Option<String>,
     pub location: Option<String>,
     pub version: Option<String>,
-    /// Content checked against the snapshot. External inputs are never verified.
+    /// True only for bytes checked against a digest at materialization.
     pub verified: bool,
 }
 
@@ -192,12 +198,15 @@ impl Strata {
             .join(uuid::Uuid::new_v4().simple().to_string())
     }
 
-    /// Store one file by content. `fs::copy` clones on APFS and reflink-capable
-    /// Linux filesystems, so an unchanged file costs no extra data blocks there.
+    /// Store one file by content. fs::copy can use a filesystem clone.
     fn ingest(&self, from: &Path) -> Result<(String, u64, bool)> {
-        let meta = fs::metadata(from)?;
+        let meta = fs::symlink_metadata(from)?;
         ensure!(meta.is_file(), "{} is not a regular file", from.display());
         let executable = meta.mode() & 0o111 != 0;
+        ensure!(
+            meta.len() <= MAX_COPIED_BYTES,
+            "input too large, use an external entry"
+        );
         let tmp = self.tmp();
         fs::copy(from, &tmp).with_context(|| format!("copy {}", from.display()))?;
         // Digest the copy, not the source, which may still be changing.
@@ -205,6 +214,10 @@ impl Strata {
         let target = self.object(&digest);
         if target.try_exists()? {
             fs::remove_file(&tmp)?;
+            ensure!(
+                digest_file(&target)? == (digest.clone(), size),
+                "stored object failed verification"
+            );
         } else {
             fs::set_permissions(&tmp, fs::Permissions::from_mode(0o400))?;
             fs::rename(&tmp, &target)?;
@@ -213,12 +226,16 @@ impl Strata {
     }
 
     pub fn create(&self, sources: Vec<Source>, label: Option<&str>) -> Result<Snapshot> {
-        if let Some(label) = label {
-            ensure!(
-                valid_path(label) && !label.contains('/') && !label.starts_with("s-"),
-                "invalid snapshot name"
-            );
-        }
+        self.create_with_checks(sources, label, false)
+    }
+
+    pub fn create_with_checks(
+        &self,
+        sources: Vec<Source>,
+        label: Option<&str>,
+        verify_external: bool,
+    ) -> Result<Snapshot> {
+        validate_label(label)?;
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
         let mut copied = 0u64;
         let add = |entry: Entry, entries: &mut BTreeMap<String, Entry>| -> Result<()> {
@@ -234,8 +251,8 @@ impl Strata {
         for source in sources {
             match source {
                 Source::Copy { path, from } => {
-                    let meta =
-                        fs::metadata(&from).with_context(|| format!("read {}", from.display()))?;
+                    let meta = fs::symlink_metadata(&from)
+                        .with_context(|| format!("read {}", from.display()))?;
                     let files: Vec<(String, PathBuf)> = if meta.is_dir() {
                         walk(&from)?
                             .into_iter()
@@ -279,6 +296,17 @@ impl Strata {
                             "invalid version"
                         );
                     }
+                    let digest = if verify_external {
+                        Some(
+                            digest_file(&location)
+                                .with_context(|| {
+                                    format!("external input {path} must be a regular file")
+                                })?
+                                .0,
+                        )
+                    } else {
+                        None
+                    };
                     let location = location
                         .to_str()
                         .context("external location must be UTF-8")?
@@ -288,27 +316,20 @@ impl Strata {
                             path,
                             location,
                             version,
+                            digest,
                         },
                         &mut entries,
                     )?;
                 }
             }
         }
-        ensure!(!entries.is_empty(), "a snapshot needs at least one entry");
-        // A file path may not also be a directory of another entry.
-        let paths: Vec<&String> = entries.keys().collect();
-        for pair in paths.windows(2) {
-            ensure!(
-                !pair[1].starts_with(&format!("{}/", pair[0])),
-                "{} is both a file and a directory",
-                pair[0]
-            );
-        }
-        let entries: Vec<Entry> = entries.into_values().collect();
-        let mut hash = Sha256::new();
-        hash.update(b"sundancer/snapshot/1\0");
-        hash.update(serde_json::to_vec(&entries)?);
-        let id = format!("s-{}", &hex(hash.finalize())[..32]);
+        self.publish(entries.into_values().collect(), label)
+    }
+
+    fn publish(&self, entries: Vec<Entry>, label: Option<&str>) -> Result<Snapshot> {
+        validate_label(label)?;
+        validate_entries(&entries, false)?;
+        let id = content_id(&entries)?;
         let path = self.root.join("snapshots").join(format!("{id}.json"));
         let snapshot = match self.read(&path)? {
             Some(existing) => existing,
@@ -331,11 +352,20 @@ impl Strata {
                     bail!("snapshot name {label} already refers to {}", old.trim())
                 }
                 Ok(_) => {}
-                Err(_) => {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     let tmp = self.tmp();
                     fs::write(&tmp, &id)?;
-                    fs::rename(&tmp, &file)?;
+                    let linked = fs::hard_link(&tmp, &file);
+                    fs::remove_file(tmp)?;
+                    if let Err(err) = linked {
+                        ensure!(
+                            err.kind() == io::ErrorKind::AlreadyExists
+                                && fs::read_to_string(&file)?.trim() == id,
+                            "snapshot name {label} is not available"
+                        );
+                    }
                 }
+                Err(err) => return Err(err.into()),
             }
         }
         Ok(snapshot)
@@ -343,7 +373,15 @@ impl Strata {
 
     fn read(&self, path: &Path) -> Result<Option<Snapshot>> {
         match fs::read(path) {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Ok(bytes) => {
+                let snap: Snapshot = serde_json::from_slice(&bytes)?;
+                snap.check()?;
+                ensure!(
+                    path.file_stem().and_then(|p| p.to_str()) == Some(&snap.id),
+                    "snapshot id mismatch"
+                );
+                Ok(Some(snap))
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -392,16 +430,19 @@ impl Strata {
 
     /// Build a private, writable view of `snapshot` at `dir`, which must not
     /// exist. Copied files are checked against their digest; external inputs
-    /// are linked in place and reported as unverified.
+    /// are linked in place. Only explicitly pinned references are hashed.
     pub fn materialize(&self, snapshot: &Snapshot, dir: &Path) -> Result<Vec<Input>> {
-        ensure!(!dir.exists(), "{} already exists", dir.display());
+        snapshot.check()?;
+        ensure!(
+            fs::symlink_metadata(dir).is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
+            "{} already exists",
+            dir.display()
+        );
         let parent = dir.parent().context("no parent")?;
-        let staging = parent.join(format!(
-            ".{}.tmp",
-            dir.file_name().and_then(|n| n.to_str()).unwrap_or("view")
-        ));
-        let _ = fs::remove_dir_all(&staging);
-        private_dir(&staging)?;
+        let staging_dir = tempfile::Builder::new()
+            .prefix(".strata-")
+            .tempdir_in(parent)?;
+        let staging = staging_dir.path();
         let mut inputs = Vec::new();
         for entry in &snapshot.entries {
             let target = staging.join(entry.path());
@@ -440,24 +481,22 @@ impl Strata {
                     path,
                     location,
                     version,
+                    digest,
                 } => {
-                    if !Path::new(location).try_exists()? {
-                        let _ = fs::remove_dir_all(&staging);
-                        bail!(Unavailable(path.clone()));
-                    }
+                    verify_external(path, location, digest.as_deref())?;
                     symlink(location, &target)?;
                     inputs.push(Input {
                         path: path.clone(),
                         kind: "external".into(),
-                        digest: None,
+                        digest: digest.clone(),
                         location: Some(location.clone()),
                         version: version.clone(),
-                        verified: false,
+                        verified: digest.is_some(),
                     });
                 }
             }
         }
-        fs::rename(&staging, dir)?;
+        fs::rename(staging, dir)?;
         Ok(inputs)
     }
 }

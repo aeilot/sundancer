@@ -124,6 +124,7 @@ pub struct Groups {
     dir: PathBuf,
     map: Mutex<HashMap<String, Arc<Group>>>,
     opening: tokio::sync::Mutex<()>,
+    pub(super) ready: Arc<tokio::sync::Notify>,
 }
 
 fn config(mission: &str) -> Result<Arc<Config>> {
@@ -178,6 +179,7 @@ impl Groups {
             dev,
             map: Mutex::new(HashMap::new()),
             opening: tokio::sync::Mutex::new(()),
+            ready: Arc::default(),
         });
         for entry in std::fs::read_dir(&groups.dir)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
@@ -228,7 +230,7 @@ impl Groups {
             config(mission)?,
             factory,
             store.clone(),
-            Machine(store.clone()),
+            Machine(store.clone(), self.ready.clone()),
         )
         .await?;
         let group = Arc::new(Group {
@@ -297,6 +299,14 @@ impl Groups {
         let Command::Assign(a) = &cmd;
         check(a)?;
         let group = self.get(mission).ok_or(Refusal("NOT_FOUND"))?;
+        if !group
+            .raft
+            .voter_ids()
+            .chain(group.raft.learner_ids())
+            .any(|id| id.0 == a.device)
+        {
+            bail!(Refusal("INVALID_ARGUMENT"));
+        }
         let deadline = Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -306,6 +316,9 @@ impl Groups {
             match timeout(left, group.raft.client_write(cmd.clone())).await {
                 Err(_) => bail!(Refusal("NO_QUORUM")),
                 Ok(Ok(resp)) => {
+                    if !resp.data.fresh && group.store.assignment(&a.attempt)?.as_ref() != Some(a) {
+                        bail!(Refusal("CONFLICT"));
+                    }
                     return Ok(
                         json!({"mission":mission,"attempt":a.attempt,"committed":true,
                         "index":resp.log_id.index,"fresh":resp.data.fresh}),
@@ -335,6 +348,34 @@ impl Groups {
                 Ok(Err(e)) => return Err(e.into()),
             }
         }
+    }
+
+    /// A committed assignment may be refused before an attempt exists in
+    /// the worker ledger. Only its original submitter can see that outcome.
+    pub fn dispatch_refusal(
+        &self,
+        mission: &str,
+        peer: &str,
+        attempt: &str,
+    ) -> Result<Option<Refusal>> {
+        let Some(group) = self.get(mission) else {
+            return Ok(None);
+        };
+        let Some(item) = group.store.assignment(attempt)? else {
+            return Ok(None);
+        };
+        if item.by != peer || item.device != self.me_id() {
+            return Ok(None);
+        }
+        Ok(match group.store.outcome(attempt)?.as_deref() {
+            Some("accepted") => Some(Refusal("OUTCOME_UNKNOWN")),
+            Some("refused:BUDGET_EXCEEDED") => Some(Refusal("BUDGET_EXCEEDED")),
+            Some("refused:EXPIRED") => Some(Refusal("EXPIRED")),
+            Some("refused:INTEGRITY") => Some(Refusal("INTEGRITY")),
+            Some("refused:CONFLICT") => Some(Refusal("CONFLICT")),
+            Some(_) => Some(Refusal("DENIED")),
+            None => None,
+        })
     }
 
     pub async fn status(&self, mission: &str) -> Result<Value> {
@@ -392,7 +433,8 @@ impl Groups {
 
     /// Hand committed assignments addressed to this device to local admission.
     /// Each is checked against this device's grants for the assigning device.
-    pub fn dispatch(&self, enqueue: impl Fn(&str, Submit) -> Result<()>) -> Result<()> {
+    pub fn dispatch(&self, enqueue: impl Fn(&str, Submit) -> Result<()>) -> Result<bool> {
+        let mut retry = false;
         let me = self.me().0;
         for group in self.all() {
             for a in group.store.undispatched(&me)? {
@@ -409,13 +451,14 @@ impl Groups {
                     Err(e) => {
                         if let Some(r) = e.downcast_ref::<Refusal>() {
                             group.store.mark(&a.attempt, &format!("refused:{}", r.0))?;
+                        } else {
+                            retry = true;
                         }
-                        // Anything else is retried on the next pass.
                     }
                 }
             }
         }
-        Ok(())
+        Ok(retry)
     }
 
     /// Handle a Raft or Mission RPC from an authenticated fleet member.

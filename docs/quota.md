@@ -1,6 +1,6 @@
 # 额度、Token 记账与自动切换
 
-> **M5 已实现：** 按池合并观测、重置后记为未知、累计用量去重、排除耗尽池和按重置时间优先，见 [Pilot 说明](../crates/pilot/README.md)。Codex App Server 查询、Status Line 接入和历史补录尚未实现。
+当前版本通过本机 CLI 获取实际返回的窗口和用量。`/usage` 与 `sundancer quota show` 只读取本机数据库。额度是服务商报告的窗口用量百分比与重置时间，Token 是已发生的用量，二者不做换算。操作步骤见 [Pilot 说明](../crates/pilot/README.md)。
 
 Pilot 在各设备上采集观测值。Runtime 的 Quota Manager 按共享额度池汇总，供各 Mission 的调度器选择 Agent。普通脚本不需要模型额度，监控和重连不触发推理。
 
@@ -8,20 +8,28 @@ Pilot 在各设备上采集观测值。Runtime 的 Quota Manager 按共享额度
 
 | 来源 | 触发方式 | 适用范围 |
 | --- | --- | --- |
-| [Codex App Server](https://learn.chatgpt.com/docs/app-server) | 按需调用 `account/rateLimits/read`，运行期间接收 `account/rateLimits/updated` | 保留服务商返回的各额度池、窗口、已用百分比和重置时间 |
+| [Codex App Server](https://learn.chatgpt.com/docs/app-server) | `/refresh` 或 `sundancer quota refresh` 按需调用 `account/rateLimits/read` | 保留服务商返回的各额度池、窗口、已用百分比和重置时间 |
 | [Claude Code 原生事件](https://code.claude.com/docs/en/changelog) | 正常执行时监听 `rate_limit_event` | 只记录实际返回的状态、利用率和重置时间。只有告警时不推算百分比 |
-| [Claude Code Status Line](https://code.claude.com/docs/en/statusline) | 用户可选接入已有交互会话 | 仅采集可用的额度字段，允许缺少某个窗口 |
-| 本机历史日志 | 默认关闭，用户明确开启后补录 | 仅补充 Token 用量，不能还原订阅余额 |
+| [Claude Code Status Line](https://code.claude.com/docs/en/statusline) | 将已有状态栏 JSON 的副本送入 `sundancer quota claude-status` | 仅采集可用的额度字段，允许缺少某个窗口 |
+| 本机历史日志 | 尚未实现，当前无需读取历史会话 | 仅补充 Token 用量，不能还原订阅余额 |
 
-启动时读取本地缓存。用户查看额度或即将分派 Agent 任务时，如数据不足且适配器支持查询，再按需刷新。合并同一额度池的并发查询，失败时退避。空闲不轮询，不启动空白对话或发送探测 Prompt。登录凭据留在官方 CLI。
+Codex 使用本机已登录的 App Server，经标准输入输出请求额度。同一设备、同一池在 30 秒内复用缓存，查询失败也不立刻重试。Claude 可选接入现有 Status Line，仅读取 `rate_limits`。不改动 CLI 配置，不通过空 Prompt 探测。没有实时数据时显示未知。
 
-按服务商、已确认的共享账号和额度池标识归并观测值。多台设备共用一份订阅时不叠加余额。无法判断是否共享时标记待确认，不把更换设备当作获得新额度。每个窗口分别保存来源、观测时间和可用的重置时间。缺失或过期的窗口显示未知，可附上次观测值和时间。
+Sundancer 启动一次性规划、分析和草稿 CLI 时，从子进程环境移除常见 API Key 和云平台计费开关，不修改用户环境。CLI 保存的登录和账户计费设置仍然有效。缺失或无效的 Token 计数保留为未知。Codex 同一次调用中若先有临时错误后有成功终态，不会重复向第二个 Agent 发起请求。
+
+默认将不同设备的 CLI 分开。若两端共用订阅，在启动 Worker 和控制端之前将 `SUNDANCER_CODEX_POOL` 或 `SUNDANCER_CLAUDE_POOL` 设成相同的非默认值。远端分析根据设备与服务商关联池标识，不传登录凭据。同一个池的相同时间窗口保留最新一次观测。已耗尽的共享池不能通过切换到另一台设备再次入选。新的远端 Codex 查询只可清除该设备此前的临时拒绝记录，不能清除其他设备或周窗口的限制。
 
 ## Token 记账
 
+每次准备启动本机 CLI 或提交远端调用前，先写入一条独立请求。`quota show` 下的 `requests.attempts` 是尝试次数。`reported` 是有用量报告的请求，`unreported` 是已收到结果但未报告用量的请求，`unresolved` 指尚未获得确认的请求。后两者的实际费用未知。`turns` 保留原有语义，表示去重后的用量记录条数。历史记录不回填请求数。两端都保留委托记录，同一次委托的用量不跨设备相加。
+
+账本将普通输入、缓存读取、缓存写入和输出分开。Codex 的 `input_tokens` 包含读取和写入，先扣除这两项再记录普通输入。Claude Code 分别报告三类输入。推理 Token 已计入输出。若两项缓存合计大于总输入，保留用量未知。[真实 CLI 和本地固定回复](acceptance.md#已安装-cli-的离线验收)可以检查相同总量在两端的分类。
+
+若远端回执丢失，`/usage` 列出近期未确认的收据。`sundancer agent result --from ID --id RECEIPT` 核对发起时的设备和 Agent，取得结果时更新原请求及其用量，重复查询不会重复入账。查收据不会启动新的推理、应用计划或执行脚本。
+
 按任务执行尝试、会话和轮次关联用量。累计事件只记相对上次的新增量，恢复会话时延续基线。事件重放和历史补录按原生记录标识去重。无法可靠去重或归属 Mission 的记录单独标注，避免抬高总数。
 
-历史补录在本机提取计量字段和去重所需的最少标识，不保存或上传对话、工具参数和原始日志。关闭后停止读取。保留各服务商对缓存、推理和总 Token 的统计口径，避免重复加总。分开展示用量、按 API 单价估算的价值和已确认的实际支出，未知支出不显示为零。
+未来的历史补录计划在本机提取计量字段和去重所需的最少标识，不保存或上传对话、工具参数和原始日志。关闭后停止读取。保留各服务商对缓存、推理和总 Token 的统计口径，避免重复加总。分开展示用量、按 API 单价估算的价值和已确认的实际支出，未知支出不显示为零。
 
 ## 调度与切换
 

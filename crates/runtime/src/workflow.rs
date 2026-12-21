@@ -19,6 +19,8 @@ pub struct Saved {
 pub struct Overrides {
     pub repeats: Option<u32>,
     pub max_attempts: Option<u32>,
+    /// Explicitly use a new, already approved grant on the same devices.
+    pub grant: Option<String>,
     pub params: Vec<(String, Vec<String>)>,
 }
 
@@ -108,6 +110,11 @@ pub fn instantiate(
     if let Some(m) = o.max_attempts {
         spec.max_attempts = m;
     }
+    if let Some(grant) = &o.grant {
+        for target in &mut spec.targets {
+            target.grant.clone_from(grant);
+        }
+    }
     for (pname, values) in &o.params {
         let slot = spec
             .params
@@ -116,11 +123,13 @@ pub fn instantiate(
             .with_context(|| format!("workflow has no parameter {pname:?}"))?;
         slot.1 = values.clone();
     }
-    let mut version = saved.version;
-    if keep {
-        version = store(&Runs::open(home)?, name, &spec)?.version;
-    }
     spec.run = run.into();
     spec.validate()?;
+    let mut version = saved.version;
+    if keep {
+        let mut template = spec.clone();
+        template.run.clear();
+        version = store(&Runs::open(home)?, name, &template)?.version;
+    }
     Ok((spec, version))
 }

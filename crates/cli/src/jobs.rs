@@ -207,12 +207,16 @@ fn jobs(store: &Store, Jobs { json, command }: Jobs) -> Result<()> {
     Ok(())
 }
 
-pub fn execute(action: Action) -> Result<()> {
-    let home = match env::var_os("SUNDANCER_HOME") {
+pub fn home() -> Result<PathBuf> {
+    Ok(match env::var_os("SUNDANCER_HOME") {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(env::var_os("HOME").context("set HOME or SUNDANCER_HOME")?)
             .join(".sundancer"),
-    };
+    })
+}
+
+pub fn execute(action: Action) -> Result<()> {
+    let home = home()?;
     let store = Store::open(&home)?;
     match action {
         Action::Network(action) => crate::net::execute(&home, action),

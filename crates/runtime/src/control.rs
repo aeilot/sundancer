@@ -69,25 +69,33 @@ pub(crate) async fn bind(home: &Path) -> Result<(TcpListener, String)> {
     Ok((listener, token))
 }
 
-pub(crate) async fn serve(listener: TcpListener, token: String, groups: Arc<Groups>) {
+pub(crate) async fn serve(listener: TcpListener, token: String, ctx: Arc<crate::Context>) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
-        let groups = groups.clone();
+        let ctx = ctx.clone();
         let token = token.clone();
         tokio::spawn(async move {
-            let _ = connection(stream, &token, &groups).await;
+            let _ = connection(stream, &token, ctx).await;
         });
     }
 }
 
-async fn connection(mut stream: TcpStream, token: &str, groups: &Groups) -> Result<()> {
+async fn connection(mut stream: TcpStream, token: &str, ctx: Arc<crate::Context>) -> Result<()> {
     let req: Request = wire::read(&mut stream, MAX).await?;
     let reply = if req.token != token {
         json!({"error":{"code":"DENIED","message":"wrong control token"}})
     } else {
-        match handle(groups, &req.method, req.params).await {
+        let result = if req.method.starts_with("mission.") {
+            handle(&ctx.groups, &req.method, req.params).await
+        } else {
+            tokio::task::spawn_blocking(move || {
+                ctx.control(&ctx.dev.id().to_string(), &req.method, req.params)
+            })
+            .await?
+        };
+        match result {
             Ok(v) => json!({"ok": v}),
             Err(e) => {
                 let code = e.downcast_ref::<Refusal>().map_or("BUSY", |r| r.0);
@@ -186,11 +194,15 @@ pub async fn local(home: &Path, method: &str, params: Value) -> Result<Value> {
     .await?;
     let reply: Value = wire::read(&mut stream, MAX).await?;
     if let Some(err) = reply.get("error") {
-        bail!(
-            "{}: {}",
-            err["code"].as_str().unwrap_or("BUSY"),
-            err["message"].as_str().unwrap_or("")
-        );
+        let code = err["code"].as_str().unwrap_or("BUSY").to_owned();
+        let message = err["message"].as_str().unwrap_or("").to_owned();
+        let retryable = matches!(code.as_str(), "BUSY" | "NOT_READY" | "NO_QUORUM");
+        return Err(anyhow::Error::new(wire::Failure {
+            code: code.clone(),
+            message: message.clone(),
+            retryable,
+        })
+        .context(format!("{code}: {message}")));
     }
     Ok(reply["ok"].clone())
 }

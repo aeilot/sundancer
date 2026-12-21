@@ -313,3 +313,78 @@ fn only_the_majority_side_of_a_partition_commits_and_nothing_runs_twice() {
         .collect();
     assert_eq!(Value::Array(on_mac), view(&arch));
 }
+
+#[test]
+fn proposals_are_bound_to_the_sending_voter_and_cannot_bypass_commit() {
+    let temp = tempdir().unwrap();
+    let (script, gate, log) = gate_script(temp.path());
+    let mut ctl = Device::new(temp.path(), "ctl");
+    let mut arch = Device::new(temp.path(), "arch");
+    ctl.serve();
+    arch.join(&ctl);
+    arch.serve();
+    grant(&arch, "g", &ctl, &script);
+    let route = format!("{}={}", arch.id, arch.addr);
+    let created = json(
+        &ctl.home,
+        &[
+            "mission", "create", "--id", "m4", "--member", &arch.id, "--route", &route,
+        ],
+    );
+    assert_eq!(created["leader"], ctl.id);
+    wait_for("voters", || {
+        status(&arch, "m4")["voters"].as_array().unwrap().len() == 2
+    });
+    let raw = ctl.remote(
+        &arch,
+        &[
+            "submit",
+            "--mission",
+            "m4",
+            "--task",
+            "x",
+            "--attempt",
+            "x",
+            "--grant",
+            "g",
+            "--",
+            "x",
+        ],
+    );
+    refused(&ctl.home, &strs(&raw), "DENIED");
+    let host = sundancer_beacon::Device::open(&arch.home).unwrap();
+    let dial = sundancer_beacon::Dial {
+        via: Some(ctl.addr.clone()),
+        no_mdns: true,
+        ..Default::default()
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let session = dial.node(&host, ctl.id.parse().unwrap()).await.unwrap();
+        let fake = serde_json::json!({"mission":"m4","command":{"assign":{
+            "task":"x","attempt":"x","grant":"g","device":arch.id,"args":["x"],"by":ctl.id
+        }}});
+        let err = session.call("mission.propose", fake).await.unwrap_err();
+        assert_eq!(err.to_string(), "DENIED");
+        session.close().await;
+    });
+    assert_eq!(jobs(&arch), 0);
+    assert!(
+        status(&ctl, "m4")["assignments"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(gate.join("x"), "").unwrap();
+    assert_eq!(committed(&ctl, "x", &arch, "g")["fresh"], true);
+    wait_for("authorized work", || started(&log) == ["x"]);
+    let changed = assign(&ctl, "x", &arch, "other", "5");
+    assert!(
+        !changed.status.success() && String::from_utf8_lossy(&changed.stderr).contains("CONFLICT"),
+        "{changed:?}"
+    );
+    assert_eq!(jobs(&arch), 1);
+    assert_eq!(
+        status(&ctl, "m4")["assignments"].as_array().unwrap().len(),
+        1
+    );
+}

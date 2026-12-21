@@ -3,11 +3,18 @@
 //! A remote device never sends a command line. It names a grant that the user
 //! of this device recorded, plus arguments inside that grant's range.
 pub mod analysis;
+mod analysis_remote;
 pub mod client;
 mod consensus;
 pub mod control;
+pub mod delegation;
+pub mod draft;
+pub mod events;
 mod ledger;
 pub mod matrix;
+pub mod plan;
+pub mod report;
+pub mod sharing;
 pub mod workflow;
 
 use anyhow::{Result, bail};
@@ -26,10 +33,11 @@ use sundancer_ignition::{Job, Spec, Store};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     task::{JoinSet, spawn_blocking},
-    time::timeout,
 };
 
-pub use ledger::{ArgRule, Artifact, Grant, Ledger, NewGrant, Program, valid_id, valid_name};
+pub use ledger::{
+    ArgRule, Artifact, Grant, GrantPreview, Ledger, NewGrant, Program, valid_id, valid_name,
+};
 pub use sundancer_pilot as pilot;
 pub use sundancer_strata as strata;
 use sundancer_strata::{Strata, Unavailable};
@@ -56,6 +64,7 @@ pub type Launch = Arc<dyn Fn(&Store, &Spec, &[(String, OsString)]) -> Result<Job
 const MAX_ARG: usize = 256;
 const IDLE: Duration = Duration::from_secs(60);
 const ADMISSION_TICK: Duration = Duration::from_millis(250);
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +139,14 @@ fn view(
         .as_deref()
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
     {
+        let mut inputs = inputs;
+        if let Some(entries) = inputs.as_array_mut() {
+            for input in entries {
+                if let Some(obj) = input.as_object_mut() {
+                    obj.remove("location");
+                }
+            }
+        }
         value["inputs"] = inputs;
     }
     if let Some(job) = job
@@ -171,10 +188,16 @@ impl Context {
             mission_id: req.mission_id.clone(),
             attempt_id: req.attempt_id.clone(),
         };
+        if self.groups.get(&req.mission_id).is_some() {
+            // Replicated missions must never bypass the quorum via task.submit.
+            bail!(Refusal("DENIED"));
+        }
         self.enqueue(peer, req)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
-        let _ = self.admit();
+        if !matches!(self.admit(), Ok(false)) {
+            self.groups.ready.notify_one();
+        }
         self.status(peer, attempt, false)
     }
 
@@ -218,7 +241,9 @@ impl Context {
     /// Start waiting attempts while their pools have room: highest priority
     /// first, then arrival order. Authorization is checked again at launch.
     /// Running attempts are never stopped to make room.
-    fn admit(&self) -> Result<()> {
+    /// Returns true if there is work still waiting for a slot or launch.
+    fn admit(&self) -> Result<bool> {
+        let mut waiting = false;
         let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         let ledger = Ledger::open(self.dev.home())?;
         let store = Store::open(self.dev.home())?;
@@ -250,6 +275,7 @@ impl Context {
                 .get(&grant.pool)
                 .is_some_and(|limit| used >= *limit)
             {
+                waiting = true;
                 continue;
             }
             match self.start(&ledger, &store, &q, &grant) {
@@ -267,10 +293,10 @@ impl Context {
                     ledger.set_phase(&q.job, "queued", "blocked")?;
                 }
                 // Launch not confirmed: stay queued. Ignition deduplicates the retry.
-                Err(_) => {}
+                Err(_) => waiting = true,
             }
         }
-        Ok(())
+        Ok(waiting)
     }
 
     fn start(
@@ -286,7 +312,14 @@ impl Context {
                 let work = ledger.workdir(&q.job)?;
                 if !work.exists() {
                     let strata = Strata::open(self.dev.home())?;
-                    let inputs = strata.materialize(&strata.get(id)?, &work)?;
+                    let snapshot = strata.get(id).map_err(|_| Refusal("INTEGRITY"))?;
+                    let inputs = strata.materialize(&snapshot, &work).map_err(|e| {
+                        if e.is::<Unavailable>() {
+                            e
+                        } else {
+                            Refusal("INTEGRITY").into()
+                        }
+                    })?;
                     ledger.set_inputs(&q.job, &serde_json::to_string(&inputs)?)?;
                 }
                 Some(work)
@@ -317,8 +350,24 @@ impl Context {
     fn status(&self, peer: &str, req: AttemptRef, cancel: bool) -> Result<Value> {
         ids(&[&req.mission_id, &req.attempt_id])?;
         let mut ledger = Ledger::open(self.dev.home())?;
-        let mut record = ledger.attempt(peer, &req.mission_id, &req.attempt_id)?;
-        ledger.authorize(&self.dev, peer, &record.mission, &record.grant_id)?;
+        let mut record = match ledger.attempt(peer, &req.mission_id, &req.attempt_id) {
+            Ok(record) => record,
+            Err(e) if code(&e) == "NOT_FOUND" => {
+                if let Some(reason) =
+                    self.groups
+                        .dispatch_refusal(&req.mission_id, peer, &req.attempt_id)?
+                {
+                    // Admission can complete between checking the two ledgers.
+                    ledger
+                        .attempt(peer, &req.mission_id, &req.attempt_id)
+                        .map_err(|_| reason)?
+                } else {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        let grant = ledger.authorize(&self.dev, peer, &record.mission, &record.grant_id)?;
         if cancel
             && record.phase == "queued"
             && ledger.set_phase(&record.job, "queued", "cancelled")?
@@ -341,7 +390,9 @@ impl Context {
             Some(job) if !job.active() => Some(ledger.collect(&record)?),
             _ => None,
         };
-        Ok(view(&record, None, job, artifacts))
+        let mut status = view(&record, None, job, artifacts);
+        status["program"] = json!(plan::ProgramInfo::from(&grant));
+        Ok(status)
     }
 
     fn control(&self, peer: &str, method: &str, value: Value) -> Result<Value> {
@@ -357,6 +408,34 @@ impl Context {
                     "sampled_ms":sundancer_beacon::now_ms()}),
                 )
             }
+            "pilot.offer" | "pilot.submit" | "pilot.result" => {
+                delegation::handle(&self.dev, peer, method, value)
+            }
+            "snapshot.manifest" => sharing::describe(&self.dev, peer, value),
+            "grant.describe" => {
+                let req: plan::GrantRef = params(value)?;
+                ids(&[&req.mission_id, &req.grant_id])?;
+                let ledger = Ledger::open(self.dev.home())?;
+                let grant = ledger.authorize(&self.dev, peer, &req.mission_id, &req.grant_id)?;
+                if grant.snapshot.is_none() {
+                    ledger.argv(&grant, &[], None)?;
+                }
+                Ok(json!(plan::ProgramInfo::read(&ledger, &grant)?))
+            }
+            "grant.list" => {
+                params::<Empty>(value)?;
+                let ledger = Ledger::open(self.dev.home())?;
+                let grants: Vec<_> = ledger
+                    .grants()?
+                    .iter()
+                    .filter(|g| {
+                        g.peer == peer
+                            && ledger.authorize(&self.dev, peer, &g.mission, &g.id).is_ok()
+                    })
+                    .map(|g| plan::ProgramInfo::read(&ledger, g))
+                    .collect::<Result<_>>()?;
+                Ok(json!(grants))
+            }
             "task.submit" => self.submit(peer, params(value)?),
             "task.status" => self.status(peer, params(value)?, false),
             "task.cancel" => self.status(peer, params(value)?, true),
@@ -365,7 +444,7 @@ impl Context {
     }
 
     /// Resolve an artifact the caller may read and position it at `offset`.
-    fn open(&self, peer: &str, req: &Fetch) -> Result<(Artifact, std::fs::File, u64)> {
+    fn open(&self, peer: &str, req: &Fetch) -> Result<(Artifact, std::fs::File, u64, String)> {
         ids(&[&req.mission_id])?;
         if self.dev.member(peer).is_err() {
             bail!(Refusal("DENIED"));
@@ -386,7 +465,7 @@ impl Context {
         }
         file.seek(SeekFrom::Start(req.offset))?;
         let length = artifact.size - req.offset;
-        Ok((artifact, file, length))
+        Ok((artifact, file, length, record.grant_id))
     }
 }
 
@@ -401,7 +480,6 @@ pub async fn serve(
     spawn_blocking(move || Store::open(&home)?.reconcile()).await??;
     let groups = consensus::Groups::open(dev.clone()).await?;
     let (control, token) = control::bind(dev.home()).await?;
-    tokio::spawn(control::serve(control, token, groups.clone()));
     let ctx = Arc::new(Context {
         dev,
         launch,
@@ -409,20 +487,36 @@ pub async fn serve(
         groups,
         admission: Mutex::new(()),
     });
+    tokio::spawn(control::serve(control, token, ctx.clone()));
     let mut active = JoinSet::new();
-    // Jobs end without telling anyone; a cheap local pass frees their slots.
-    let mut tick = tokio::time::interval(ADMISSION_TICK);
+    // Direct submissions run admission immediately. Raft wakes us *after*
+    // commit. Only a non-empty queue needs fast polling for newly free slots.
+    // Keep expensive snapshot preparation off the connection accept loop.
+    let mut next_scan = tokio::time::Instant::now();
+    let mut scans = JoinSet::new();
     loop {
         tokio::select! {
             Some(_) = active.join_next(), if !active.is_empty() => {}
-            _ = tick.tick() => {
+            Some(scanned) = scans.join_next(), if !scans.is_empty() => {
+                let interval = if matches!(scanned, Ok(false)) {
+                    RECONCILE_INTERVAL
+                } else {
+                    ADMISSION_TICK
+                };
+                next_scan = tokio::time::Instant::now() + interval;
+            }
+            _ = async {
+                tokio::select! {
+                    _ = ctx.groups.ready.notified() => {}
+                    _ = tokio::time::sleep_until(next_scan) => {}
+                }
+            }, if scans.is_empty() => {
                 let ctx = ctx.clone();
-                let _ = spawn_blocking(move || {
-                    // Committed assignments for this device join local admission.
-                    let _ = ctx.groups.dispatch(|by, req| ctx.enqueue(by, req));
-                    ctx.admit()
-                })
-                .await;
+                scans.spawn_blocking(move || {
+                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(by, req));
+                    let waiting = ctx.admit();
+                    !matches!((retry,waiting), (Ok(false),Ok(false)))
+                });
             }
             incoming = listener.accept(), if active.len() < 64 => {
                 let Some(incoming) = incoming else { break };
@@ -441,15 +535,39 @@ pub async fn serve(
 
 async fn handle(ctx: Arc<Context>, session: Session) -> Result<()> {
     let peer = session.peer();
+    let mut streams = JoinSet::new();
     loop {
-        let (mut tx, mut rx) = timeout(IDLE, session.conn.accept_bi()).await??;
+        let (mut tx, mut rx) = tokio::select! {
+            _ = streams.join_next(), if !streams.is_empty() => continue,
+            _ = tokio::time::sleep(IDLE), if streams.is_empty() => return Ok(()),
+            incoming = session.conn.accept_bi() => incoming?,
+        };
         let (kind, req) = read_request(&mut rx, session.max).await?;
+        if kind == wire::EVENTS {
+            if req.method != "event.subscribe" || streams.len() >= 64 {
+                let err = if req.method != "event.subscribe" {
+                    "UNSUPPORTED"
+                } else {
+                    "BUSY"
+                };
+                reply(&mut tx, &wire::failure(&req.id, err), session.max).await?;
+            } else {
+                streams.spawn(events::serve(
+                    ctx.clone(),
+                    peer.clone(),
+                    req,
+                    tx,
+                    session.max,
+                ));
+            }
+            continue;
+        }
         if kind == wire::ARTIFACT {
-            if req.method != "artifact.fetch" {
+            if !matches!(req.method.as_str(), "artifact.fetch" | "snapshot.fetch") {
                 reply(&mut tx, &wire::failure(&req.id, "UNSUPPORTED"), session.max).await?;
                 continue;
             }
-            send_artifact(&ctx, &peer, &req.id, req.params, &mut tx, session.max).await?;
+            send_artifact(&ctx, &peer, req, &mut tx, session.max).await?;
             continue;
         }
         let id = req.id.clone();
@@ -483,30 +601,68 @@ async fn handle(ctx: Arc<Context>, session: Session) -> Result<()> {
 async fn send_artifact(
     ctx: &Arc<Context>,
     peer: &str,
-    id: &str,
-    value: Value,
+    request: wire::Request,
     tx: &mut SendStream,
     max: usize,
 ) -> Result<()> {
     let worker = ctx.clone();
     let who = peer.to_owned();
-    let opened = spawn_blocking(move || {
-        let req: Fetch = params(value)?;
-        let opened = worker.open(&who, &req)?;
-        Ok::<_, anyhow::Error>((req, opened))
+    let id = &request.id;
+    let opened = spawn_blocking(move || -> Result<_> {
+        if request.method == "snapshot.fetch" {
+            let req: sharing::Fetch = params(request.params)?;
+            let opened = sharing::open(&worker.dev, &who, &req)?;
+            Ok((None, req.offset, opened))
+        } else {
+            let req: Fetch = params(request.params)?;
+            let opened = worker.open(&who, &req)?;
+            Ok((Some(req.mission_id), req.offset, opened))
+        }
     })
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r);
-    let (req, (artifact, file, length)) = match opened {
+    let (mission_id, offset, (artifact, file, length, grant)) = match opened {
         Ok(v) => v,
         Err(err) => return reply(tx, &wire::failure(id, code(&err)), max).await,
     };
     let meta = json!({"artifact_id":artifact.artifact_id,"name":artifact.name,
-        "size":artifact.size,"offset":req.offset,"length":length,"digest":artifact.digest});
+        "size":artifact.size,"offset":offset,"length":length,"digest":artifact.digest});
     wire::write(tx, &wire::success(id, meta), max).await?;
+    // A long transfer cannot rely indefinitely on authorization at offset 0.
+    // Keep one buffer in flight, recheck access at least once per MiB and
+    // after a slow write. An interrupted stream remains a resumable partial.
     let mut body = tokio::fs::File::from_std(file).take(length);
-    tokio::io::copy(&mut body, tx).await?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut since_check = 0;
+    let mut checked = std::time::Instant::now();
+    while body.limit() > 0 {
+        if since_check >= 1024 * 1024 || checked.elapsed() >= Duration::from_secs(1) {
+            let (dev, who, mission, scope) = (
+                ctx.dev.clone(),
+                peer.to_owned(),
+                mission_id.clone(),
+                grant.clone(),
+            );
+            spawn_blocking(move || -> Result<()> {
+                if let Some(mission) = mission {
+                    Ledger::open(dev.home())?.authorize(&dev, &who, &mission, &scope)?;
+                } else {
+                    sharing::authorize(&dev, &who, &scope)?;
+                }
+                Ok(())
+            })
+            .await??;
+            since_check = 0;
+            checked = std::time::Instant::now();
+        }
+        let n = body.read(&mut buffer).await?;
+        if n == 0 {
+            bail!(Refusal("INTEGRITY"));
+        }
+        tokio::time::timeout(Duration::from_secs(30), tx.write_all(&buffer[..n])).await??;
+        since_check += n;
+    }
     tx.flush().await?;
     tx.finish()?;
     Ok(())

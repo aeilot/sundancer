@@ -1,5 +1,11 @@
 # Workspace 与 Mission
 
+## 当前入口
+
+每个 `SUNDANCER_HOME` 是一个本地工作空间，不要求 Git 仓库。Mission 以稳定名称关联授权、可选投票组和多次实验。每次矩阵执行有独立的 Run ID 和结果目录，一个样本对应一个 Task。明确失败后重试才分配新的 Attempt ID。`/watch @mission-ffn` 打开这个 Mission 最近的一次运行，`/watch trial` 打开指定运行。
+
+多个 Mission 可以共用一个终端和 Worker。暂停其中一个不会影响其他 Mission。当前界面保存运行进度、参数、结果和模型决策记录，完整对话的跨端迁移和多阶段任务图仍是设计方向。
+
 ## Workspace 组织相关工作
 
 Workspace 是长期保留的项目空间，可以包含多个 Mission。例如「推理性能研究」可以同时包含「比较 Mac 和 Arch 的推理性能」和「评估量化对精度的影响」。两项工作各自验收，可以由不同设备负责调度。

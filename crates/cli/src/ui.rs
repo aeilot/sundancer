@@ -5,10 +5,10 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-const SUN: Color = Color::Rgb(255, 155, 84);
-const MINT: Color = Color::Rgb(105, 206, 166);
-const BLUE: Color = Color::Rgb(118, 172, 237);
-const DIM: Color = Color::Rgb(139, 148, 163);
+pub(crate) const SUN: Color = Color::Rgb(255, 155, 84);
+pub(crate) const MINT: Color = Color::Rgb(105, 206, 166);
+pub(crate) const BLUE: Color = Color::Rgb(118, 172, 237);
+pub(crate) const DIM: Color = Color::Rgb(139, 148, 163);
 type Row = Line<'static>;
 fn label(s: &str) -> Row {
     Line::from(s.to_owned().fg(DIM))
@@ -330,6 +330,46 @@ fn modal(f: &mut Frame, area: Rect, a: &App) {
     }
     row(f, inner, inner.height - 1, label(hint));
 }
+pub(crate) fn draft(f: &mut Frame, r: Rect, text: &str, mentions: &[Mention], hint: &str) -> usize {
+    let mut input_width = 0;
+    let mut offset = text.len();
+    for (i, ch) in text.char_indices().rev() {
+        let w = ch.width().unwrap_or(0);
+        if input_width + w > usize::from(r.width.saturating_sub(4)) {
+            break;
+        }
+        offset = i;
+        input_width += w;
+    }
+    let mut spans = vec!["› ".fg(SUN).bold()];
+    if text.is_empty() {
+        spans.push(hint.fg(DIM));
+    } else {
+        {
+            for mention in mentions {
+                let range = &mention.range;
+                if range.end <= offset {
+                    continue;
+                }
+                if offset < range.start {
+                    spans.push(text[offset..range.start].into());
+                }
+                let color = match mention.kind {
+                    MentionKind::Device => BLUE,
+                    MentionKind::Agent => MINT,
+                    MentionKind::Mission => SUN,
+                };
+                spans.push(text[offset.max(range.start)..range.end].fg(color).bold());
+                offset = range.end;
+            }
+        }
+        spans.push(text[offset..].into());
+    }
+    f.render_widget(Line::from(spans), r);
+
+    input_width
+}
+
 pub fn draw(f: &mut Frame, a: &App) {
     let area = f.area();
     let exiting = a.exit_at.is_some();
@@ -405,43 +445,16 @@ pub fn draw(f: &mut Frame, a: &App) {
     } else {
         &a.input
     };
-    let mut input_width = 0;
-    let mut offset = text.len();
-    for (i, ch) in text.char_indices().rev() {
-        let w = ch.width().unwrap_or(0);
-        if input_width + w > usize::from(r.width - 4) {
-            break;
-        }
-        offset = i;
-        input_width += w;
-    }
-    let mut spans = vec!["› ".fg(SUN).bold()];
-    if text.is_empty() {
-        spans.push(hint.fg(DIM));
-    } else {
-        if a.view != View::Menu {
-            for mention in &a.mentions {
-                let range = &mention.range;
-                if range.end <= offset {
-                    continue;
-                }
-                if offset < range.start {
-                    spans.push(text[offset..range.start].into());
-                }
-                let color = match mention.kind {
-                    MentionKind::Device => BLUE,
-                    MentionKind::Agent => MINT,
-                    MentionKind::Mission => SUN,
-                };
-                spans.push(text[offset.max(range.start)..range.end].fg(color).bold());
-                offset = range.end;
-            }
-        }
-        spans.push(text[offset..].into());
-    }
-    f.render_widget(
-        Line::from(spans),
+    let input_width = draft(
+        f,
         Rect::new(r.x, r.y + footer + 1, r.width, 1),
+        text,
+        if a.view == View::Menu {
+            &[]
+        } else {
+            &a.mentions
+        },
+        hint,
     );
     let keys = if exiting {
         warning

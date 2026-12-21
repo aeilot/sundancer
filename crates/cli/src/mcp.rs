@@ -1,12 +1,11 @@
 //! Sundancer MCP server on stdin/stdout, for an agent session the user
 //! already has open. It reads state and starts runs; it never plans with a
 //! model. Started runs are Ignition jobs, so they outlive the session.
-use crate::jobs;
+use crate::controller;
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::Path};
+use std::{path::Path, time::Duration};
 use sundancer_beacon::Device;
-use sundancer_ignition::{Spec, Store};
 use sundancer_runtime::{
     matrix::{self, Runs},
     pilot::{now_ms, quota::Quota},
@@ -42,6 +41,7 @@ fn tools() -> Value {
             "repeats":{"type":"integer","minimum":1},
             "max_attempts":{"type":"integer","minimum":1},
             "expect":{"type":"array","items":{"type":"string"}},
+            "each_target":{"type":"boolean"},
             "targets":{"type":"array","items":target},
             "routes":routes,
             "concurrency":{"type":"integer","minimum":1},
@@ -133,15 +133,28 @@ fn absolute(args: &Value, key: &str) -> Result<String> {
     Ok(p)
 }
 
-fn routes(args: &Value, argv: &mut Vec<OsString>) -> Result<()> {
-    if let Some(map) = args.get("routes").and_then(Value::as_object) {
-        for (device, via) in map {
-            let via = via.as_str().context("route must be HOST:PORT")?;
-            argv.push("--route".into());
-            argv.push(format!("{device}={via}").into());
-        }
-    }
-    Ok(())
+fn settings(args: &Value) -> Result<matrix::Settings> {
+    let routes = args
+        .get("routes")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    let concurrency = args
+        .get("concurrency")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or(4);
+    Ok(matrix::Settings {
+        concurrency,
+        priority: 0,
+        routes,
+        per_device: None,
+        no_mdns: false,
+        into: absolute(args, "into")?.into(),
+        poll: Duration::from_millis(250),
+    })
 }
 
 fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
@@ -173,29 +186,11 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
         }
         "run_results" => {
             let into = absolute(args, "into")?;
-            let mut files = Vec::new();
-            let mut budget: u64 = 128 * 1024;
-            for task in std::fs::read_dir(&into)?.flatten() {
-                let path = task.path();
-                if path.is_file() {
-                    continue;
-                }
-                for f in std::fs::read_dir(&path)?.flatten() {
-                    let len = f.metadata()?.len();
-                    let mut v = json!({"task":task.file_name().to_string_lossy(),
-                        "name":f.file_name().to_string_lossy(),"bytes":len});
-                    if len <= budget
-                        && let Ok(t) = std::fs::read_to_string(f.path())
-                    {
-                        budget -= len;
-                        v["content"] = json!(t);
-                    }
-                    files.push(v);
-                }
-            }
-            let summary = std::fs::read_to_string(Path::new(&into).join("summary.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            let runs = Runs::open(home)?;
+            let dir = Path::new(&into);
+            let run = runs.run_at(dir)?;
+            let files = runs.files(&run, dir, 128 * 1024)?;
+            let summary = runs.summary(&run)?;
             Ok(json!({"summary":summary,"files":files}))
         }
         "start_matrix" => {
@@ -217,16 +212,30 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
                         Ok((text(p, "name")?, values))
                     })
                     .collect::<Result<_>>()?,
-                repeats: args["repeats"].as_u64().unwrap_or(1) as u32,
-                max_attempts: args["max_attempts"].as_u64().unwrap_or(3) as u32,
-                expect: args["expect"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect()
-                    })
+                repeats: args
+                    .get("repeats")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
+                    .unwrap_or(1),
+                max_attempts: args
+                    .get("max_attempts")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
+                    .unwrap_or(3),
+                expect: args
+                    .get("expect")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
                     .unwrap_or_default(),
+                each_target: args
+                    .get("each_target")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
+                    .unwrap_or(false),
                 targets: args["targets"]
                     .as_array()
                     .context("targets")?
@@ -239,77 +248,22 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
                     })
                     .collect::<Result<_>>()?,
             };
-            spec.validate()?;
-            for (_, values) in &spec.params {
-                ensure!(
-                    values.iter().all(|v| !v.contains(',') && !v.contains("..")),
-                    "parameter values may not contain ',' or '..'"
-                );
-            }
-            // Same run id, same spec: resume. Different spec: refused here,
-            // before anything is started.
-            Runs::open(home)?.prepare(&spec)?;
-            let mut argv: Vec<OsString> = vec![
-                std::env::current_exe()?.into(),
-                "matrix".into(),
-                "run".into(),
-                "--id".into(),
-                run.clone().into(),
-                "--mission".into(),
-                spec.mission.clone().into(),
-                "--repeats".into(),
-                spec.repeats.to_string().into(),
-                "--max-attempts".into(),
-                spec.max_attempts.to_string().into(),
-                "--into".into(),
-                absolute(args, "into")?.into(),
-                "--concurrency".into(),
-                args["concurrency"].as_u64().unwrap_or(4).to_string().into(),
-            ];
-            for (name, values) in &spec.params {
-                argv.push("--param".into());
-                argv.push(format!("{name}={}", values.join(",")).into());
-            }
-            for e in &spec.expect {
-                argv.push("--expect".into());
-                argv.push(e.into());
-            }
-            for t in &spec.targets {
-                argv.push("--target".into());
-                argv.push(format!("{}:{}", t.device, t.grant).into());
-            }
-            routes(args, &mut argv)?;
-            launch(home, &format!("matrix-{run}"), argv, &run)
+            controller::start(dev, &spec, settings(args)?, None, "matrix")
         }
         "start_workflow" => {
             let name = text(args, "name")?;
             let run = text(args, "run")?;
-            workflow::get(home, &name)?;
-            let mut argv: Vec<OsString> = vec![
-                std::env::current_exe()?.into(),
-                "workflow".into(),
-                "run".into(),
-                name.into(),
-                "--id".into(),
-                run.clone().into(),
-                "--into".into(),
-                absolute(args, "into")?.into(),
-            ];
-            if let Some(r) = args["repeats"].as_u64() {
-                argv.push("--repeats".into());
-                argv.push(r.to_string().into());
-            }
-            routes(args, &mut argv)?;
-            launch(home, &format!("workflow-{run}"), argv, &run)
+            let overrides = workflow::Overrides {
+                repeats: args
+                    .get("repeats")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?,
+                ..Default::default()
+            };
+            let (spec, _) = workflow::instantiate(home, &name, &run, &overrides, false)?;
+            controller::start(dev, &spec, settings(args)?, None, "workflow")
         }
         _ => bail!("unknown tool {name:?}"),
     }
-}
-
-/// One Ignition job per run id: asking twice returns the same job.
-fn launch(home: &Path, job: &str, argv: Vec<OsString>, run: &str) -> Result<Value> {
-    let spec = Spec::new(Some(job.to_owned()), argv, None)?.with_cwd(Some(home.canonicalize()?))?;
-    let store = Store::open(home)?;
-    let started = jobs::start_with_env(&store, &spec, &[])?;
-    Ok(json!({"run": run, "job": started.id, "state": started.state}))
 }
