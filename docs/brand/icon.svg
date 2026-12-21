@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title description">
+  <title id="title">Sundancer &#xB7; First Light</title>
+  <desc id="description">A rising sun above a curved horizon in deep space.</desc>
+  <defs>
+    <clipPath id="frame">
+      <rect width="256" height="256" rx="52"/>
+    </clipPath>
+    <radialGradient id="aura">
+      <stop offset="0" stop-color="#ffeeca"/>
+      <stop offset="0.12" stop-color="#ffbd6f" stop-opacity="0.96"/>
+      <stop offset="0.31" stop-color="#ff7828" stop-opacity="0.7"/>
+      <stop offset="0.55" stop-color="#ec3c10" stop-opacity="0.25"/>
+      <stop offset="0.82" stop-color="#d64110" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#ad3618" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hot">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.08" stop-color="#fff6c8"/>
+      <stop offset="0.21" stop-color="#ffd26b" stop-opacity="0.96"/>
+      <stop offset="0.44" stop-color="#ffb452" stop-opacity="0.73"/>
+      <stop offset="1" stop-color="#fd4f0d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim">
+      <stop offset="0" stop-color="#e24820" stop-opacity="0"/>
+      <stop offset="0.2" stop-color="#ff5115" stop-opacity="0.28"/>
+      <stop offset="0.35" stop-color="#ff7a2f" stop-opacity="0.92"/>
+      <stop offset="0.47" stop-color="#ffdf95"/>
+      <stop offset="0.5" stop-color="#ffffea"/>
+      <stop offset="0.53" stop-color="#ffdf95"/>
+      <stop offset="0.65" stop-color="#ff7a2f" stop-opacity="0.92"/>
+      <stop offset="0.8" stop-color="#ff5115" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#e24820" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="#08090b" d="M0 0h256v256H0z"/>
+    <ellipse cx="128" cy="136" rx="177" ry="122" fill="url(#aura)"/>
+    <ellipse cx="128" cy="136" rx="98" ry="64" fill="url(#hot)"/>
+    <circle cx="128" cy="136" r="28" fill="#fff7d3"/>
+    <path d="M-6 170Q128 91 262 170V260H-6Z" fill="#08090b"/>
+    <path d="M-6 170Q128 91 262 170" stroke="url(#rim)" stroke-width="6" fill="none"/>
+  </g>
+</svg>
