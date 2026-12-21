@@ -1,4 +1,4 @@
-# Sundancer 1.1 · A distributed agent harness for machines you own
+# Sundancer 1.2 · A distributed agent harness for machines you own
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
@@ -19,7 +19,7 @@ The client reads a shared snapshot and asks each worker to check a script. It re
 | One computer | `/node`, then `/start @local` | 6 verified samples |
 | Mac and Linux | `/pair` on the Mac, then follow the pairing steps | 12 verified samples and 3 comparisons |
 
-Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.1 without migrating old data, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.2 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -35,11 +35,31 @@ Use the same version on both devices. Run these commands in a shell, then enter 
 ./sundancer
 ```
 
-Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Tab** for the device panel, **/** for commands and **Esc** to close a preview.
+Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Tab** to toggle the device panel, **/** for commands and **Esc** to close a preview.
 
 When a preview says `Read to end`, use **↓**, **Page Down** or **End** to reach the last line before confirming. Edit commands with **←**, **→**, **Home**, **End** and **Delete**. On an empty line, **↑** restores the last failed command when the footer offers it. Invitations, notes and model prompts are excluded. Paste one command at a time. Line breaks separate arguments without submitting the command.
 
 **Native scripts run with the worker account's file and network permissions.** Check the caller, code and allowed arguments on each device before granting access.
+
+## Read a conversation
+
+Open Sundancer 1.2 with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
+
+Use `/theme` to choose dark, light or monochrome for this session. Set `SUNDANCER_THEME` to `dark`, `light` or `mono` before launch to pick a default. An explicit theme overrides automatic detection. Otherwise a nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Without a light background hint from `COLORFGBG`, the default color theme is dark.
+
+| Goal | Action |
+| --- | --- |
+| Find an answer | Open `/runs`, choose a row with an analysis, then press **Enter** to switch runs or **H** to read its history without switching. |
+| Read a long answer | **PgUp** and **PgDn** scroll the conversation. **Home** and **End** jump to the beginning or end when the prompt is empty. |
+| See what you can do | Press **↓** or **Enter** on an empty prompt. Use **↑↓** to choose an action. |
+| Change what a message does | **Shift+Tab** cycles through **New plan**, **Analyze results** and, after an analysis or design, **Follow up**. The arrow marks the active mode. You can still use slash commands directly. |
+| Check a worker or task | At 100 columns or wider the panel opens alongside the conversation. **Tab** toggles it. In narrower windows **Tab** switches between the two views. |
+
+After an analysis, the answer stays on the main screen. If the prompt is idle it switches to **Analyze results**. **Follow up** also includes the previous question and summary for review. Confirm the recipients and the excerpt before sending. Starting the terminal or switching runs restores **New plan**. Navigation and reading history make no model requests.
+
+`/history ID` includes local notes. In the shell, `./sundancer history ID --full` includes findings and suggested next steps. Omit `--full` for the original summary format. Replace `ID` with a run ID.
+
+The terminal checks saved routes to paired workers in the background. It shows new grants after the first successful check. Open `/grants`, select a program and press **Enter**. **T** prepares a draft if attempts remain. **L** lists visible tasks for that mission. Starting a task still requires review. The panel follows the latest direct task you open in this session. If it shows `last known`, reopen the task to refresh it.
 
 ## Run a direct task
 
@@ -70,12 +90,25 @@ To use an existing agent, open `/mcp` and configure a trusted client with the di
 3. When the run completes, enter `/report`. Look for `6 / 6 verified`. Use `/usage` to check for zero new model requests.
 4. For one more run within the grant, use `/save quick` and then `/run quick --offline`. If you only want a single device, skip to **Find results and stop a worker** below.
 
+## Check LAN discovery
+
+This optional check works before or after pairing. Enter `/node` on the Mac and find its full ID under `this device` in `/fleet`. On Linux, run the following command in a shell. If the terminal UI is open, use `/quit` to return to the shell. The worker keeps running.
+
+```sh
+./sundancer node discover --seconds 5
+```
+
+Look for the Mac's ID in `endpoint` and at least one address in `addresses`. An empty array (`[]`) means the scan found no other advertising devices in that interval. Check that the Mac worker has mDNS enabled and the LAN allows multicast. Pairing can still work using an address in the invitation.
+
+Discovery finds candidate addresses. In v1.2, joining a fleet still requires a private invitation. Run `./sundancer` to reopen the UI.
+
 ## Pair once
 
 1. On the Mac, type `/pair` and press **C**. When you see `Copied to clipboard`, send the invitation privately to the other device. It expires in five minutes.
-2. On Linux, paste the invitation into Sundancer. Check the owner ID against the Mac, then press **Y**.
+2. On Linux, paste the invitation into Sundancer and press **Enter**. Check the owner ID against the Mac, then press **Y**.
 3. When the request arrives, press **R** on the Mac. If several devices are waiting or you already closed the invitation, open `/fleet`, select a request with **↑** or **↓** and press **Enter**. Compare the full ID with the Linux ID. Press **Y** to approve or **N** to reject. Wait for both devices to show as paired.
 4. On the Mac, type `/name @PREFIX arch` with the Linux ID prefix. On Linux, type `/name @PREFIX mac` with the Mac ID prefix.
+5. Run `/doctor @arch` on the Mac and `/doctor @mac` on Linux. Each side should show the other worker's platform, version and available interpreters. These checks run no scripts and make no model calls.
 
 Copy uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` or `xsel` on X11. If the clipboard is unavailable, select the borderless text starting with `sd1.` or press **C** to retry. **Ctrl+C** keeps its usual exit behavior.
 
@@ -136,7 +169,7 @@ On Linux, grant access to the Mac.
 /run compare mib=1..3 x2 @local @arch --each --expect benchmark.json --id first
 ```
 
-Expect 12 samples with two repeats per input on each device. Press **Y** to begin. Tab opens Mission Control. Press Ctrl+C twice to leave while the background controller continues. Keep the computer awake to schedule new work.
+Expect 12 samples with two repeats per input on each device. Press **Y** to begin. Watch progress in Mission Control. If the panel is hidden, press **Tab**. Press Ctrl+C twice to leave while the background controller continues. Keep the computer awake to schedule new work.
 
 - Reopen Sundancer and enter `/watch first`. Once complete, `/report` should show 12 verified samples and three comparisons.
 - Find the original files and `report.md` in `~/.sundancer/results/first`, or under `$SUNDANCER_HOME/results/first` when using a custom home.
@@ -173,6 +206,10 @@ python3 dev/m6/accelerator.py --paired --verify "$HOME/.sundancer/results/gpu/re
 ```
 
 ## Optional agents
+
+Use `/agents` to choose a default planner or add `@codex` to one goal to use only the local Codex CLI. On the controller, `/refresh` reads Codex quota without making a model request. Check `/usage` afterward. An agent marked `unknown` has no current quota data in this workspace. Claude Code reports limits through normal CLI events or its status line.
+
+For a goal using an existing grant, **Y** at `Ask Pilot for a plan?` sends the goal and program details to the selected planner. That request can consume subscription quota. To preview only, press **Esc** at `Review plan`. Pressing **Y** there starts the work.
 
 With a logged-in local Codex or Claude Code CLI, try `/design @codex @local @arch @mission-math Square 2 and 3 twice and write value.txt`. Review the script and proposed matrix before sharing. For a draft alone, use `/draft sh @claude GOAL`. A plain-language goal can also plan from existing grants.
 

@@ -24,7 +24,7 @@ The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations
 
 | Observation | What to check |
 | --- | --- |
-| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.1 exposes 14 tools or 10 with `--read-only`. |
+| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.2 exposes 14 tools or 10 with `--read-only`. |
 | No programs or `DENIED` | Check the caller's full identity, mission, positional arguments, grant expiry and revocation on the worker. A replicated Mission requires committed assignments. |
 | Lost connection while submitting | List tasks on the same worker. Retry with the original controller identity, worker ID, mission, grant, task ID and arguments. |
 | `CONFLICT` or `BUDGET_EXCEEDED` | Inspect the original receipt before choosing another task ID. Only the worker can issue another grant. |

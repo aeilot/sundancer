@@ -341,29 +341,13 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
             )))
         }
         Work::Grants => {
-            let (items, mut lines) = catalogue(dev, fleet, &[], None).await?;
-            for c in items {
-                let g = c.program;
-                lines.push(format!(
-                    "@{}   {} / {}   {} {}   {}",
-                    c.alias,
-                    g.mission,
-                    g.grant,
-                    g.os,
-                    g.arch,
-                    g.digest.chars().take(12).collect::<String>()
-                ));
-                lines.push(format!("     arguments  {}", json!(g.args)));
-                if let Some(left) = g.remaining_runs {
-                    lines.push(format!("     {left} attempts left"));
-                }
-            }
-            Ok(Answer::Page("Approved programs".into(), lines))
+            let (items, notes) = catalogue(dev, fleet, &[], None).await?;
+            Ok(super::grants::programs(items, notes))
         }
         Work::Refresh => {
             let v = sundancer_runtime::pilot::limits::refresh(dev.home(), &dev.id().to_string())
                 .await?;
-            let (mut lines, _, _) = super::usage(dev)?;
+            let (mut lines, _, _) = super::usage(dev, fleet)?;
             lines.push(format!(
                 "Source   {}   ·   no model call",
                 v["source"].as_str().unwrap_or_default()
@@ -477,43 +461,7 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 prior,
             )
             .await?;
-            let answer = &decision["output"];
-            let mut lines = vec![answer["summary"].as_str().unwrap_or_default().to_owned()];
-            if let Some(steps) = decision["steps"].as_array() {
-                lines.push(String::new());
-                for step in steps {
-                    let agent = super::agent_label(step["agent"].as_str().unwrap_or_default());
-                    let status = step["status"].as_str().unwrap_or_default();
-                    lines.push(format!("{agent}  ·  {status}"));
-                }
-            }
-            if let Some(skipped) = decision["skipped"].as_array() {
-                lines.extend(
-                    skipped
-                        .iter()
-                        .filter_map(|s| s.as_str())
-                        .map(|s| format!("Skipped   {s}")),
-                );
-            }
-            for group in ["findings", "next_steps"] {
-                if let Some(items) = answer[group].as_array() {
-                    lines.push(String::new());
-                    lines.extend(
-                        items
-                            .iter()
-                            .filter_map(|i| i.as_str())
-                            .map(|s| format!("· {s}")),
-                    );
-                }
-            }
-            Ok(Answer::Page(
-                format!(
-                    "Analysis   /   {}   ·   {} handoffs",
-                    super::agent_label(decision["agent"].as_str().unwrap_or_default()),
-                    decision["handoffs"]
-                ),
-                lines,
-            ))
+            Ok(Answer::Analysis(decision))
         }
         Work::Goal(goal, agents) => {
             let selected = goal

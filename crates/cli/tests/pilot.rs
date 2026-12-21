@@ -33,7 +33,7 @@ impl Agents {
     /// Claude refuses for quota; Codex answers.
     fn new(root: &Path) -> Self {
         let calls = root.join("agent-calls.log");
-        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../pilot/fixtures");
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
         let claude = root.join("fake-claude");
         fs::write(
             &claude,

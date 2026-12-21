@@ -1,11 +1,13 @@
 //! Direct task controls. Resolve the device once and keep its full identity
 //! through confirmation, even if a nickname changes in the meantime.
-use super::{Answer, Fleet, Work};
+use super::{Answer, Fleet, Work, picker};
 use crate::tasks::Action;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use sundancer_beacon::Device;
+use std::{thread, time::Duration};
+use sundancer_beacon::{Device, Dial};
 use sundancer_runtime::{harness, plan};
+use tokio::sync::mpsc;
 
 pub(super) struct Request {
     device: String,
@@ -14,6 +16,14 @@ pub(super) struct Request {
 }
 
 impl Request {
+    pub(super) fn list(device: String, mission: Option<String>) -> Self {
+        Self {
+            device,
+            action: Action::List { mission, offset: 0 },
+            review: false,
+        }
+    }
+
     pub(super) fn parse(fleet: &Fleet, cmd: &str, args: &str) -> Result<Self> {
         let words = shlex::split(args).context("unclosed quote in task command")?;
         let (name, fields) = words
@@ -55,6 +65,14 @@ impl Request {
 
     pub(super) fn committing(&self) -> bool {
         !self.review && matches!(self.action, Action::Start { .. } | Action::Cancel { .. })
+    }
+
+    pub(super) fn hint(&self) -> &'static str {
+        match self.action {
+            Action::Start { .. } => "Y Start task   Esc Cancel",
+            Action::Cancel { .. } => "Y Stop task   Esc Back",
+            _ => "Esc Back",
+        }
     }
 
     pub(super) async fn perform(mut self, dev: &Device, fleet: &Fleet) -> Result<Answer> {
@@ -119,36 +137,166 @@ impl Request {
             };
             return Ok(Answer::Confirm(title.into(), lines, Work::Direct(self)));
         }
+        let list = match &self.action {
+            Action::List { mission, .. } => Some(mission.clone()),
+            _ => None,
+        };
         let result = self
             .action
             .execute(dev, &self.device, Default::default())
             .await?;
-        Ok(page(&label, &result))
+        if let Some(mission) = list {
+            let title = format!("Direct tasks   /   @{label}");
+            let mut menu = picker::Picker::new(&title);
+            let tasks = result["tasks"].as_array().context("missing task list")?;
+            if tasks.is_empty() {
+                return Ok(Answer::Page(
+                    title,
+                    vec![
+                        "No visible direct tasks. Use /grants to find an approved program.".into(),
+                    ],
+                ));
+            }
+            for row in tasks {
+                let mission = field(row, "mission");
+                let task = field(row, "task");
+                menu.add(
+                    format!("{mission} / {task}"),
+                    format!("grant {}", field(row, "grant")),
+                    field(row, "state"),
+                    picker::Action::Task(Self {
+                        device: self.device.clone(),
+                        action: Action::Status {
+                            mission: mission.into(),
+                            task: task.into(),
+                        },
+                        review: false,
+                    }),
+                );
+            }
+            if let Some(offset) = result["next_offset"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+            {
+                menu.add(
+                    "More tasks",
+                    "Open the next page",
+                    "→",
+                    picker::Action::Task(Self {
+                        device: self.device,
+                        action: Action::List { mission, offset },
+                        review: false,
+                    }),
+                );
+            }
+            return Ok(Answer::Picker(menu));
+        }
+        Ok(Answer::Task(result))
     }
 }
 
-fn page(label: &str, result: &Value) -> Answer {
-    let mut lines = Vec::new();
-    if let Some(tasks) = result["tasks"].as_array() {
-        for task in tasks {
-            lines.push(format!(
-                "{}   ·   {} / {}   ·   grant {}",
-                field(task, "state"),
-                field(task, "mission"),
-                field(task, "task"),
-                field(task, "grant")
-            ));
+/// Follow only the task the operator started or inspected. Replacing the
+/// receiver discards stale replies, including those for an old device alias.
+pub(super) struct Activity {
+    receipt: Value,
+    updates: Option<mpsc::Receiver<Value>>,
+}
+
+impl Activity {
+    pub(super) fn watch(dev: &Device, receipt: Value) -> Self {
+        let mut activity = Self {
+            receipt,
+            updates: None,
+        };
+        if activity.receipt["terminal"] != false {
+            return activity;
         }
-        if tasks.is_empty() {
-            lines.push("No visible direct tasks. Use /grants to find an approved program.".into());
+        let dev = dev.clone();
+        let device = activity.field("device").to_owned();
+        let mission = activity.field("mission").to_owned();
+        let task = activity.field("task").to_owned();
+        let (tx, rx) = mpsc::channel(1);
+        activity.updates = Some(rx);
+        thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async move {
+                loop {
+                    tokio::select! {
+                        _ = tx.closed() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                    let status = Action::Status {
+                        mission: mission.clone(),
+                        task: task.clone(),
+                    };
+                    let dial = Dial {
+                        no_mdns: true,
+                        ..Default::default()
+                    };
+                    let Ok(Ok(receipt)) = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        status.execute(&dev, &device, dial),
+                    )
+                    .await
+                    else {
+                        break;
+                    };
+                    let done = receipt["terminal"] == true;
+                    if tx.send(receipt).await.is_err() || done {
+                        break;
+                    }
+                }
+            });
+        });
+        activity
+    }
+
+    pub(super) fn refresh(&mut self) {
+        if let Some(rx) = &mut self.updates {
+            match rx.try_recv() {
+                Ok(value) => self.receipt = value,
+                Err(mpsc::error::TryRecvError::Disconnected) => self.updates = None,
+                Err(mpsc::error::TryRecvError::Empty) => {}
+            }
         }
-        if let Some(offset) = result["next_offset"].as_u64() {
-            lines.push(format!(
-                "More tasks available with sundancer task --device @{label} list --offset {offset}"
-            ));
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.updates.is_some() && self.receipt["terminal"] == false
+    }
+
+    pub(super) fn stale(&self) -> bool {
+        self.updates.is_none() && self.receipt["terminal"] == false
+    }
+
+    pub(super) fn field(&self, key: &str) -> &str {
+        field(&self.receipt, key)
+    }
+
+    pub(super) fn state(&self) -> String {
+        let state = self.field("state");
+        if self.stale() {
+            format!("{state}   ·   last known")
+        } else if let Some(code) = self.receipt["exit_code"].as_i64() {
+            format!("{state}   ·   exit {code}")
+        } else {
+            state.into()
         }
-        lines.push(format!("Inspect with /tasks @{label} MISSION ID"));
-    } else {
+    }
+
+    pub(super) fn first_output(&self) -> Option<&str> {
+        self.receipt["artifacts"].get(0)?.get("name")?.as_str()
+    }
+
+    pub(super) fn page(&self, fleet: &Fleet) -> (String, Vec<String>) {
+        let label = fleet.label(self.field("device"));
+        let result = &self.receipt;
+        let mut lines = Vec::new();
         let (mission, task) = (field(result, "mission"), field(result, "task"));
         lines.push(format!(
             "{}   ·   {mission} / {task}   ·   grant {}",
@@ -163,6 +311,7 @@ fn page(label: &str, result: &Value) -> Answer {
             lines.push(format!("Progress  {progress}"));
         }
         if let Some(items) = result["artifacts"].as_array().filter(|v| !v.is_empty()) {
+            lines.extend([String::new(), "Results".into()]);
             for item in items {
                 lines.push(format!(
                     "{}   ·   {} bytes",
@@ -170,16 +319,23 @@ fn page(label: &str, result: &Value) -> Answer {
                     item["size"]
                 ));
             }
+            lines.push(String::new());
             lines.push(format!(
                 "sundancer task --device @{label} fetch --mission {mission} {task} --into DIR"
             ));
         }
         if result["terminal"] == false {
+            lines.push(String::new());
+            if self.stale() {
+                lines.push("Last known state. Automatic refresh stopped.".into());
+            } else {
+                lines.push("Following this task in Mission Control.".into());
+            }
             lines.push(format!("Refresh with /tasks @{label} {mission} {task}"));
             lines.push(format!("Stop with /cancel @{label} {mission} {task}"));
         }
+        (format!("Direct tasks   /   @{label}"), lines)
     }
-    Answer::Page(format!("Direct tasks   /   @{label}"), lines)
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {

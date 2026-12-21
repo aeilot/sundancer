@@ -22,6 +22,130 @@ fn row(b: &ratatui::buffer::Buffer, y: u16) -> String {
 }
 
 #[test]
+fn actions_and_panels_leave_a_draft_and_approvals_alone() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let visible = |app: &mut Live, w, h, part: &str| {
+        let buf = draw(app, w, h);
+        (0..h).any(|i| row(&buf, i).contains(part))
+    };
+    assert!(visible(&mut app, 112, 30, "Mission Control"));
+    type_text(&mut app, "draft");
+    key(&mut app, Down);
+    key(&mut app, Tab);
+    assert!(!visible(&mut app, 112, 30, "Mission Control"));
+    assert!(visible(&mut app, 50, 18, "› draft"));
+    key(&mut app, Tab);
+    assert!(visible(&mut app, 50, 18, "Mission Control"));
+    assert_eq!(app.editor.text, "draft");
+    app.editor.clear();
+    key(&mut app, Down);
+    for (w, h) in [(40, 14), (76, 23), (112, 34)] {
+        assert!(visible(&mut app, w, h, "Actions"));
+        key(&mut app, End);
+        assert!(visible(&mut app, w, h, "Help"));
+        key(&mut app, Home);
+    }
+    key(&mut app, Esc);
+    assert!(app.idle() && app.task.is_none());
+    app.current = Some("trial".into());
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert!(app.compose == Compose::Analyze);
+    type_text(&mut app, "这次结果怎样");
+    key(&mut app, BackTab);
+    assert!(app.compose == Compose::Plan);
+    key(&mut app, BackTab);
+    assert!(app.compose == Compose::Analyze);
+    assert_eq!(app.editor.text, "这次结果怎样");
+    assert!(app.sheet.is_none() && app.task.is_none());
+    Ok(())
+}
+
+#[test]
+fn theme_changes_preserve_text_and_mark_the_selected_row_without_color() -> Result<()> {
+    use ratatui::style::{Color, Modifier};
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    type_text(&mut app, "/theme");
+    key(&mut app, Enter);
+    let dark = draw(&mut app, 80, 22);
+    assert!(row(&dark, 3).contains("› Dark"));
+    assert_ne!(dark[(10, 3)].bg, dark[(10, 5)].bg);
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert_eq!(app.theme.mode, theme::Mode::Light);
+    app.submit("/theme".into())?;
+    assert!(row(&draw(&mut app, 80, 22), 5).contains("› Light"));
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert_eq!(app.theme.mode, theme::Mode::Mono);
+    app.submit("/theme".into())?;
+    let mono = draw(&mut app, 80, 22);
+    assert!(row(&mono, 7).contains("› Monochrome"));
+    assert!(mono[(10, 7)].modifier.contains(Modifier::REVERSED));
+    assert!(
+        mono.content
+            .iter()
+            .all(|c| c.bg == Color::Reset && c.fg == Color::Reset)
+    );
+    key(&mut app, Esc);
+    assert!(app.submit("/theme extra".into()).is_err());
+    assert!(app.idle() && app.task.is_none());
+    Ok(())
+}
+
+#[test]
+fn program_picker_only_fills_a_reviewable_draft() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let script = dir.path().join("sample.sh");
+    fs::write(&script, "exit 0\n")?;
+    let grant = grants::preview(
+        &app.dev,
+        &app.fleet,
+        &format!(
+            "lab @local --script '{}' --id squares --interpreter /bin/sh --arg 'one item' --output odd.csv --max-runs 3",
+            script.display()
+        ),
+    )?;
+    let mut choice = sundancer_runtime::plan::Choice {
+        alias: "local".into(),
+        device: app.fleet.local.clone(),
+        program: grant.details().into(),
+    };
+    choice.program.remaining_runs = Some(2);
+    let Answer::Picker(picker) = grants::programs(vec![choice.clone()], vec![]) else {
+        panic!("missing picker")
+    };
+    app.sheet = Some(Sheet::Picker(picker));
+    let programs = draw(&mut app, 100, 24);
+    assert!((0..24).any(|y| row(&programs, y).contains("2/3 attempts")));
+    key(&mut app, Enter);
+    assert!(matches!(app.sheet, Some(Sheet::Details(_))));
+    key(&mut app, Char('t'));
+    assert!(app.editor.text.starts_with("/task @local lab squares t-"));
+    let fields = shlex::split(&app.editor.text).unwrap();
+    assert_eq!(fields.len(), 6);
+    assert_eq!(fields[5], "one item");
+    assert!(app.task.is_none() && app.sheet.is_none());
+    assert!(
+        sundancer_runtime::Ledger::open(app.dev.home())?
+            .grants()?
+            .is_empty()
+    );
+    choice.program.args = vec![sundancer_runtime::ArgRule::Range(1, 3)];
+    let (draft, hint) = grants::task_draft(&app.fleet, &choice)?;
+    assert!(draft.ends_with(' ') && hint.contains("1..3"));
+    choice.program.remaining_runs = Some(0);
+    assert!(grants::task_draft(&app.fleet, &choice).is_err());
+    choice.program.remaining_runs = Some(2);
+    choice.device = "another device".into();
+    assert!(grants::task_draft(&app.fleet, &choice).is_err());
+    Ok(())
+}
+
+#[test]
 fn typing_during_passive_review_never_confirms_or_interrupts_a_command() -> Result<()> {
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;

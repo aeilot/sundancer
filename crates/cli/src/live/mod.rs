@@ -1,11 +1,15 @@
 //! Real terminal. Only an explicit planner/analysis action may invoke Pilot.
 mod actions;
+mod availability;
 mod clipboard;
 mod direct;
 mod editor;
 mod grants;
+mod picker;
+mod reader;
 mod render;
 mod share;
+mod theme;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
 use anyhow::{Context, Result, bail, ensure};
@@ -36,6 +40,23 @@ use sundancer_runtime::{
 use tokio::sync::Notify;
 
 const AGENTS: [&str; 3] = ["Auto", "Codex", "Claude Code"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compose {
+    Plan,
+    Analyze,
+    FollowUp,
+}
+
+impl Compose {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Plan => "New plan",
+            Self::Analyze => "Analyze results",
+            Self::FollowUp => "Follow up",
+        }
+    }
+}
 
 enum Work {
     Direct(direct::Request),
@@ -72,6 +93,9 @@ enum Answer {
     Grant(Box<sundancer_runtime::GrantPreview>),
     Plan(Box<Plan>, Vec<String>),
     Page(String, Vec<String>),
+    Analysis(Value),
+    Task(Value),
+    Picker(picker::Picker),
     Invitation(String),
     InvitationCopied(bool),
 }
@@ -103,6 +127,10 @@ enum Sheet {
     Fleet(Option<String>),
     PairRequest(String),
     Page(String, Vec<String>),
+    Reader(reader::Reader, Option<picker::Picker>),
+    Picker(picker::Picker),
+    Details(picker::Picker),
+    Task,
     Invitation(Pairing),
     Agents,
     Confirm(String, Vec<String>, Work),
@@ -120,7 +148,7 @@ impl Sheet {
 
 #[derive(Default)]
 struct Snapshot {
-    last: Option<sundancer_runtime::history::Excerpt>,
+    spec: Option<matrix::Spec>,
     inbox: Vec<sundancer_runtime::review::Pending>,
     summary: Option<Summary>,
     recent: Vec<Value>,
@@ -137,14 +165,21 @@ struct Live {
     dev: Device,
     fleet: Fleet,
     editor: Editor,
+    compose: Compose,
     current: Option<String>,
+    chat: Option<reader::Chat>,
+    direct: Option<direct::Activity>,
+    availability: availability::Availability,
     snapshot: Snapshot,
     agent: usize,
     selected: usize,
     expanded: bool,
+    wide: bool,
+    sidebar: bool,
+    theme: theme::Theme,
     sheet: Option<Sheet>,
     deferred: VecDeque<Sheet>,
-    scroll: u16,
+    scroll: usize,
     too_small: bool,
     review_end_visible: bool,
     note: String,
@@ -167,7 +202,7 @@ fn agent_label(name: &str) -> String {
     name.to_owned()
 }
 
-fn usage(dev: &Device) -> Result<(Vec<String>, u64, u64)> {
+fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
     let quota = Quota::open(dev.home())?;
     let mut lines = Vec::new();
     let now = now_ms();
@@ -182,7 +217,7 @@ fn usage(dev: &Device) -> Result<(Vec<String>, u64, u64)> {
     }
     for pool in quota.pools()? {
         if !pools.iter().any(|(_, p)| p == &pool) {
-            pools.push((agent_label(&pool), pool));
+            pools.push((reader::speaker(fleet, &pool), pool));
         }
     }
     for (agent, pool) in &pools {
@@ -252,11 +287,18 @@ impl Live {
             dev,
             fleet: Fleet::default(),
             editor: Editor::default(),
+            compose: Compose::Plan,
             current,
+            chat: None,
+            direct: None,
+            availability: availability::Availability::default(),
             snapshot: Snapshot::default(),
             agent,
             selected: 0,
             expanded: false,
+            wide: false,
+            sidebar: true,
+            theme: theme::Theme::default(),
             sheet: None,
             deferred: VecDeque::new(),
             scroll: 0,
@@ -278,12 +320,26 @@ impl Live {
 
     fn refresh(&mut self) -> Result<()> {
         let runs = Runs::open(self.dev.home())?;
-        self.fleet = Fleet::read(&self.dev)?;
+        let fleet = Fleet::read(&self.dev)?;
+        if self.fleet.members != fleet.members {
+            self.chat = None;
+        }
+        self.fleet = fleet;
+        if let Some(direct) = &mut self.direct {
+            if self.fleet.members.contains_key(direct.field("device")) {
+                direct.refresh();
+            } else {
+                self.direct = None;
+                if matches!(self.sheet, Some(Sheet::Task)) {
+                    self.sheet = None;
+                }
+            }
+        }
         let missions = runs.missions()?;
         if self.current.is_none() {
             self.current = missions.first().map(|(_, id)| id.clone());
         }
-        let (resources, tokens, turns) = usage(&self.dev)?;
+        let (resources, tokens, turns) = usage(&self.dev, &self.fleet)?;
         let mut pending = Vec::new();
         let mut joining = Vec::new();
         for (request, approved) in self.dev.invitation_requests()? {
@@ -323,7 +379,8 @@ impl Live {
             ..Default::default()
         };
         if let Some(run) = &self.current {
-            s.last = runs.last_exchange(run)?;
+            reader::Chat::refresh(&mut self.chat, &runs, run, &self.fleet)?;
+            s.spec = Some(runs.spec(run)?);
             s.summary = Some(runs.summary(run)?);
             s.recent = runs.recent(run)?;
             s.paused = runs.paused(run)?;
@@ -424,31 +481,19 @@ impl Live {
     fn focus(&mut self, run: String) -> Result<()> {
         Runs::open(self.dev.home())?.select_run(&run)?;
         self.current = Some(run);
+        self.compose = Compose::Plan;
         Ok(())
     }
 
-    fn history(&mut self, args: &str) -> Result<()> {
+    fn history(&mut self, args: &str, from: Option<picker::Picker>) -> Result<()> {
         let run = self.run_id(args)?;
         let runs = Runs::open(self.dev.home())?;
         let mission = args.starts_with("@mission-");
-        let items = runs.history(&run, mission)?;
-        let mut lines = vec!["Local history   ·   most recent first   ·   0 model calls".into()];
-        for item in items {
-            let name = item
-                .agent
-                .as_deref()
-                .map(agent_label)
-                .unwrap_or_else(|| "you".into());
-            lines.extend([
-                String::new(),
-                format!("{}   ·   {}   ·   {name}", item.run, item.kind),
-            ]);
-            if let Some(question) = item.question {
-                lines.push(question);
-            }
-            lines.push(item.text);
-        }
-        self.page("Conversation", lines);
+        let items = runs.local_history(&run, mission, true)?;
+        self.sheet = Some(Sheet::Reader(
+            reader::Reader::history(if mission { args } else { &run }, items, &self.fleet),
+            from,
+        ));
         Ok(())
     }
 
@@ -562,6 +607,9 @@ impl Live {
         if self.idle()
             && let Some(sheet) = self.deferred.pop_front()
         {
+            if let Sheet::Picker(menu) = &sheet {
+                menu.acknowledge(&mut self.availability);
+            }
             self.scroll = 0;
             self.review_end_visible = false;
             self.sheet = Some(sheet);
@@ -615,15 +663,42 @@ impl Live {
             }
             Ok(Answer::Started(run, job)) => {
                 self.focus(run)?;
-                self.note(format!(
-                    "Controller {job} started. You can close this terminal."
-                ));
+                self.note(format!("Controller   {job}   ·   /jobs"));
             }
             Ok(Answer::Grant(preview)) => self
                 .deferred
                 .push_back(grants::review(&self.fleet, preview)),
             Ok(Answer::Message(text)) => self.note(text),
             Ok(Answer::Page(title, lines)) => self.deferred.push_back(Sheet::Page(title, lines)),
+            Ok(Answer::Task(receipt)) => {
+                let activity = direct::Activity::watch(&self.dev, receipt);
+                if self.idle() {
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::Task);
+                } else {
+                    self.note(format!(
+                        "Task {}   ·   Tab for status",
+                        activity.field("task")
+                    ));
+                }
+                self.direct = Some(activity);
+            }
+            Ok(Answer::Picker(picker)) => self.deferred.push_back(Sheet::Picker(picker)),
+            Ok(Answer::Analysis(decision)) => {
+                let id = decision["run"].as_str().unwrap_or_default();
+                if self.current.as_deref() == Some(id) {
+                    if self.idle() {
+                        self.compose = Compose::Analyze;
+                        self.expanded = false;
+                    }
+                    if let Some(chat) = &mut self.chat {
+                        chat.latest();
+                    }
+                    self.note(reader::receipt(&decision, &self.fleet));
+                } else {
+                    self.note(format!("Analysis ready   ·   /history {id}"));
+                }
+            }
             Ok(Answer::Plan(plan, warnings)) => {
                 self.deferred.push_back(Sheet::Plan(plan, warnings))
             }
@@ -776,6 +851,14 @@ impl Live {
             self.progress("")?;
             return Ok(false);
         }
+        // Slash commands always retain their original meaning. Changing the
+        // composer selects an existing review path, never an automatic send.
+        let explicit = cmd.starts_with('/') || (cmd.starts_with("@mission-") && args.is_empty());
+        let (cmd, args) = match (explicit, self.compose) {
+            (false, Compose::Analyze) => ("/analyze", input.as_str()),
+            (false, Compose::FollowUp) => ("/followup", input.as_str()),
+            _ => (cmd, args),
+        };
         match cmd {
             "/task" | "/tasks" | "/cancel" => {
                 self.dispatch(Work::Direct(direct::Request::parse(&self.fleet, cmd, args)?))?
@@ -794,7 +877,7 @@ impl Live {
                 ],
             ),
             "/status" => self.progress(args)?,
-            "/history" => self.history(args)?,
+            "/history" => self.history(args, None)?,
             "/note" => {
                 let run = self.run_id("")?;
                 Runs::open(self.dev.home())?.note(&run, args)?;
@@ -803,7 +886,7 @@ impl Live {
             "/doctor" | "/start" | "/design" | "/send" | "/review" | "/inbox" | "/decline"
             | "/sent" | "/launch" => self.share_command(cmd, args)?,
             "/quit" => return Ok(!self.starting),
-            "/control" => self.expanded = !self.expanded,
+            "/control" => self.toggle_panel(),
             "/help" => self.page(
                 "Sundancer",
                 include_str!("help.txt")
@@ -942,21 +1025,7 @@ impl Live {
                     w.name, w.version, w.name
                 ));
             }
-            "/runs" => {
-                let runs = Runs::open(self.dev.home())?;
-                let mut lines = Vec::new();
-                for id in runs.list()?.iter().take(100) {
-                    let s = runs.summary(id)?;
-                    lines.push(format!(
-                        "/watch {id}   ·   {}   ·   {}/{} valid   ·   {} blocked",
-                        s.mission, s.valid, s.tasks, s.blocked
-                    ));
-                }
-                if lines.is_empty() {
-                    lines.push("No experiments yet. See /help.".into());
-                }
-                self.page("Experiments", lines);
-            }
+            "/runs" => self.sheet = Some(picker::Picker::runs(self)?),
             "/watch" => {
                 self.focus(self.run_id(args)?)?;
                 self.note("");
@@ -981,16 +1050,21 @@ impl Live {
                 self.selected = self.agent;
                 self.sheet = Some(Sheet::Agents);
             }
+            "/theme" if args.is_empty() => {
+                self.sheet = Some(Sheet::Picker(picker::Picker::appearance(self.theme.mode)));
+            }
+            "/theme" => {
+                self.theme.mode = theme::Mode::parse(args)
+                    .context("use /theme dark, /theme light or /theme mono")?;
+            }
             "/refresh" => self.dispatch(Work::Refresh)?,
             "/usage" => {
-                let (mut lines, tokens, turns) = usage(&self.dev)?;
+                let (mut lines, tokens, turns) = usage(&self.dev, &self.fleet)?;
                 lines.push(String::new());
                 lines.push(format!(
                     "{tokens} recorded tokens   ·   {turns} usage records"
                 ));
-                lines.push(
-                    "Only reported usage is included. Unobserved quotas remain unknown.".into(),
-                );
+                lines.push("Unknown means no current quota data. The CLI may still be usable.".into());
                 lines.push("Use /refresh for a read-only Codex quota update.".into());
                 self.page("Usage", lines);
             }
@@ -1138,6 +1212,38 @@ impl Live {
             let pressed = k.kind == KeyEventKind::Press
                 && k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
             let reviewed = std::mem::take(&mut self.review_end_visible);
+            if let Sheet::Picker(menu) = sheet {
+                menu.key(self, k.code, pressed)?;
+                return Ok(false);
+            }
+            if k.code == Esc
+                && let Sheet::Details(menu) | Sheet::Reader(_, Some(menu)) = sheet
+            {
+                self.scroll = 0;
+                self.sheet = Some(Sheet::Picker(menu));
+                return Ok(false);
+            }
+            if pressed
+                && let Sheet::Details(menu) = &sheet
+                && let Some(choice) = menu.program()
+            {
+                match k.code {
+                    Char('t' | 'T') if grants::available(choice) => {
+                        let (draft, hint) = grants::task_draft(&self.fleet, choice)?;
+                        self.editor.paste(&draft)?;
+                        self.note(hint);
+                        return Ok(false);
+                    }
+                    Char('l' | 'L') => {
+                        self.dispatch(Work::Direct(direct::Request::list(
+                            choice.device.clone(),
+                            Some(choice.program.mission.clone()),
+                        )))?;
+                        return Ok(false);
+                    }
+                    _ => {}
+                }
+            }
             match (&sheet, k.code) {
                 (Sheet::PairRequest(peer), Esc) => {
                     self.scroll = 0;
@@ -1199,7 +1305,14 @@ impl Live {
                     };
                     self.dispatch(work)?;
                 }
-                (Sheet::Page(..) | Sheet::Fleet(None) | Sheet::Invitation(_), Enter) => {}
+                (
+                    Sheet::Page(..)
+                    | Sheet::Fleet(None)
+                    | Sheet::Invitation(_)
+                    | Sheet::Reader(..)
+                    | Sheet::Task,
+                    Enter,
+                ) => {}
                 _ => {
                     self.scroll = match k.code {
                         Up => self.scroll.saturating_sub(1),
@@ -1207,7 +1320,7 @@ impl Live {
                         PageDown => self.scroll.saturating_add(8),
                         PageUp => self.scroll.saturating_sub(8),
                         Home => 0,
-                        End => u16::MAX,
+                        End => usize::MAX,
                         _ => self.scroll,
                     };
                     self.sheet = Some(sheet);
@@ -1215,12 +1328,58 @@ impl Live {
             }
             return Ok(false);
         }
+        if matches!(k.code, Down | Enter)
+            && k.kind == KeyEventKind::Press
+            && k.modifiers.is_empty()
+            && self.idle()
+        {
+            self.sheet = Some(Sheet::Picker(picker::Picker::actions(self)));
+            return Ok(false);
+        }
+        if k.code == BackTab
+            && self.current.is_some()
+            && !self.editor.open()
+            && !self.editor.text.starts_with('/')
+        {
+            self.compose = match self.compose {
+                Compose::Plan => Compose::Analyze,
+                Compose::Analyze if self.chat.as_ref().is_some_and(|c| c.has_reply) => {
+                    Compose::FollowUp
+                }
+                _ => Compose::Plan,
+            };
+            self.expanded = false;
+            return Ok(false);
+        }
+        if !self.editor.open()
+            && let Some(chat) = &mut self.chat
+        {
+            match k.code {
+                PageUp | PageDown => {
+                    chat.page(k.code == PageDown);
+                    return Ok(false);
+                }
+                Home | End if self.editor.text.is_empty() => {
+                    chat.jump(k.code == End);
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
         match self.editor.key(k) {
             Edit::Submit(line) => return self.submit(line),
-            Edit::Toggle => self.expanded = !self.expanded,
+            Edit::Toggle => self.toggle_panel(),
             Edit::None => {}
         }
         Ok(false)
+    }
+
+    fn toggle_panel(&mut self) {
+        if self.wide {
+            self.sidebar = !self.sidebar;
+        } else {
+            self.expanded = !self.expanded;
+        }
     }
 }
 
@@ -1231,6 +1390,7 @@ pub fn run() -> Result<()> {
     );
     let home = jobs::home()?;
     let mut app = Live::new(Device::open(&home)?)?;
+    app.theme = theme::Theme::detect();
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         execute!(io::stdout(), event::EnableBracketedPaste)?;
@@ -1253,7 +1413,9 @@ pub fn run() -> Result<()> {
                 if let Err(e) = app.refresh() {
                     app.failed(e);
                 }
+                app.availability.tick(&app.dev, &app.fleet);
                 let active = app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
+                    || app.direct.as_ref().is_some_and(direct::Activity::active)
                     || app.waiting.is_some()
                     || !app.snapshot.joining.is_empty()
                     || app.join_wait.is_some()
@@ -1270,6 +1432,12 @@ pub fn run() -> Result<()> {
                 dirty = true;
             }
             if dirty {
+                // Theme detection already honors NO_COLOR. An explicit color
+                // choice must also override crossterm's cached environment flag.
+                // Keep reset sequences enabled when returning to monochrome.
+                if app.theme.mode != theme::Mode::Mono {
+                    crossterm::style::force_color_output(true);
+                }
                 terminal.draw(|f| render::draw(f, &mut app))?;
                 dirty = false;
             }

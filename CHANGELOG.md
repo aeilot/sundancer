@@ -4,6 +4,23 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0)
+
+See the [terminal guide](docs/quick-start.md#read-a-conversation) and [upgrade steps for 1.1](docs/distribution.md#upgrade-from-11). The workspace database schemas are unchanged.
+
+### Terminal
+
+- Keep analysis summaries, findings and next steps in the current conversation. Reopen an answer with `/runs` or `/history`. Use `sundancer history RUN_ID --full` for the details in JSON.
+- Distinguish sent questions, the active prompt, selected rows and the status panel with separate backgrounds. Use `/theme` to switch between dark, light and monochrome, or set `SUNDANCER_THEME` at startup. The default respects `NO_COLOR`.
+- Press **↓** on an empty prompt for actions and **Shift+Tab** to change the message mode. The status panel opens alongside the conversation on wide terminals and follows the most recently opened direct task.
+- Browse grants and tasks with the keyboard. The terminal checks paired workers for new grants using saved routes. An eligible program can fill a task draft for separate review.
+
+### Distribution
+
+- Install with `brew install aeilot/tap/sundancer` or choose [Linux packages](docs/distribution.md#linux-packages) for pacman, APT and DNF. The release also includes a checked Arch recipe and [direct downloads for npm and uv](docs/distribution.md#npm-and-python-tools).
+
+## [1.1.0](https://github.com/aeilot/sundancer/releases/tag/v1.1.0)
+
 The workspace identifies the [distributed agent harness](docs/mcp.md) as `1.1.0`. The changes below build on the [1.0 development baseline](https://github.com/aeilot/sundancer/tree/ab7fad993bac25d013034055256a628c71828562).
 
 ### Added in 1.1

@@ -8,8 +8,9 @@ Sundancer is a distributed agent harness for machines you own. [Try two workers 
 
 | Goal | Read |
 | --- | --- |
-| Build from source or choose an archive | [Install and upgrade](distribution.md) |
-| Use a second machine from an agent session | [Pair](quick-start.md#pair-once) · [Grant a program and share files](mcp.md#use-a-second-machine) |
+| Choose a package or build from source | [Homebrew](distribution.md#homebrew) · [Linux](distribution.md#linux-packages) · [npm and uv](distribution.md#npm-and-python-tools) · [Cargo](distribution.md#build-from-source) · [Upgrade](distribution.md#upgrade-from-11) |
+| Read an agent answer and watch a task | [Terminal conversations](quick-start.md#read-a-conversation) |
+| Use a second machine from an agent session | [Check LAN discovery](quick-start.md#check-lan-discovery) · [Pair](quick-start.md#pair-once) · [Grant a program and share files](mcp.md#use-a-second-machine) |
 | Recover a task after disconnecting | [Task receipts and downloads](mcp.md#follow-one-task) |
 | Integrate a trusted client or restrict it to reads | [MCP tool reference](mcp.md#tool-reference) |
 | Approve a script and compare two workers | [First experiment](quick-start.md#try-the-built-in-experiment) |
@@ -35,15 +36,17 @@ The [system overview](concepts.md) explains which machine stores each record, wh
 
 ## 中文文档
 
-从[中文首页](../README.zh-CN.md)和 [v1.1 分布式工具指南](mcp.zh-CN.md)开始。查看 [v1.0 实验工作流记录](v1.md)和 [0.1.0 历史路线图](roadmap.md)了解早期版本。设计文档中标为后续设计的部分尚未交付。
+从[中文首页](../README.zh-CN.md)和 [分布式工具指南](mcp.zh-CN.md)开始。查看 [v1.0 实验工作流记录](v1.md)和 [0.1.0 历史路线图](roadmap.md)了解早期版本。设计文档中标为后续设计的部分尚未交付。
 
 | 主题 | 文档 |
 | --- | --- |
+| 查看 Agent 回答 | [对话与任务](tui.md#对话与任务) · [授权提醒](tui.md#主动提醒新授权) |
+| 连接两台设备 | [局域网发现](acceptance.md#配对前的局域网检查) · [配对和双向检查](tui.md#首次连接设备) |
 | 操作单任务 | [客户端接入](mcp.zh-CN.md#连接客户端) · [第二台设备](mcp.zh-CN.md#使用第二台设备) · [恢复与撤销](mcp.zh-CN.md#恢复与撤销) |
 | 运行实验 | [终端操作](tui.md) · [工作空间与 Mission](mission.md) · [工作流与复测](workflow.md) |
 | 分工与授权 | [工程架构](architecture.md) · [网络与配对](network.md) · [权限边界](permissions.md) |
 | 调度与恢复 | [队列与优先级](scheduler.md) · [状态与共识](state.md) · [快照与文件](vfs.md) |
-| 模型调用 | [Agent 选择](pilot.md) · [额度与记账](quota.md) |
+| 模型调用 | [只让 Master agent 规划](tui.md#只让-master-agent-规划) · [Agent 选择](pilot.md) · [判断额度状态](quota.md#如何判断额度状态) |
 | 工程参考 | [通信协议](protocol.md) · [数据模型与迁移](data-model.md) · [验收手册](acceptance.md) |
 
 ## Contribute and verify
@@ -55,4 +58,4 @@ Read the [contribution guide](../CONTRIBUTING.md) for prerequisites, focused tes
 - [Terminal acceptance](../dev/v1/terminal.py) exercises real approvals, refusal, recovery and replay with fixed model responses.
 - [Cross-system recovery](../dev/v1/portable.py) stops the controller after worker receipt, then independently verifies both measurement stages.
 - [Upgrade checks](../dev/v1/upgrade.py) exercise old data, identity, grants, atomic installation and replay.
-- [Network and hardware labs](../crates/runtime/README.md#development-lab) cover partitions, disconnects and optional GPU workloads. See the [1.1 verification record](acceptance.md#v11-本地验证记录) and [1.0 experiment results](v1.md#100-本地验收) for the environments tested.
+- [Network and hardware labs](../crates/runtime/README.md#development-lab) cover partitions, disconnects and optional GPU workloads. See the [1.2 verification record](acceptance.md#v12-本地验证记录), [1.1 checks](acceptance.md#v11-本地验证记录) and [1.0 experiment results](v1.md#100-本地验收) for the environments tested.

@@ -1542,7 +1542,7 @@ mod tests {
             db.execute_batch(
                 "INSERT INTO run_tasks VALUES('bench','t1',0,'[]','valid',NULL);
                 INSERT INTO analyses VALUES('an-old',0,'bench','why?','codex',NULL,'completed',NULL,
-                '{\"summary\":\"the first measurement\",\"findings\":[],\"next_steps\":[]}',11);",
+                '{\"summary\":\"the first measurement\",\"findings\":[\"local finding\"],\"next_steps\":[\"local suggestion\"]}',11);",
             )?;
         }
         let runs = Runs::open(&home)?;
@@ -1562,9 +1562,23 @@ mod tests {
         let runs = Runs::open(&home)?;
         assert_eq!(runs.focus()?, (Some("bench".into()), "claude".to_string()));
         assert_eq!(runs.history("bench", false)?.len(), 3);
+        let summary = serde_json::to_string(&runs.history("bench", false)?)?;
+        assert!(!summary.contains("details") && !summary.contains("status"));
+        let revision = runs.conversation_revision("bench")?;
+        for _ in 0..100 {
+            runs.note("bench", "another local note")?;
+        }
+        assert_eq!(runs.conversation_revision("bench")?, revision);
+        let entries = runs.conversation("bench")?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status.as_deref(), Some("completed"));
+        let details = entries[0].details.as_ref().unwrap();
+        assert_eq!(details.findings, ["local finding"]);
+        assert_eq!(details.next_steps, ["local suggestion"]);
         let excerpt = runs.excerpt("bench")?;
         assert_eq!(excerpt.question, "why?");
         assert_eq!(excerpt.summary, "the first measurement");
+        assert!(!serde_json::to_string(&excerpt)?.contains("local"));
         assert!(runs.excerpt("foreign").is_err());
         runs.db().pragma_update(None, "user_version", 100)?;
         assert!(Runs::open(&home).is_err());

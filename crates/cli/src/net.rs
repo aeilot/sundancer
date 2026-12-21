@@ -72,6 +72,9 @@ pub enum Network {
         /// Include the other runs in the same mission.
         #[arg(long)]
         mission: bool,
+        /// Include saved findings and next steps for completed analyses.
+        #[arg(long)]
+        full: bool,
     },
     /// Ask an agent about a run's results; hand over to another on quota exhaustion.
     Analyze {
@@ -842,7 +845,9 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             json!(sundancer_runtime::draft::create(&dev, &language, goal, agents).await?)
         }
         Network::Drafts => json!(sundancer_runtime::draft::list(dev.home())?),
-        Network::History { run, mission } => json!(Runs::open(dev.home())?.history(&run, mission)?),
+        Network::History { run, mission, full } => {
+            json!(Runs::open(dev.home())?.local_history(&run, mission, full)?)
+        }
         Network::Analyze {
             run,
             question,

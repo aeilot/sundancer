@@ -167,7 +167,7 @@ pub fn strs(v: &[String]) -> Vec<&str> {
 
 pub fn script() -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/squares.sh")
+        .join("assets/squares.sh")
         .canonicalize()
         .unwrap()
         .display()

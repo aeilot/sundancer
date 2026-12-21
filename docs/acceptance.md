@@ -1,6 +1,17 @@
-# Sundancer v1.1 验收手册
+# Sundancer v1.2 验收手册
 
 先验证一个 Agent 会话能否在多台设备上使用已授权的程序和文件，关闭后从另一会话核对结果。再验证实验工作流、故障恢复与可选模型调用。原生进程使用当前用户的权限，只批准你已审阅的程序。
+
+## v1.2 本地验证记录
+
+2026 年 12 月 21 日，在 Apple Silicon Mac 上用临时工作空间检查了 `1.2.0` 候选版本。下列容器仅模拟 Linux 环境，未使用独立 Arch 主机或真实模型账号。
+
+| 检查 | 结果 |
+| --- | --- |
+| macOS ARM64 | 141 项 Rust 测试和两套伪终端验收通过。双节点 MCP 客户端核验了两个结果，模型请求为零 |
+| 旧工作空间 | 从 `0.1.0`、`1.0.0` 和公开的 `1.1.0` 安装包升级后，身份、授权、用量与原结果均保留。能从 `1.1.0` 的离线分析记录恢复完整问答 |
+| Linux 系统包 | 在隔离容器中用 APT、DNF 和 pacman 安装 x86-64 和 ARM64 包，核对版本、执行权限和原始二进制摘要。另用 `makepkg` 构建并安装 x86-64 包 |
+| npm 和 Python | 在 Mac 上离线安装 npm 包和 wheel。另在 Debian 与 Alpine 容器中分别验证两种 CPU 架构的启动脚本、wheel 和二进制内容 |
 
 ## v1.1 本地验证记录
 
@@ -30,12 +41,30 @@ python3 dev/m6/terminal.py
 python3 dev/v1/terminal.py
 ```
 
+### 对话界面回归
+
+v1.2 增加[主屏问答、主题和状态面板](tui.md#对话与任务)。在仓库根目录先构建终端，再运行以下命令。
+
+```sh
+cargo test --locked -p sundancer-cli --bin sundancer live::theme:: -- --nocapture
+python3 -B dev/v1/terminal.py --capture target/chat.svg
+```
+
+第一条命令检查深浅主题下的真彩色和 xterm 256 色配色。第二条命令用两个临时 Worker 和固定模型回复回放同一份对话，输出 `target/chat.svg` 和 `target/chat-light.svg`。不带 `--capture` 的常规验收使用 256 色。两种回放均检查以下行为。
+
+- 关闭单任务详情后，侧栏仍能显示完成状态、退出码和结果文件。授权用完后只保留查询入口。
+- 输入区、已发送问题、正文、侧栏和选中项的背景可以区分。单色模式保留焦点标记。
+- 重新打开已分析的运行，检查 40 × 14 下能读到首尾，回到宽屏后可以继续输入。用 `/runs` 和 **H** 只读查看，核对模型调用数与 Worker 执行次数不变。
+- 默认历史保持摘要格式，`history ID --full` 能读到保存的发现与建议。私人笔记只在本地历史中可见。
+
+`dev/m6/terminal.py` 另外检查新授权提示、草稿保留、跨设备切换和拒绝后的恢复。
+
 ### 分布式工具
 
 - [双节点示例](../examples/agent.py)读取共享的 `candidate.sh`，提交两项检查，再用只读客户端读取两份校验过的输出。最后显示 `2 verified results, 0 model calls.`。两个节点使用同一操作系统。
 - [MCP 集成测试](../crates/cli/tests/harness.rs)检查默认和只读工具目录、请求重放、参数冲突、额度、撤销、跨调用方拒绝、目录穿越拒绝、脚本失败、二进制输出、大小上限、篡改和取消。执行端还测试列表分页前过滤过期和旧成员授权。
 - [终端测试](../dev/v1/terminal.py)从 README 读取快照与授权命令。核对退出预览后没有启动任务，确认后能从命令行找回结果，并验证排队和运行记录。随后测试单机实验、离线复跑、双机拒绝、重开终端、阶段复测和对话恢复。
-- 使用 [0.1.0 或 1.0.0 和本版的原生安装包](distribution.md#assemble-a-local-release-candidate)在临时目录验证错误校验值、设备身份、授权额度、旧结果和模板复跑。矩阵尝试不应出现在 `task list` 中。
+- 使用 [0.1.0、1.0.0 或 1.1.0 与本版的原生安装包](distribution.md#assemble-a-local-release-candidate)在临时目录验证错误校验值、设备身份、授权额度、旧结果和模板复跑。矩阵尝试不应出现在 `task list` 中。
 
 ### Docker Compose 隔离网络
 
@@ -72,12 +101,12 @@ python3 -B dev/v1/mcp.py
 
 ```sh
 python3 dev/m6/host.py --into target/host-comparison
-python3 dev/v1/portable.py --into target/v1-comparison
+python3 dev/v1/portable.py --into target/v1-comparison --capture target/v1-comparison.svg
 ```
 
 关闭组播，配对后复用记录的地址。[同一份脚本](../examples/throughput.sh)只下载一次，第二次完全复用。撤销分享后，双方各自批准本地副本。预期每端 10 组输入，每组重复 5 次。核对 100 个原始文件、20 组统计及 10 个比值。`report.md` 和 `report.json` 会保留在新建目录。添加 `--repeats 1` 可缩短到 20 个样本。
 
-[v1 跨平台测试](../dev/v1/portable.py)从真实终端分享脚本，在 Linux 独立审阅。首轮 100 个样本均获执行端确认后终止后台控制器。两端各自完成 50 次，恢复后依据首台设备的实测吞吐量选出两组参数，在两端各复测三次。独立核对第一轮 10 个比值和复测的 2 个比值。总计 112 次执行，零模型请求。
+[v1 跨平台测试](../dev/v1/portable.py)从真实终端分享脚本，在 Linux 独立审阅。首轮 100 个样本均获执行端确认后终止后台控制器。两端各自完成 50 次，恢复后依据首台设备的实测吞吐量选出两组参数，在两端各复测三次。独立核对第一轮 10 个比值和复测的 2 个比值。总计 112 次执行，零模型请求。可选的 `--capture` 会在重开终端后导出[实验视图](tui.md#实验视图)，使用尚不存在的文件路径。
 
 本机用了 `shasum`，Linux 用了 `sha256sum`，结果包括进程启动、工具实现、虚拟化和 I/O 开销。两端的输入字节相同，吞吐量不能单独归因于硬件。实际 CUDA 对照需按下文在 Arch 执行。
 
@@ -124,7 +153,26 @@ python3 dev/m6/accelerator.py --verify target/ffn-local/report.json
 
 每个样本执行 FP32 的两层线性变换和 ReLU。每批 64 个位置，宽度 512，中间维度 1024。先预热并按 CPU 参考值校验一行，再同步设备并计时。吞吐量单位是每秒处理的 FFN 位置数。它不能代表完整模型的生成速度或订阅额度。脚本记录环境、迭代次数、输入摘要与实测时长。
 
+## 配对前的局域网检查
+
+用这个步骤单独验证 Mac 和 Arch 间的 mDNS 发现。只需两份解压后的 v1.2.0 安装包，无需 GPU、Python 或模型账号。两台机器各用自己的 `SUNDANCER_HOME`。已完成配对也可以重复检查，无需移除成员。
+
+1. 在 Mac 的 Sundancer 界面输入 `/node`。看到 `Serving as` 或 `This device is already serving.` 后，打开 `/fleet`，找到标为 `this device` 的完整 ID。让 Worker 保持运行。
+2. 在 Arch 的解压目录中运行下面的命令。若已进入界面，先用 `/quit` 回到原来的 Shell。查询端无需启动 Worker。
+
+   ```sh
+   ./sundancer node discover --seconds 5
+   ```
+
+3. 在 JSON 数组中找出 `endpoint` 与 Mac 完整 ID 一致、`addresses` 非空的记录。发现多个节点时，逐个核对 ID。若要验证反方向，在 Arch 运行 `./sundancer` 并输入 `/node`，再从 Mac 的 Shell 运行同一条发现命令。
+
+若返回 `[]`，等几秒后重试。确认对端 Worker 已启动、启用了 mDNS 并监听局域网地址。检查两端的局域网访问权限、无线客户端隔离和组播限制。可用[显式私网地址](tui.md#首次连接设备)继续配对，单独记录发现检查的结果。
+
+完成检查后用 `./sundancer` 重新进入界面。首次使用请按[终端配对步骤](tui.md#首次连接设备)加入并设置昵称。在 Mac 输入 `/doctor @arch`，在 Arch 输入 `/doctor @mac`。将发现、配对、双向连接三项分别记录。
+
 ## Mac 与 Arch 双机复验
+
+以下步骤验证 Metal 与 CUDA 工作负载、共识分派和断线恢复。只测试局域网发现和配对时，完成[上一节](#配对前的局域网检查)即可。
 
 ### 1. 准备设备
 
@@ -218,7 +266,7 @@ sundancer matrix run --id trial --mission ffn --param batch=1..10 --repeats 5 \
 
 ### 5. 恢复并核对
 
-1. 在运行过程中按两次 Ctrl+C 退出 TUI。保持两个 Worker 在线，再打开 `sundancer`，使用 `/watch trial` 和 Tab 查看进度。`/pause` 只暂停新样本，已接单的作业继续。`/resume` 恢复调度。
+1. 在运行过程中按两次 Ctrl+C 退出 TUI。保持两个 Worker 在线，再打开 `sundancer`，使用 `/watch trial` 查看进度。若设备面板未显示，按 **Tab** 打开。`/pause` 只暂停新样本，已接单的作业继续。`/resume` 恢复调度。
 2. 可选地在 Arch 已接单后暂时断开控制端网络。两个投票节点分开时新增决策需要等多数派恢复。Mac 休眠期间不能保证本机计算继续，保持通电且未休眠的 Arch 能完成已接单的作业。
 3. 换到另一条私网路径后，先用 `remote --to … --via … --no-mdns ping` 更新两端路由。若后台控制器意外退出，可用 `sundancer matrix resume trial`。不要用新的 Run ID 重提原实验。
 4. `/report` 会复查已收文件。使用下面的命令刷新磁盘上的报告，再核对所有原始文件的长度、SHA-256、输入一致性、样本数、均值和比值。

@@ -46,24 +46,24 @@ def formula(version, sums):
     return f'''class Sundancer < Formula
   desc "Distributed agent harness for machines you own"
   homepage "https://github.com/aeilot/sundancer"
-  license "MIT"
+  platform = if OS.mac?
+    "macos-arm64"
+  elsif Hardware::CPU.arm?
+    "linux-arm64"
+  else
+    "linux-x86_64"
+  end
+  url "{base}-#{{platform}}.tar.gz"
   version "{version}"
+  sha256({{
+    "macos-arm64"  => "{sums["macos-arm64"]}",
+    "linux-arm64"  => "{sums["linux-arm64"]}",
+    "linux-x86_64" => "{sums["linux-x86_64"]}",
+  }}.fetch(platform))
+  license "MIT"
 
   on_macos do
     depends_on arch: :arm
-    url "{base}-macos-arm64.tar.gz"
-    sha256 "{sums["macos-arm64"]}"
-  end
-
-  on_linux do
-    on_arm do
-      url "{base}-linux-arm64.tar.gz"
-      sha256 "{sums["linux-arm64"]}"
-    end
-    on_intel do
-      url "{base}-linux-x86_64.tar.gz"
-      sha256 "{sums["linux-x86_64"]}"
-    end
   end
 
   def install
@@ -81,7 +81,7 @@ end
 
 def assemble(src, out, tag):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError("Expected a version tag such as v1.1.0")
+        raise ValueError("Expected a version tag such as v1.2.0")
     version = tag[1:]
     archives = {}
     sums = {}

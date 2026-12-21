@@ -1,0 +1,1 @@
+../../../examples/squares.sh

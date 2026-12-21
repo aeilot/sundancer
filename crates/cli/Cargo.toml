@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "A distributed agent harness for machines you own, with MCP, CLI and terminal interfaces"
-publish = false
+publish = ["crates-io"]
+keywords = ["cli", "agents", "mcp", "distributed", "terminal"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "sundancer"
@@ -16,9 +18,9 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 crossterm = "0.29"
 unicode-width = "0.2"
 unicode-segmentation = "1"
-sundancer-ignition = { path = "../ignition" }
-sundancer-beacon = { path = "../beacon" }
-sundancer-runtime = { path = "../runtime" }
+sundancer-ignition.workspace = true
+sundancer-beacon.workspace = true
+sundancer-runtime.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 rpassword = "7"
 clap = { version = "4.6", features = ["derive"] }

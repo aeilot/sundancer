@@ -273,6 +273,16 @@ async fn observe(dev: &Device, fleet: &Fleet, devices: &[String]) -> Result<Vec<
 
 fn device_line(info: &Value) -> String {
     let label = |key: &str| info[key].as_str().unwrap_or("unknown");
+    format!(
+        "@{}   {} {}   ·   {}",
+        label("name"),
+        label("os"),
+        label("arch"),
+        capabilities(info)
+    )
+}
+
+fn capabilities(info: &Value) -> String {
     let found = |key: &str| {
         if info[key] == true {
             "found"
@@ -281,10 +291,7 @@ fn device_line(info: &Value) -> String {
         }
     };
     format!(
-        "@{}   {} {}   ·   {} CPUs   ·   sh {}   ·   python3 {}",
-        label("name"),
-        label("os"),
-        label("arch"),
+        "{} CPUs   ·   sh {}   ·   python3 {}",
         info["parallelism"].as_u64().unwrap_or_default(),
         found("sh"),
         found("python")
@@ -300,12 +307,19 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
         let name = fleet.label(&id);
         lines.push(String::new());
         match review::inspect(dev, &id, &settings(dev, "check")).await {
-            Ok(mut info) => {
-                info["name"] = Value::String(name);
-                lines.push(device_line(&info));
+            Ok(info) => {
+                let platform = format!(
+                    "{} {}",
+                    info["os"].as_str().unwrap_or("unknown"),
+                    info["arch"].as_str().unwrap_or("unknown")
+                );
                 lines.push(format!(
-                    "  Sundancer {}   ·   worker pools {}",
+                    "@{name:<14}   ·   online   ·   {platform:<16}   ·   Sundancer {}",
                     info["version"].as_str().unwrap_or("unknown"),
+                ));
+                lines.push(format!(
+                    "  {}   ·   worker pools {}",
+                    capabilities(&info),
                     info["slots"]
                 ));
                 if let Some(hint) = info["accelerator_hint"].as_str() {
@@ -320,7 +334,7 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
                 }
             }
             Err(e) => {
-                lines.push(format!("@{name}   ·   unavailable   ·   {e}"));
+                lines.push(format!("@{name:<14}   ·   unavailable   ·   {e}"));
                 lines.push(if id == fleet.local {
                     "  Use /node to start this worker.".into()
                 } else {
@@ -382,7 +396,7 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
     let pending = delivery
         .check(dev, &config, send)
         .await
-        .with_context(|| format!("Check /sent and retry with /launch {id}"))?;
+        .map_err(|error| anyhow::anyhow!("{error:#}. Check /sent for request {id}."))?;
     if !pending.is_empty() {
         let names = pending
             .iter()
@@ -420,7 +434,7 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, action: Action) -> Resu
             let info = observe(dev, fleet, &targets).await?;
             let recipe = Recipe {
                 retest: None,
-                source: include_str!("../../../../examples/throughput.sh").into(),
+                source: include_str!("../../assets/throughput.sh").into(),
                 language: "sh".into(),
                 params: vec![("mib".into(), vec!["1".into(), "2".into(), "3".into()])],
                 repeats: 2,

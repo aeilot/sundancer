@@ -1,0 +1,28 @@
+# Maintainer: Sundancer contributors <aeilot@users.noreply.github.com>
+pkgname=sundancer-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Distributed agent harness for machines you own'
+arch=('x86_64' 'aarch64')
+url='https://github.com/aeilot/sundancer'
+license=('MIT')
+provides=("sundancer=$pkgver")
+conflicts=('sundancer')
+options=('!strip' '!debug')
+source_x86_64=("$url/releases/download/v$pkgver/sundancer-$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/sundancer-$pkgver-linux-arm64.tar.gz")
+sha256sums_x86_64=('@X86_64@')
+sha256sums_aarch64=('@ARM64@')
+
+package() {
+    local cpu="$CARCH"
+    if [[ $cpu == aarch64 ]]; then
+        cpu=arm64
+    fi
+    cd "sundancer-$pkgver-linux-$cpu"
+    install -Dm755 sundancer "$pkgdir/usr/bin/sundancer"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/sundancer/README.md"
+    install -Dm644 -t "$pkgdir/usr/share/sundancer/examples" examples/*
+    install -Dm644 dev/m6/accelerator.py "$pkgdir/usr/share/sundancer/dev/m6/accelerator.py"
+}

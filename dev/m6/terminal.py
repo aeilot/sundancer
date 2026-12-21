@@ -36,9 +36,20 @@ def node(env):
         child.wait(timeout=5)
 
 
+def indexed_color(index):
+    """The extended palette is shared by xterm-compatible terminals."""
+    if 232 <= index <= 255:
+        return "#" + ("%02x" % (8 + 10 * (index - 232))) * 3
+    if 16 <= index < 232:
+        level = (0, 95, 135, 175, 215, 255)
+        value = index - 16
+        return "#%02x%02x%02x" % (level[value // 36], level[value // 6 % 6], level[value % 6])
+    raise AssertionError(f"unexpected indexed color {index}")
+
+
 class Terminal:
     def __init__(self, env=None, *, command=None):
-        self.color, self.bold = None, False
+        self.color, self.background, self.bold = None, None, False
         self.master, slave = pty.openpty()
         self.resize(120, 34)
 
@@ -60,33 +71,56 @@ class Terminal:
     def clear(self):
         self.x, self.y = 0, 0
         self.cells = [[" "] * self.cols for _ in range(self.rows)]
-        self.styles = [[(None, False)] * self.cols for _ in range(self.rows)]
+        self.styles = [[(None, None, False)] * self.cols for _ in range(self.rows)]
 
     def style(self, arg):
         codes = [int(n or "0") for n in arg.replace(":", ";").split(";")]
         while codes:
             code = codes.pop(0)
             if code == 0:
-                self.color, self.bold = None, False
+                self.color, self.background, self.bold = None, None, False
             elif code in (1, 22):
                 self.bold = code == 1
             elif code == 39:
                 self.color = None
-            elif code == 38 and len(codes) >= 4 and codes[0] == 2:
-                self.color = "#%02x%02x%02x" % tuple(codes[1:4])
-                del codes[:4]
+            elif code == 49:
+                self.background = None
+            elif code in (38, 48) and codes:
+                if len(codes) >= 4 and codes[0] == 2:
+                    color = "#%02x%02x%02x" % tuple(codes[1:4])
+                    del codes[:4]
+                elif len(codes) >= 2 and codes[0] == 5:
+                    color = indexed_color(codes[1])
+                    del codes[:2]
+                else:
+                    continue
+                if code == 38:
+                    self.color = color
+                else:
+                    self.background = color
 
     def capture(self, path):
         """Export only the current test terminal cells, excluding any PTY history."""
         assert "sd1." not in self.screen() and "Mission Control" in self.screen()
         width, height = 10 * self.cols, 22 * self.rows + 14
+        canvas = self.styles[0][0][1] or "#10141b"
         lines = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
             f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title">',
             '<title id="title">Sundancer terminal after a real two-worker test</title>',
-            f'<rect width="{width}" height="{height}" rx="14" fill="#10141b"/>',
-            '<g font-family="Menlo,monospace" font-size="16" fill="#e8ebf0" xml:space="preserve">',
+            f'<rect width="{width}" height="{height}" rx="14" fill="{canvas}"/>',
         ]
+        for y, styles in enumerate(self.styles):
+            x = 0
+            while x < self.cols:
+                bg = styles[x][1]
+                end = x + 1
+                while end < self.cols and styles[end][1] == bg:
+                    end += 1
+                if bg and bg != canvas:
+                    lines.append(f'<rect x="{10*x}" y="{22*y}" width="{10*(end-x)}" height="22" fill="{bg}"/>')
+                x = end
+        lines.append('<g font-family="Menlo,PingFang SC,monospace" font-size="16" fill="#e8ebf0" xml:space="preserve">')
         for y, row in enumerate(self.cells):
             x = 0
             while x < self.cols:
@@ -96,7 +130,7 @@ class Terminal:
                     end += 1
                 text = "".join(row[x:end]).rstrip()
                 if text:
-                    color, bold = style
+                    color, _, bold = style
                     attrs = f' fill="{color}"' if color else ""
                     attrs += ' font-weight="bold"' if bold else ""
                     lines.append(f'<text x="{10*x+3}" y="{22*y+17}"{attrs}>{escape(text)}</text>')
@@ -130,6 +164,7 @@ class Terminal:
                 elif event == "K" and self.y < self.rows:
                     for x in range(max(self.x, 0), self.cols):
                         self.cells[self.y][x] = " "
+                        self.styles[self.y][x] = self.color, self.background, self.bold
                 elif event == "G":
                     self.x = int(arg or "1") - 1
                 elif event == "C":
@@ -147,10 +182,17 @@ class Terminal:
             elif ch == "\n":
                 self.y += 1
             elif ch >= " ":
+                size = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
                 if 0 <= self.x < self.cols and 0 <= self.y < self.rows:
+                    if self.x + 1 < self.cols and self.cells[self.y][self.x + 1] == "":
+                        self.cells[self.y][self.x + 1] = " "
                     self.cells[self.y][self.x] = ch
-                    self.styles[self.y][self.x] = self.color, self.bold
-                self.x += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+                    self.styles[self.y][self.x] = self.color, self.background, self.bold
+                    # A wide glyph also overwrites the previous cell to its right.
+                    if size == 2 and self.x + 1 < self.cols:
+                        self.cells[self.y][self.x + 1] = ""
+                        self.styles[self.y][self.x + 1] = self.color, self.background, self.bold
+                self.x += size
         self.buf = self.buf[i:]
 
     def screen(self):
@@ -528,9 +570,24 @@ def test(root, capture=None):
                 ui.expect("Address verified for @arch")
                 ui.exit_twice()
             assert json.loads(checked(mac, "remote", "--to", a, "--no-mdns", "ping"))["endpoint"] == a
-            for worker in (mac, arch):
-                checked(worker, "grant", "add", "--id", "demo", "--mission", "compare",
-                        "--peer", m, "--script", script, "--interpreter", "/bin/sh", "--arg", "1..3")
+            with Terminal(mac) as ui:
+                ui.expect("online", 15)
+                ui.send("keep my draft")
+                ui.expect("› keep my draft")
+                for worker in (mac, arch):
+                    checked(worker, "grant", "add", "--id", "demo", "--mission", "compare",
+                            "--peer", m, "--script", script, "--interpreter", "/bin/sh", "--arg", "1..3")
+                ui.expect("New grant", 28)
+                ui.expect("compare / demo")
+                assert "› keep my draft" in ui.screen() and not calls.exists()
+                ui.send("\x15\x1b[B")
+                ui.expect("View new grants")
+                ui.send("\r")
+                ui.expect("Approved programs")
+                ui.close_sheet()
+                assert "New grant" not in ui.screen()
+                ui.exit_twice()
+            print("New grant visible without replacing the draft or starting work.")
             command = "/run compare batch=1..3 --each --id live --expect sample.txt\r"
             with Terminal(mac) as ui:
                 ui.expect("What would you like")
@@ -551,14 +608,18 @@ def test(root, capture=None):
             print("Plan rejected once, then approved once. TUI exited during execution.")
             with Terminal(mac) as ui:
                 ui.expect("compare")
-                ui.send("\t")
                 ui.expect("Mission Control")
                 ui.resize(76, 24)
+                ui.expect("Tab Panel")
                 ui.settle()
+                assert "Mission Control" not in ui.screen()
+                ui.send("\t")
                 ui.expect("Mission Control")
+                ui.send("\t")
+                ui.expect("Tab Panel")
                 ui.resize(120, 34)
                 ui.settle()
-                ui.send("\t")
+                ui.expect("Mission Control")
                 ui.expect("Complete")
                 ui.expect("PER DEVICE")
                 ui.settle()
@@ -566,13 +627,12 @@ def test(root, capture=None):
                 if capture:
                     ui.resize(108, 26)
                     ui.settle()
-                    ui.send("\t")
                     ui.expect("Controller   succeeded")
                     ui.send("/analyze @cod\t@arch/cla\tCompare both devices")
                     ui.expect("Compare both devices")
                     ui.settle()
                     ui.capture(capture)
-                    ui.send("\x15\t")
+                    ui.send("\x15")
                     ui.settle()
                 ui.send("/report\r")
                 ui.expect("6 / 6 verified")

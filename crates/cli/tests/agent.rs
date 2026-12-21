@@ -15,7 +15,7 @@ use tempfile::tempdir;
 
 fn fake(root: &Path, name: &str, fixture: &str) -> PathBuf {
     let path = root.join(name);
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../pilot/fixtures");
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     fs::write(
         &path,
         format!(

@@ -16,7 +16,7 @@
 
 Give an agent on your Mac a way to run an approved check on your Linux workstation. Close the agent session, come back later and ask for the result. Sundancer keeps the task on the worker and checks the returned file against its recorded SHA-256 digest.
 
-**v1.1** connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
+**v1.2** connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
 
 | What you need | How Sundancer handles it |
 | --- | --- |
@@ -28,7 +28,9 @@ Give an agent on your Mac a way to run an approved check on your Linux workstati
 
 ## Quick start
 
-Build **1.1.0** from source on macOS or Linux with current stable Rust and a C toolchain. The [demo client](examples/agent.py) uses Python 3.9+ and its standard library. It needs no agent account.
+Install with `brew install aeilot/tap/sundancer` on Apple Silicon or Linux. [Download v1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) or see [packages and upgrades](docs/distribution.md) for more options.
+
+Build **1.2.0** from source on macOS or Linux with current stable Rust and a C toolchain. The [demo client](examples/agent.py) uses Python 3.9+ and its standard library. It needs no agent account.
 
 ```sh
 git clone https://github.com/aeilot/sundancer.git
@@ -80,6 +82,8 @@ For a built-in CPU experiment, enter `/node` and `/start @local`. Read the scrip
 *In this [recovery test](dev/v1/portable.py), a Mac and a Linux container completed 100 samples while the controller was stopped. On restart the controller selected two inputs for 12 more measurements.*
 
 Sundancer makes no model calls to schedule, wait for or verify work. Your MCP client controls its own model usage. Separately, [Pilot](crates/pilot/README.md) can ask an installed Codex or Claude Code CLI to draft a script, plan an experiment or analyze results with your approval.
+
+In v1.2, [read an answer alongside device and task status](docs/quick-start.md#read-a-conversation). Use `/runs` to reopen a conversation and `/theme` to choose [dark](docs/chat.png), [light](docs/chat-light.png) or monochrome.
 
 ## Project resources
 

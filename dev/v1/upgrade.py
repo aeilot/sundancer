@@ -1,4 +1,4 @@
-"""Upgrade a 0.1.0 or 1.0.0 installation using local archives in disposable homes."""
+"""Upgrade a 0.1.0, 1.0.0 or 1.1.0 installation using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -70,7 +70,8 @@ def test(root, legacy, current):
 
     install(legacy)
     old_version = raw("--version")
-    assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0"), old_version
+    assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0"), old_version
+    previous_history = None
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
     identity = raw("node", "id")
@@ -85,6 +86,19 @@ def test(root, legacy, current):
             "--no-mdns", "--max-attempts", "1")
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
+        if old_version == "sundancer 1.1.0":
+            # Store one real 1.1 analysis with an offline reply. Disable the
+            # fixture before upgrading so a replay cannot hide a missing answer.
+            fixture = root / "reply"
+            fixture.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n"
+                               + (DEV.parent / "crates/pilot/fixtures/codex-success.jsonl").read_text()
+                               + "\nEOF\n")
+            fixture.chmod(0o700)
+            env["SUNDANCER_CODEX_BIN"] = env["SUNDANCER_CLAUDE_BIN"] = str(fixture)
+            raw("analyze", "--agent", "codex", "--run", "old", "--question", "What changed?")
+            fixture.chmod(0o600)
+            previous_history = run("history", "old")
+            assert previous_history[0]["text"] == "ok"
     grants = run("grant", "list")
     assert len(grants) == 1
     assert schemas(home) == original_schema
@@ -100,7 +114,13 @@ def test(root, legacy, current):
     assert raw("node", "id") == identity
     assert run("grant", "list") == grants
     assert run("matrix", "report", "old")["verified"] == 3
-    assert run("history", "old")[0]["kind"] == "run"
+    if previous_history is None:
+        assert run("history", "old")[0]["kind"] == "run"
+    else:
+        assert run("history", "old") == previous_history
+        answer = run("history", "old", "--full")[0]
+        assert answer["question"] == "What changed?"
+        assert answer["details"] == {"findings": ["b"], "next_steps": []}
     assert schemas(home) == (10, 6)
     with serving(exe, env, identity):
         raw("workflow", "run", "squares", "--id", "new", "--into", root / "after",
@@ -112,7 +132,7 @@ def test(root, legacy, current):
             assert run("task", "list")["tasks"] == [], "matrix attempts leaked into direct tasks"
             program, = run("task", "programs")["programs"]
             assert program["grant"] == "stable" and program["remaining_runs"] == 0
-        assert run("quota", "show")["requests"]["attempts"] == 0
+        assert run("quota", "show")["requests"]["attempts"] == int(previous_history is not None)
     for name in ["before", "after"]:
         assert sorted(int(p.read_text()) for p in (root / name).glob("*/n.txt")) == [1, 4, 9]
     print(f"PASS  {old_version} to {new_version}, same identity and grant, 3 existing + 3 replayed results, "

@@ -71,7 +71,9 @@ impl ProgramInfo {
         ArgRule::admit_all(&self.args, args)
     }
 
-    pub(crate) fn read(ledger: &crate::Ledger, grant: &Grant) -> Result<Self> {
+    /// Describe a grant from the local ledger, including the remaining attempts.
+    /// This is a snapshot for display and does not authorize an invocation.
+    pub fn read(ledger: &crate::Ledger, grant: &Grant) -> Result<Self> {
         let mut info = Self::from(grant);
         if let Some(cap) = grant.max_runs {
             let spent: u32 = ledger.db.query_row(

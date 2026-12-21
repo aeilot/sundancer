@@ -1,10 +1,59 @@
-# Installing and upgrading Sundancer 1.1
+# Installing and upgrading Sundancer 1.2
 
-The Mac build targets Apple Silicon. The Linux kits are static musl binaries for x86-64 and ARM64. Each device runs its own binary and keeps a separate workspace. No system service, root account or hosted controller is required.
+The Mac build targets Apple Silicon. The Linux kits are static musl binaries for x86-64 and ARM64. Each device runs its own binary and keeps a separate workspace. Choose one installation method per device. Check `command -v sundancer` and `sundancer --version` after installing, especially if you previously used `~/.local/bin`.
+
+## Homebrew
+
+The [project tap](https://github.com/aeilot/homebrew-tap) installs a checksummed archive from [GitHub Releases](https://github.com/aeilot/sundancer/releases). It supports Apple Silicon and Linux on x86-64 or ARM64.
+
+```sh
+brew install aeilot/tap/sundancer
+brew test aeilot/tap/sundancer
+sundancer --version
+```
+
+For a later release, run `brew update` and `brew upgrade aeilot/tap/sundancer`. Find the bundled examples with `brew --prefix aeilot/tap/sundancer` under `share/sundancer/examples`.
+
+## Linux packages
+
+Download one package and `PACKAGES.sha256` from [v1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0). Run `uname -m` to choose a column. These are local package installs. They do not add a repository, start a worker or create a workspace.
+
+| System | x86_64 | aarch64 |
+| --- | --- | --- |
+| Arch Linux | `sundancer-1.2.0-1-x86_64.pkg.tar.zst` | `sundancer-1.2.0-1-aarch64.pkg.tar.zst` |
+| Debian or Ubuntu | `sundancer_1.2.0-1_amd64.deb` | `sundancer_1.2.0-1_arm64.deb` |
+| Fedora or RHEL | `sundancer-1.2.0-1.x86_64.rpm` | `sundancer-1.2.0-1.aarch64.rpm` |
+
+In a fresh directory with just the manifest and your package, check `sha256sum --ignore-missing --check PACKAGES.sha256`. Confirm the chosen filename reports `OK`. Use the matching command below, substituting the ARM64 filename when needed.
+
+| System | Install on x86_64 |
+| --- | --- |
+| Arch Linux | `sudo pacman -U ./sundancer-1.2.0-1-x86_64.pkg.tar.zst` |
+| Debian or Ubuntu | `sudo apt install ./sundancer_1.2.0-1_amd64.deb` |
+| Fedora or RHEL | `sudo dnf install ./sundancer-1.2.0-1.x86_64.rpm` |
+
+Run `sundancer` as your regular user. The binary installs in `/usr/bin`. Commands in the [quick start](quick-start.md) use `./sundancer` from an extracted archive. With a package installation, substitute `sundancer`.
+
+Arch users who prefer to build a local package can download and review `PKGBUILD` instead. Check it against `PACKAGES.sha256`, put it in an empty directory and run `makepkg -si` as an ordinary user with `base-devel` installed. The recipe checks the archive for your architecture and produces `sundancer-bin`, which conflicts with the `sundancer` package above.
+
+## npm and Python tools
+
+The files below are [GitHub Release assets](https://github.com/aeilot/sundancer/releases/tag/v1.2.0). Download the file you need and verify its SHA-256 against `PACKAGES.sha256`. Both routes install the same native executable. They do not require a running server, an extra model client or a post-install download.
+
+- **npm** ships all three binaries together. Run `npm install --global --ignore-scripts ./sundancer-1.2.0.tgz`. Its launcher selects the current platform and replaces itself with Sundancer.
+- **uv** installs one wheel with `uv tool install --no-index ./FILENAME.whl`. Substitute the filename below. To replace a previous version installed with uv, add `--force`.
+
+| Platform | Wheel |
+| --- | --- |
+| Apple Silicon | `sundancer-1.2.0-py3-none-macosx_11_0_arm64.whl` |
+| Linux x86-64 | `sundancer-1.2.0-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl` |
+| Linux ARM64 | `sundancer-1.2.0-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl` |
 
 ## Build from source
 
-This checkout builds Sundancer 1.1.0. Use current stable Rust and a C toolchain on macOS or Linux. Run these commands from the repository root.
+Use current stable Rust and a C toolchain on macOS or Linux. To install the tagged CLI directly, run `cargo install --locked --git https://github.com/aeilot/sundancer.git --tag v1.2.0 sundancer-cli`.
+
+To try this checkout without installing, run these commands from the repository root.
 
 ```sh
 cargo build --locked --release -p sundancer-cli
@@ -16,23 +65,30 @@ The optional Python 3.9+ demo uses two temporary workers and leaves existing wor
 
 ## Local installation
 
-Get the appropriate archive, `install.py` and a trusted `SHA256SUMS`. Verify the installer and the archive against the distributor's checksums before running anything. A checksum obtained from the same untrusted source as the archive cannot establish who built it. With all five release assets in the current directory, check them together.
+Get the appropriate archive, `install.py` and a trusted `SHA256SUMS` from [the release](https://github.com/aeilot/sundancer/releases/tag/v1.2.0). Verify the installer and the archive against the distributor's checksums before running anything. A checksum obtained from the same untrusted source as the archive cannot establish who built it. With all three archives, the installer and the formula in the current directory, check them together.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-python3 install.py sundancer-1.1.0-macos-arm64.tar.gz
+python3 install.py sundancer-1.2.0-macos-arm64.tar.gz
 "$HOME/.local/bin/sundancer" --version
 ```
 
-On Linux, use `sha256sum -c SHA256SUMS` and substitute `sundancer-1.1.0-linux-x86_64.tar.gz` or `sundancer-1.1.0-linux-arm64.tar.gz`. If you only have one archive, verify its individual checksum. You can supply that digest with `--sha256` or select a trusted manifest with `--checksums PATH`.
+On Linux, use `sha256sum -c SHA256SUMS` and substitute `sundancer-1.2.0-linux-x86_64.tar.gz` or `sundancer-1.2.0-linux-arm64.tar.gz`. If you only have one archive, verify its individual checksum. You can supply that digest with `--sha256` or select a trusted manifest with `--checksums PATH`.
 
 The installer puts the executable in `~/.local/bin`. Change the destination with `--prefix DIRECTORY`. It checks the platform, validates a private copy, stages the binary, verifies the version, and refuses to overwrite an existing file without `--replace`. It never follows an existing executable symlink.
 
 The installer copies only the executable. Unpack a verified archive for the [walkthrough and MCP demo](quick-start.md#try-the-harness), the [MIT license](../LICENSE), sample scripts and an optional accelerator verifier. You can run `./sundancer` directly in the extracted directory. Python is optional for the built-in CPU test.
 
+## Upgrade from 1.1
+
+1. Finish any active work. Stop controllers, workers and MCP clients. Back up each complete `SUNDANCER_HOME` (default `~/.sundancer`) including SQLite companion files. Keep backups private.
+2. Install 1.2.0 on each device. If you installed 1.1.0 with `install.py`, pass `--replace` and use the same prefix. If changing install methods, check `type -a sundancer` for older executables on your path.
+3. Check `sundancer --version`, `sundancer node id` and `sundancer grant list` with the original home. The runtime and run schemas remain at 10 and 6. Identities, grants, spent attempts and results carry over.
+4. Restart your workers and clients. Check the executable path in `/mcp`. Open `/runs` to revisit an analysis or use `sundancer history RUN_ID --full` locally. Reading an answer makes no model request.
+
 ## Upgrade from 1.0
 
-Stop old workers and controllers, back up each workspace and install the same 1.1 build throughout the fleet. The runtime ledger stays at schema 10 and the run database stays at schema 6. Device IDs, existing grants and consumed budgets carry over. Verify them with `sundancer node id` and `sundancer grant list` before restarting workers.
+Stop old workers and controllers, back up each workspace and install the same 1.2 build throughout the fleet. The runtime ledger stays at schema 10 and the run database stays at schema 6. Device IDs, existing grants and consumed budgets carry over. Verify them with `sundancer node id` and `sundancer grant list` before restarting workers.
 
 Restart MCP clients as well. Check `/mcp` for the correct executable and home. A 1.0 worker lacks `task.list`. Use `sundancer task programs` with the local node running and check for `task_list` under `capabilities`. Previous experiment runs remain accessible through `/runs` and `run_status`.
 
@@ -50,18 +106,42 @@ From an Apple Silicon checkout with Rust, the two musl targets and their C cross
 
 ```sh
 python3 dev/package.py --target native --target aarch64-unknown-linux-musl \
-  --target x86_64-unknown-linux-musl --out target/kits-1.1.0
-python3 dev/release.py --input target/kits-1.1.0 --tag v1.1.0 --out target/release-1.1.0
-(cd target/release-1.1.0 && shasum -a 256 -c SHA256SUMS && ruby -c sundancer.rb)
+  --target x86_64-unknown-linux-musl --out target/kits-1.2.0
+python3 dev/release.py --input target/kits-1.2.0 --tag v1.2.0 --out target/release-1.2.0
+(cd target/release-1.2.0 && shasum -a 256 -c SHA256SUMS && ruby -c sundancer.rb)
 ```
 
 The assembly step requires exactly one archive per target, each beside its manifest. It checks file lists, executable modes, embedded guides and examples, and local build paths. It generates a versioned Homebrew formula, copies the installer and computes the final checksums. The formula points to the matching GitHub release assets. It becomes usable through a Homebrew tap after those exact binaries are published. A local candidate alone creates no release or tap.
 
-To verify either upgrade path, supply the previous and current directories of native archives and checksums. The checks use temporary homes and private installation prefixes.
+### Package manager assets
+
+The [distribution script](../dev/distribute.py) takes the six files from the tagged CI artifact. It validates the archives against the checkout, then builds the Debian, RPM, Arch, npm and wheel packages from those executables. It also fills in the checksums for the Arch recipe. Use [nFPM](https://github.com/goreleaser/nfpm) 2.49.2, npm and [wheel](https://wheel.readthedocs.io/en/stable/reference/wheel_pack.html) 0.48.0 on the path.
 
 ```sh
-python3 dev/v1/upgrade.py target/packages target/release-1.1.0
-python3 dev/v1/upgrade.py target/release-1.0.0 target/release-1.1.0
+python3 -B dev/distribute.py --input target/release-1.2.0 --tag v1.2.0 --out target/packages-1.2.0
+(cd target/packages-1.2.0 && shasum -a 256 -c PACKAGES.sha256)
+```
+
+Test each package in a clean installation prefix or container and compare the installed binary with its input archive. Upload the resulting files alongside the six original assets. After publication, copy the release's `sundancer.rb` to `Formula/sundancer.rb` in the project tap. Check that a fresh Homebrew install passes `brew test aeilot/tap/sundancer`. The two checksum lists cover separate files so the original CI manifest stays intact.
+
+Check the registry packages from a clean tagged checkout before publishing. The six crates use matching versions. Update both `workspace.package.version` and the pinned dependencies in `workspace.dependencies` together.
+
+```sh
+cargo publish --workspace --locked --dry-run
+npm publish --ignore-scripts --dry-run --access public target/packages-1.2.0/sundancer-1.2.0.tgz
+uv publish --dry-run target/packages-1.2.0/*.whl
+```
+
+For the AUR, review the generated `PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` and test `makepkg` in a clean Arch environment. Keep the source archive and built package out of the recipe repository.
+
+### Upgrade checks
+
+To verify an upgrade path, supply the previous and current directories of native archives and checksums. The checks use temporary homes and private installation prefixes.
+
+```sh
+python3 dev/v1/upgrade.py target/packages target/release-1.2.0
+python3 dev/v1/upgrade.py target/release-1.0.0 target/release-1.2.0
+python3 dev/v1/upgrade.py target/release-1.1.0 target/release-1.2.0
 ```
 
 ## Release controls

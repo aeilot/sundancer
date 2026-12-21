@@ -4,6 +4,16 @@
 
 每台设备的 [Pilot 账本](../crates/pilot/src/quota.rs)按额度池和时间窗口记录观测值。[Runtime](../crates/runtime/src/analysis.rs) 在请求规划或分析时使用候选排序。普通脚本不需要模型额度，监控和重连不触发推理。
 
+## 如何判断额度状态
+
+`/usage` 中 Agent 名称旁的 `unknown` 表示当前工作空间还没有有效的额度记录。v1.2 的侧栏将同一状态写为 `no quota data`。首次打开、切换 `SUNDANCER_HOME` 或已知窗口全部到期时都可能出现。仅凭这个状态无法判断 CLI 是否已安装、是否登录或额度是否耗尽。
+
+在运行规划的设备上输入 `/refresh`，等查询完成后再看 `/usage`。v1.2 只查询本机 Codex 的额度，整个过程不发起模型请求。Mac 和 Arch 各自保存观测记录。
+
+Claude Code 的额度来自正常调用返回的限额事件或接入的状态栏数据。即使已有 Token 用量，额度仍可能显示 `unknown`。
+
+`Auto` 优先选择 `available`，仍可能尝试 `unknown`，并跳过 `exhausted`。若本次只想用本机 Codex 规划，可在目标中用 [`@codex`](tui.md#只让-master-agent-规划) 指定唯一的规划者。
+
 ## 获取剩余额度
 
 | 来源 | 触发方式 | 适用范围 |

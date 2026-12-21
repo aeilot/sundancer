@@ -5,14 +5,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Authorized distributed tasks, file access, workflows and result verification for Sundancer"
-publish = false
+publish = ["crates-io"]
 
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-sundancer-beacon = { path = "../beacon" }
-sundancer-ignition = { path = "../ignition" }
-sundancer-strata = { path = "../strata" }
+sundancer-beacon.workspace = true
+sundancer-ignition.workspace = true
+sundancer-strata.workspace = true
 nix = { version = "0.31", features = ["fs", "user"] }
 rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,7 +23,7 @@ uuid = { version = "1", features = ["v4"] }
 openraft = { version = "0.10", features = ["serde"] }
 libc = "0.2.191"
 futures-util = "0.3.34"
-sundancer-pilot = { path = "../pilot" }
+sundancer-pilot.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,4 +1,5 @@
 """Two real workers, terminals and scripts. Clipboard and model replies are fixtures."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -72,10 +73,29 @@ def readme_example(env):
         ui.expect("Granted syntax to @local")
         command(ui, "/mcp", "list_programs")
         ui.close_sheet()
+        command(ui, "/grants", "ci / syntax")
+        ui.send("\r")
+        ui.expect("Program details")
+        ui.expect("check.txt")
+        ui.close_sheet()
+        ui.expect("Approved programs")
+        ui.send("\r")
+        ui.expect("Program details")
+        ui.send("t")
+        ui.expect("/task @local ci syntax t-")
+        ui.send("\r")
+        ui.expect("Start direct task?")
+        ui.close_sheet()
+        assert json.loads(checked(env, "task", "list"))["tasks"] == []
         command(ui, "/task @local ci syntax smoke", "Start direct task?")
         ui.send("y")
         ui.expect("Direct tasks")
+        ui.expect("Exit code  0")
+        ui.expect("check.txt")
         ui.close_sheet()
+        ui.expect("DIRECT TASK")
+        ui.expect("succeeded   ·   exit 0")
+        ui.expect("→ check.txt")
         deadline = time.monotonic() + 15
         while True:
             status = json.loads(checked(env, "task", "status", "--mission", "ci", "smoke"))
@@ -84,7 +104,14 @@ def readme_example(env):
                 break
             assert time.monotonic() < deadline, status
             time.sleep(0.1)
-        command(ui, "/tasks @local ci smoke", "check.txt")
+        command(ui, "/tasks @local ci smoke", "Direct tasks   /   @local")
+        ui.expect("check.txt")
+        ui.close_sheet()
+        command(ui, "/tasks @local", "Direct tasks   /   @local")
+        ui.expect("ci / smoke")
+        ui.send("\r")
+        ui.expect("Exit code  0")
+        ui.expect("check.txt")
         ui.close_sheet()
         ui.exit_twice()
         result = json.loads(checked(env, "task", "read-result", "--mission", "ci", "smoke", "check.txt"))
@@ -110,12 +137,40 @@ def direct_tasks(env, root):
         ui.send("y")
         ui.expect("Stop with /cancel @local ci smoke")
         ui.close_sheet()
-        command(ui, "/tasks @local", "ci / smoke")
+        ui.expect("DIRECT TASK")
+        ui.expect("ci / smoke")
+        command(ui, "/grants here", "Grants on this device")
+        ui.expect("exhausted")
+        ui.send("\r")
+        ui.expect("Local grant")
+        ui.expect("Caller @local")
+        ui.close_sheet()
+        ui.expect("Grants on this device")
+        ui.close_sheet()
+        command(ui, "/grants", "Approved programs")
+        ui.expect("exhausted")
+        ui.send("\r")
+        ui.expect("No new attempts")
+        ui.settle()
+        assert "T Draft task" not in ui.screen()
+        ui.send("t")
+        ui.settle()
+        assert "Program details" in ui.screen() and "/task @local" not in ui.screen()
+        ui.send("l")
+        ui.expect("Direct tasks   /   @local")
+        ui.expect("ci / smoke")
+        ui.close_sheet()
+        command(ui, "/tasks @local", "Direct tasks   /   @local")
+        ui.expect("ci / smoke")
         ui.close_sheet()
         command(ui, "/cancel @local ci smoke", "Cancel direct task?")
         ui.send("y")
         ui.expect("Direct tasks")
         ui.close_sheet()
+        ui.send("keep this draft")
+        ui.expect("cancelled")
+        ui.expect("› keep this draft")
+        ui.send("\x15")
         deadline = time.monotonic() + 15
         while True:
             status = json.loads(checked(env, "task", "status", "--mission", "ci", "smoke"))
@@ -124,7 +179,8 @@ def direct_tasks(env, root):
                 break
             assert time.monotonic() < deadline, status
             time.sleep(0.1)
-        command(ui, "/tasks @local ci smoke", "cancelled")
+        command(ui, "/tasks @local ci smoke", "Direct tasks   /   @local")
+        ui.expect("cancelled")
         ui.close_sheet()
         ui.exit_twice()
     assert launches(env) == 0
@@ -324,16 +380,62 @@ def design(mac, arch, root):
     return trial
 
 
-def followup(mac, arch, root, trial, earlier):
+def conversation_layout(ctl, capture):
+    """Check the painted cells, including the unused end of each colored row."""
+    def surfaces():
+        ctl.settle()
+        def at(label, column=None):
+            y = next(i for i, line in enumerate(ctl.screen().splitlines()) if label in line)
+            x = "".join(ctl.cells[y]).index(label) if column is None else column
+            return ctl.styles[y][x][1]
+        colors = [
+            at("Findings"), at("Mission Control"), at("› You"), at("Ask about this run"), at("› Analyze results")
+        ]
+        assert None not in colors and len(set(colors)) == 5, colors
+        assert at("› You", 70) == colors[2]
+        assert at("Ask about this run", 70) == colors[3]
+        return colors
+
+    ctl.resize(120, 30)
+    ctl.expect("Mission Control")
+    ctl.expect("online")
+    ctl.expect("核对结果文件与收据")
+    dark = surfaces()
+    if capture:
+        ctl.capture(capture)
+    command(ctl, "/theme", "Appearance   /   this session")
+    ctl.send("\x1b[B\r")
+    ctl.expect("Analysis   /   @arch/claude")
+    light = surfaces()
+    assert all(a != b for a, b in zip(light, dark))
+    if capture:
+        ctl.capture(capture.with_name(capture.stem + "-light" + capture.suffix))
+    ctl.send("/theme mono\r")
+    ctl.settle()
+    assert "› Analyze results" in ctl.screen() and "› You" in ctl.screen()
+    assert all(bg is None for row in ctl.styles for _, bg, _ in row)
+    ctl.send("/theme dark\r")
+    assert surfaces() == dark
+
+
+def followup(mac, arch, root, trial, earlier, capture):
     owner = checked(mac, "node", "id")
     checked(arch, "agent", "allow", "--peer", owner, "--agent", "claude", "--mission", "math", "--calls", "1")
     fixture = Path(__file__).resolve().parents[2] / "crates/pilot/fixtures/claude-success.jsonl"
+    messages = [json.loads(line) for line in fixture.read_text().splitlines()]
+    answer = dict(summary="两台设备都已完成，8 个样本全部通过验证。",
+                  findings=["每台设备分别计算 2 和 3 的平方，每个输入重复两次。",
+                            "一共执行了 8 次，没有重试。"],
+                  next_steps=["用 /report 核对结果文件与收据。"])
+    messages[-1]["structured_output"] = answer
+    fixture = root / "answer.jsonl"
+    fixture.write_text("".join(json.dumps(m) + "\n" for m in messages))
     (root / "agent").write_text(
         '#!/bin/sh\ncat > "$HOME/remote-prompt"\necho called >> "$HOME/calls"\n'
         f'cat "{fixture}"\n'
     )
     with Terminal(mac) as ctl:
-        ctl.expect("Last exchange")
+        ctl.expect("Design   /   codex")
         command(ctl, "现在跑到哪了？", "8 / 8 valid")
         ctl.close_sheet()
         command(ctl, "/note private-note-42", "Note saved locally")
@@ -344,17 +446,30 @@ def followup(mac, arch, root, trial, earlier):
         ctl.exit_twice()
     with Terminal(mac) as ctl:
         ctl.expect(earlier)
-        command(ctl, "/watch " + trial, "Last exchange")
-        command(ctl, "/followup @arch/claude What was the goal?", "Previous question")
+        command(ctl, "/watch " + trial, "Design   /   codex")
+        question = "/followup @arch/claude 两台设备都跑完了吗？有重试吗？"
+        command(ctl, question, "Previous question")
         ctl.expect("Square n")
         ctl.close_sheet()
         assert not (root / "remote-prompt").exists()
         assert launches(mac) == 1
-        command(ctl, "/followup @arch/claude What was the goal?", "Previous summary")
+        command(ctl, question, "Previous summary")
         ctl.send("\x1b[F")
         ctl.settle()
         ctl.send("y")
-        ctl.expect("Analysis   /")
+        ctl.expect("Analysis   /   @arch/claude")
+        ctl.expect("全部通过验证")
+        ctl.expect("Next steps")
+        ctl.expect("核对结果文件与收据")
+        conversation_layout(ctl, capture)
+        # The answer stays on screen and the composer accepts input immediately.
+        ctl.send("解释一下")
+        ctl.expect("› 解释一下")
+        ctl.send("\r")
+        ctl.expect("Ask Pilot about this run?")
+        ctl.expect("Y Analyze")
+        ctl.close_sheet()
+        ctl.expect("全部通过验证")
         ctl.exit_twice()
     prompt = (root / "remote-prompt").read_text()
     assert "Square 2 and 3 twice" in prompt and "Square n" in prompt
@@ -363,8 +478,58 @@ def followup(mac, arch, root, trial, earlier):
     assert launches(mac) == 2 and launches(arch) == 1
     history = json.loads(checked(mac, "history", trial))
     assert {e["kind"] for e in history} == {"run", "design", "analysis", "note"}
+    assert all("details" not in item for item in history)
+    full = json.loads(checked(mac, "history", trial, "--full"))
+    detail, = [item["details"] for item in full if "details" in item]
+    assert detail == {key: answer[key] for key in ("findings", "next_steps")}
+    with Terminal(mac) as ctl:
+        ctl.expect("全部通过验证")
+        assert "private-note-42" not in ctl.screen()
+        ctl.resize(40, 14)
+        ctl.expect("PgUp/PgDn")
+        ctl.send("\x1b[H")
+        ctl.expect("Square 2")
+        ctl.send("\x1b[F")
+        ctl.expect("核对结果文件与收据")
+        ctl.resize(120, 34)
+        ctl.expect("Mission Control")
+        command(ctl, "/runs", "Experiments")
+        ctl.send("h")
+        ctl.expect("Conversation")
+        ctl.expect("没有重试")
+        ctl.close_sheet()
+        ctl.expect("Experiments")
+        ctl.close_sheet()
+        ctl.send("\x1b[B")
+        ctl.expect("↑↓ Pick")
+        ctl.expect("Analyze results")
+        ctl.send("\r")
+        ctl.expect("Ask about this run")
+        ctl.send("\x1b[Z")
+        ctl.expect("Ask with the last answer")
+        ctl.exit_twice()
+    assert launches(mac) == 2 and launches(arch) == 1
     assert json.loads(checked(mac, "matrix", "status", trial))["attempts"] == 8
     print("Run focus, local notes and conversation restored. Approved excerpt delivered without raw files.", flush=True)
+
+
+def theme_defaults(env):
+    for extra, background in [
+        (dict(NO_COLOR="1"), None),
+        (dict(COLORFGBG="0;15"), "#ffffff"),
+        (dict(NO_COLOR="1", SUNDANCER_THEME="dark"), "#121212"),
+    ]:
+        with Terminal(dict(env, COLORTERM="", **extra)) as ui:
+            ui.expect("Mission Control")
+            assert ui.styles[0][0][1] == background
+            if background is None:
+                ui.send("/theme light\r")
+                ui.settle()
+                assert ui.styles[0][0][1] == "#ffffff"
+                ui.send("/theme mono\r")
+                ui.settle()
+                assert ui.styles[0][0][1] is None
+            ui.exit_twice()
 
 
 def command_editing(env, root):
@@ -394,7 +559,7 @@ def command_editing(env, root):
         ui.settle()
         assert "Read to end" in ui.screen() and not approvals(env)
         ui.send("\x1b[F")
-        ui.expect("Y Confirm")
+        ui.expect("Y Grant access")
         ui.resize(34, 10)
         ui.expect("resize to 40")
         ui.send("y")
@@ -402,7 +567,7 @@ def command_editing(env, root):
         assert not approvals(env)
         ui.resize(120, 34)
         ui.expect("Argument 1")
-        ui.expect("Y Confirm")
+        ui.expect("Y Grant access")
         ui.send("y")
         ui.expect("Granted ui-preview")
         assert [g["id"] for g in approvals(env)] == ["ui-preview"]
@@ -502,11 +667,14 @@ fi
     pair_in_terminals(sender, arch, peer, via=via, copy_invitation=copy)
 
 
-def test(root):
+def test(root, capture=None):
     env = dict(HOME=str(root), PATH=os.environ["PATH"], TERM="xterm-256color",
                SUNDANCER_CLAUDE_BIN=str(root / "agent"), SUNDANCER_CODEX_BIN=str(root / "agent"))
+    if capture:
+        env["COLORTERM"] = "truecolor"
     mac = dict(env, SUNDANCER_HOME=str(root / "mac"))
     arch = dict(env, SUNDANCER_HOME=str(root / "arch"))
+    theme_defaults(dict(env, SUNDANCER_HOME=str(root / "themes")))
     command_editing(dict(env, SUNDANCER_HOME=str(root / "editing")), root)
     readme_example(dict(env, SUNDANCER_HOME=str(root / "readme")))
     direct_tasks(dict(env, SUNDANCER_HOME=str(root / "direct")), root)
@@ -527,12 +695,15 @@ def test(root):
         script_offer(mac, arch, root)
         retest(mac, arch, root)
         trial = design(mac, arch, root)
-        followup(mac, arch, root, trial, earlier)
+        followup(mac, arch, root, trial, earlier, capture)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture", type=Path, help="save truecolor conversation SVGs as PATH and PATH-light.svg")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sundancer-v1-") as tmp:
-        test(Path(tmp))
+        test(Path(tmp), args.capture)
     print("v1 terminal acceptance passed.")

@@ -177,10 +177,10 @@ def test(home, dest, capture):
         verify_stages(dest, owner, worker)
         with Terminal(env) as ctl:
             ctl.expect("Complete")
+            ctl.expect("Mission Control")
+            ctl.expect("CURRENT RUN")
+            ctl.expect("Retest")
             if capture:
-                ctl.send("\t")
-                ctl.expect("EXPERIMENT")
-                ctl.expect("Retest")
                 ctl.settle()
                 assert str(home) not in ctl.screen()
                 ctl.capture(capture)

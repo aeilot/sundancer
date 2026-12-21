@@ -1,3 +1,10 @@
+↓ or Enter on an empty line   Choose an action
+Tab   Toggle Mission Control   ·   Shift+Tab   Change message mode for this run
+/theme   Choose dark, light or monochrome for this session
+PgUp/PgDn   Read older or newer messages   ·   Home/End   Jump when the line is empty
+/runs   ↑↓ Choose   ·   Enter Open   ·   H Read history without switching
+/history   Read full local answers and notes   ·   /usage   See reported tokens and quotas
+
 /node   Start the worker on this device
 /mcp   Connect your agent   ·   /grants   Inspect approved programs
 /task @arch MISSION GRANT ID [ARG ...]   Review one direct task
@@ -21,7 +28,7 @@ On each worker, approve a reviewed script for its controller.
  /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 Use --draft ID with --interpreter instead of --script for local drafts.
 /grants here   Local grants   ·   /revoke ID   Stop new requests
-/grants   Inspect runnable programs
+/grants   Enter for details   ·   T Draft task   ·   L Browse tasks in this mission
 
 /run compare mib=1..10 x5 --each --expect benchmark.json
 Add @local @arch to select devices. Omit --each to share the samples.
@@ -30,13 +37,15 @@ Add --top 3 --retest 5 to repeat the fastest three combinations five times on ea
 /save quick   Save this workflow   ·   /run quick x2   Replay it
 /run quick --grant NEW   Replay with an approved replacement grant
 /pause   Finish active work without scheduling more   ·   /resume
-/runs   Browse experiments   ·   /watch ID   Switch focus
+/watch ID   Switch to a run and its conversation
 /report   Recheck files   ·   /analyze QUESTION   Ask Pilot
 /status   Recorded progress   ·   /history   Review this conversation
 /note TEXT   Keep a local note   ·   /history @mission-NAME   All runs
 /followup @arch/claude QUESTION   Review and share the last question and summary
 
-Plain text proposes a plan using Pilot after confirmation.
+New plan requests a proposal. Analyze results asks about this run.
+Follow up also sends the previous question and summary shown for review.
+Choose the agent and review any model request before sending.
 Read to the end of a preview before confirming. Use ↓, PgDn or End.
 Edit with ← → Home End and Delete. ↑ on an empty line restores a failed command.
 Paste one command at a time. Newlines separate arguments. Paste never submits.

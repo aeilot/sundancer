@@ -21,6 +21,8 @@ The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting eac
 
 Press **/** for commands, **@** for devices, agents and missions, or **Tab** to toggle Mission Control. While completing text, Tab selects the highlighted suggestion. **Esc** closes a preview. Use `/help` for examples and `/quit` or Ctrl+C twice to leave.
 
+Sundancer 1.2 keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. With a run selected, **Shift+Tab** changes the prompt between planning, analysis and a follow-up with a reviewed excerpt.
+
 | Task | Commands |
 | --- | --- |
 | Connect an agent | `/mcp` displays the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |
@@ -46,6 +48,7 @@ Use the actual run ID on the controller. The following commands read existing st
 sundancer matrix status RUN_ID
 sundancer matrix report RUN_ID
 sundancer history RUN_ID
+sundancer history RUN_ID --full
 sundancer quota show
 ```
 

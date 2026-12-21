@@ -16,7 +16,7 @@
 
 在 Mac 上让 Agent 把一项检查交给 Linux 工作站，然后关掉对话窗口。任务会留在执行端继续运行。下次打开会话，可以找回任务、查看退出码并取回结果。Sundancer 会用执行端记录的 SHA-256 摘要校验收到的文件。
 
-**v1.1** 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
+**v1.2** 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
 
 | 想做的事 | 使用的工具 |
 | --- | --- |
@@ -28,7 +28,9 @@
 
 ## 快速开始
 
-在 macOS 或 Linux 上用当前稳定版 Rust 和 C 工具链构建 **1.1.0**。[示例客户端](examples/agent.py)只依赖 Python 3.9 及以上版本的标准库，无需模型账号。
+在 Apple Silicon Mac 或 Linux 上可运行 `brew install aeilot/tap/sundancer`。也可[下载 v1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) 或查看[安装包与升级说明](docs/distribution.md)。
+
+在 macOS 或 Linux 上用当前稳定版 Rust 和 C 工具链构建 **1.2.0**。[示例客户端](examples/agent.py)只依赖 Python 3.9 及以上版本的标准库，无需模型账号。
 
 ```sh
 git clone https://github.com/aeilot/sundancer.git
@@ -80,6 +82,8 @@ python3 -B examples/agent.py ./target/debug/sundancer
 *在这次[恢复测试](dev/v1/portable.py)中，Mac 与 Linux 容器在控制器停止期间完成了 100 个样本。控制器重启后选出两组输入，追加了 12 个样本。*
 
 调度、等待和结果校验都不会调用模型。MCP 客户端自行管理它的模型用量。你还可以让 [Pilot](docs/pilot.md) 在确认后调用已安装的 Codex 或 Claude Code CLI 起草脚本、规划实验或分析结果。
+
+在 v1.2 中，[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/runs` 找回对话，用 `/theme` 选择[深色](docs/chat.png)、[浅色](docs/chat-light.png)或单色。
 
 ## 项目资源
 
