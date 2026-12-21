@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1280 288" width="1280" height="288" role="img" aria-labelledby="title desc">
+  <title id="title">Sundancer</title>
+  <desc id="desc">A solar-powered spacecraft passes in front of a rising sun above a dark planetary horizon.</desc>
+  <defs>
+    <clipPath id="frame"><rect width="1280" height="288" rx="18"/></clipPath>
+    <radialGradient id="sky" gradientUnits="userSpaceOnUse" cx="1030" cy="168" r="674">
+      <stop stop-color="#fb783a"/><stop offset=".2" stop-color="#953d25"/>
+      <stop offset=".37" stop-color="#452431"/><stop offset=".65" stop-color="#1c1e2f"/>
+      <stop offset="1" stop-color="#10141b"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff3bd"/><stop offset=".42" stop-color="#ffc05d"/>
+      <stop offset=".94" stop-color="#ff6631"/>
+    </linearGradient>
+    <linearGradient id="atmosphere" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#242c40"/><stop offset=".28" stop-color="#91585c"/>
+      <stop offset=".55" stop-color="#ffb55f"/><stop offset=".72" stop-color="#fff2b4"/>
+      <stop offset="1" stop-color="#ff884d"/>
+    </linearGradient>
+    <linearGradient id="land" x2=".05" y2="1">
+      <stop stop-color="#58343e"/><stop offset=".32" stop-color="#282338"/><stop offset=".9" stop-color="#10141b"/>
+    </linearGradient>
+    <linearGradient id="track">
+      <stop stop-color="#557483" stop-opacity=".04"/><stop offset=".53" stop-color="#faeacc" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#ffd298" stop-opacity=".35"/>
+    </linearGradient>
+    <path id="spark" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9Z"/>
+    <path id="n" d="M0 0h17v8C22 2 28-2 38-2c14 0 23 9 23 25v40H43V28c0-10-4-15-12-15-8 0-13 6-13 16v34H0Z"/>
+    <path id="bowl" fill-rule="evenodd" d="M0 31.5C0 12 12-2 29-2c9 0 16 4 20 10V0h17v63H49v-8c-4 6-11 10-20 10C12 65 0 51 0 31.5Zm18 0C18 43 24 50 34 50s15-8 15-18.5S44 13 34 13 18 20 18 31.5Z"/>
+    <g id="wing">
+      <path fill="#241d27" d="M18-3h99v6H18Z"/>
+      <path fill="#111821" stroke="#ffce79" stroke-width="1.2" d="M36-23h109l10 46H46Z"/>
+      <path fill="none" stroke="#59606e" stroke-width="1" d="M48-22 58 22M60-22 70 22M72-22 82 22M84-22 94 22M96-22 106 22M108-22 118 22M120-22 130 22M132-22 142 22M39-8h109M43 8h109"/>
+      <path stroke="#e9b474" stroke-width="2" d="M72-23 82 23M108-23 118 23"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="288" fill="url(#sky)"/>
+    <g fill="#ffeedd">
+      <path opacity=".65" d="M63 55h2v2h-2zm107 165h3v3h-3zm101-190h2v2h-2zm60 228h2v2h-2zm29-177h2v2h-2zm87 143h2v2h-2zm84-172h2v2h-2zm98 203h2v2h-2zm42-189h2v2h-2zm66 124h2v2h-2zm72-92h3v3h-3zm32 119h2v2h-2zm42-195h3v3h-3zm40 115h2v2h-2zm-17 70h3v3h-3zm103-178h2v2h-2zm208 93h2v2h-2zm53-92h3v3h-3zm-7 139h2v2h-2zm64-85h3v3h-3zm27-65h2v2h-2z"/>
+      <use xlink:href="#spark" transform="translate(191 54) scale(.56)"/>
+      <use xlink:href="#spark" transform="translate(597 220) scale(.5)"/>
+      <use xlink:href="#spark" transform="translate(767 57) scale(.8)"/>
+      <use xlink:href="#spark" transform="translate(1214 144) scale(.75)"/>
+    </g>
+    <g fill="none" stroke="url(#track)">
+      <path d="M432 310Q990 240 1173-56"/>
+      <path d="M570 323Q814 232 931-38" stroke-dasharray="3 7"/>
+      <path d="M693-20Q1130 7 1319 188" stroke-opacity=".7"/>
+    </g>
+    <g fill="#78dfc6">
+      <circle cx="851" cy="95" r="4"/><circle cx="851" cy="95" r="10" fill="none" stroke="#78dfc6" opacity=".6"/>
+    </g>
+    <g fill="none" stroke="#ffb269">
+      <circle cx="1038" cy="166" r="119" opacity=".35"/>
+      <circle cx="1038" cy="166" r="134" opacity=".19"/>
+      <circle cx="1038" cy="166" r="159" opacity=".1"/>
+    </g>
+    <circle cx="1038" cy="166" r="107" fill="url(#sun)"/>
+    <g transform="translate(1034 143) rotate(-27)">
+      <use xlink:href="#wing"/><use xlink:href="#wing" transform="rotate(180)"/>
+      <path fill="#171825" d="M-10-63h20v5h-20zM-17-56h34v7h-34zM-21-48h42l6 9v76l-9 9h-36l-9-9v-76zM-14 47h28v6h-28zM-10 54h20l5 9h-30z"/>
+      <path fill="#4d3943" d="M-18-46h11v88h-11l-6-8v-72Z"/>
+      <path fill="#0f131d" d="M10-46h8l6 8v72l-6 8h-8Z"/>
+      <path stroke="#d87c45" stroke-width="2.5" d="M-27-34h54M-27 32h54M-27-24h54M-27 21h54"/>
+      <path fill="none" stroke="#1a1a24" stroke-width="2" d="M0-58v-35M-19-42l-17-23M19-42l17-23M-20 41v25M20 41v25"/>
+      <path fill="#1b1924" d="M-20-80Q0-54 20-80Q0-73-20-80Z"/>
+      <circle cy="-92" r="3" fill="#1b1924"/>
+      <path fill="#83e9d5" d="M-14-16h7v4h-7z"/>
+    </g>
+    <path d="M595 304Q989 177 1315 225V300Z" fill="#ef7844" opacity=".28"/>
+    <path d="M628 303Q978 185 1300 226V300Z" fill="url(#land)" stroke="url(#atmosphere)" stroke-width="4"/>
+    <path d="M712 299Q1030 200 1340 243M932 282Q1125 241 1310 253" fill="none" stroke="#b36452" opacity=".26"/>
+    <path d="M839 293Q1053 248 1142 259T1330 273V310H839Z" fill="#10141b" opacity=".48"/>
+    <!-- The sun and its crossing orbit -->
+    <g transform="translate(116 145) rotate(-30)">
+      <circle r="48" fill="#ff994f"/>
+      <path d="M-60 0C-40 17 40 17 60 0" stroke="#10141b" stroke-width="12" fill="none"/>
+      <path d="M-49-11C-83-2-73 16-4 16S95-2 49-11C76-4 57 6 0 6S-76-4-49-11Z" fill="#fff3db"/>
+      <circle cx="58" cy="-7" r="7" fill="#74dbb9"/>
+    </g>
+    <!-- Custom lettering, outlined so the wordmark needs no external font -->
+    <g fill="#fff7e9" transform="translate(196 169) scale(.95)">
+      <g transform="translate(0 -46)">
+        <path d="M0 36h19c1 9 8 14 19 14 10 0 16-4 16-11 0-6-5-9-17-12l-9-2C11 21 3 14 3 0c0-16 14-26 34-26S70-16 71 0H52c-1-7-6-11-16-11-9 0-14 4-14 10 0 5 4 8 15 11l9 2c18 4 27 11 27 25 0 18-15 28-36 28C15 65 1 55 0 36Z"/>
+        <path transform="translate(81)" d="M0 0h18v35c0 10 4 15 12 15s13-6 13-16V0h18v63H44v-8c-5 6-11 10-21 10C9 65 0 56 0 40Z"/>
+        <use xlink:href="#n" x="152"/>
+        <use xlink:href="#bowl" x="221"/><path d="M270-26h17V1h-17z"/>
+        <use xlink:href="#bowl" x="295"/>
+        <use xlink:href="#n" x="371"/>
+        <path transform="translate(440)" d="M64 23H46c-2-7-6-10-13-10-9 0-15 7-15 19 0 11 6 18 15 18 7 0 11-3 13-10h18c-2 15-14 25-31 25C13 65 0 51 0 32 0 12 13-2 33-2c17 0 29 10 31 25Z"/>
+        <path transform="translate(509)" fill-rule="evenodd" d="M64 37H18c1 10 7 14 16 14 7 0 11-2 13-7h17C61 57 50 65 33 65 13 65 0 52 0 32 0 12 14-2 33-2c21 0 34 16 31 39ZM18 25h29c-1-9-6-13-14-13s-13 4-15 13Z"/>
+        <path transform="translate(581)" d="M0 0h17v11C21 2 28-2 41-1v18c-16-2-23 3-23 19v27H0Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

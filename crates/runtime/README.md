@@ -194,6 +194,6 @@ The [first-run test](../../dev/m6/first_run.py) drives two clean terminals throu
 
 Run `python3 dev/m6/endurance.py start --dir target/long-check` for a **60-second** job on an isolated network. Progress updates every five seconds. Add `--seconds 72000` to `start` for a 20-hour test with five-minute updates.
 
-Use `check`, `offline` and `online` with the same directory to inspect progress or interrupt the connection. Run `python3 dev/m6/endurance.py collect --dir target/long-check` to wait for completion, reconnect if needed, verify the result and write `passed.json` after cleanup. For manual cleanup, use `finish` once the result arrives or `down` to stop early. See the [acceptance guide](../../docs/acceptance.md#长任务存续).
+Use `check`, `offline` and `online` with the same directory to inspect progress or interrupt the connection. Run `python3 dev/m6/endurance.py collect --dir target/long-check` to wait for completion, reconnect if needed, verify the result and write `passed.json` after cleanup. For manual cleanup, use `finish` once the result arrives or `down` to stop early. See the [acceptance guide in Chinese](../../docs/acceptance.md#%E9%95%BF%E4%BB%BB%E5%8A%A1%E5%AD%98%E7%BB%AD).
 
 The [integration suite](../cli/tests) covers process recovery, authorization, event cursors, corrupted evidence, model-event replay, workflows and real QUIC connections on loopback.
