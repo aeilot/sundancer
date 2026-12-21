@@ -1,6 +1,6 @@
 # 工程架构与模块边界
 
-Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交付一个 `sundancer` 二进制。Beacon、Strata、Pilot、Ignition 是内部模块名。四个库从一开始就可以单独测试，成熟后再考虑独立仓库、发布和品牌。当前 Cargo Workspace 包含 CLI、[Ignition](../crates/ignition/README.md)、Beacon、[Strata](../crates/strata/README.md) 和 [Runtime](../crates/runtime/README.md)。Strata 不依赖其他 crate，Runtime 在启动 Attempt 前用它物化快照。CLI 的单次管理命令和本地 Worker 直接调用 Ignition；`node serve` 由 Runtime 处理经 Beacon 认证的远程请求，核对授权后交给 Ignition。下面的依赖图描述 Runtime 接入后的目标结构。
+Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交付一个 `sundancer` 二进制。Beacon、Strata、Pilot、Ignition 是内部模块名。四个库从一开始就可以单独测试，成熟后再考虑独立仓库、发布和品牌。当前 Cargo Workspace 包含 CLI、[Ignition](../crates/ignition/README.md)、Beacon、[Strata](../crates/strata/README.md)、[Pilot](../crates/pilot/README.md) 和 [Runtime](../crates/runtime/README.md)。Strata 不依赖其他 crate，Runtime 在启动 Attempt 前用它物化快照。CLI 的单次管理命令和本地 Worker 直接调用 Ignition；`node serve` 由 Runtime 处理经 Beacon 认证的远程请求，核对授权后交给 Ignition。下面的依赖图描述 Runtime 接入后的目标结构。
 
 ## 七个 crate
 

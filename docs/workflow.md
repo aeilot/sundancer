@@ -37,7 +37,7 @@ Workflow 是可以复用的工作步骤。用户通过同一个对话保存、�
 
 ## 实验矩阵
 
-> **M3 已实现：** `sundancer matrix run`，见 [Runtime 说明](../crates/runtime/README.md#快照排队与实验矩阵m3)。Workflow 保存与复跑尚未实现。
+> **M3 已实现：** `sundancer matrix run`，见 [Runtime 说明](../crates/runtime/README.md#快照排队与实验矩阵m3)。M5 加入了矩阵型 Workflow 的保存与复跑（`sundancer workflow`），决策点和多阶段规则尚未实现。
 
 用户说「测 5 种批大小、4 种上下文长度，每种组合重复 5 次，最多同时跑 4 个」。Agent 只需提供参数范围、脚本和验收规则。Runtime 计算出 100 次实验，在确认计划时展示总量与并发上限。复用已保存的矩阵无需重新规划。
 

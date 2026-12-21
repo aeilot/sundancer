@@ -165,8 +165,12 @@ impl Runs {
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
-            0 => db.execute_batch(include_str!("runs.sql"))?,
-            1 => {}
+            0 => {
+                db.execute_batch(include_str!("runs.sql"))?;
+                db.execute_batch(include_str!("runs_v2.sql"))?;
+            }
+            1 => db.execute_batch(include_str!("runs_v2.sql"))?,
+            2 => {}
             v => bail!("unsupported runs database version {v}"),
         }
         Ok(Self { db })
@@ -343,8 +347,21 @@ impl Runs {
         })
     }
 
+    /// Every run, newest first.
+    pub fn list(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id FROM runs ORDER BY created_ms DESC, id")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn db(&self) -> &Connection {
+        &self.db
+    }
+
     /// Per-task record for the results directory.
-    fn table(&self, run: &str) -> Result<Value> {
+    pub fn table(&self, run: &str) -> Result<Value> {
         let mut stmt = self.db.prepare(
             "SELECT t.task, t.args, t.state, t.reason,
                 (SELECT json_group_array(json_object('attempt',a.attempt,'device',a.device,

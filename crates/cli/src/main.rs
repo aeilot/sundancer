@@ -1,4 +1,5 @@
 mod jobs;
+mod mcp;
 mod net;
 use clap::Parser;
 mod ui;

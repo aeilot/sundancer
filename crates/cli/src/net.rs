@@ -38,6 +38,98 @@ pub enum Network {
     /// Replicate a Mission's assignments with Raft. Workers run only committed work.
     #[command(subcommand)]
     Mission(MissionCmd),
+    /// Ask an agent about a run's results; hand over to another on quota exhaustion.
+    Analyze {
+        /// The matrix run to analyse.
+        #[arg(long)]
+        run: String,
+        #[arg(long)]
+        question: String,
+        /// `claude` or `codex`, in order of preference. Repeatable.
+        #[arg(long = "agent", default_values_t = ["claude".to_owned(), "codex".to_owned()])]
+        agents: Vec<String>,
+        /// The run's results directory, to include small result files.
+        #[arg(long)]
+        results: Option<PathBuf>,
+        /// Seconds one agent turn may take.
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+    },
+    /// Shared quota pools and recorded token usage.
+    #[command(subcommand)]
+    Quota(QuotaCmd),
+    /// Save a run as a reusable workflow, and rerun it without any model call.
+    #[command(subcommand)]
+    Workflow(WorkflowCmd),
+    /// Serve the Sundancer MCP tools on stdin/stdout for an existing agent session.
+    Mcp,
+}
+
+#[derive(Subcommand)]
+pub enum QuotaCmd {
+    /// Each pool's windows, as last observed, and whether it can take work.
+    Show,
+    /// Record an observation, e.g. one reported by another device on the same pool.
+    Record {
+        #[arg(long)]
+        pool: String,
+        #[arg(long)]
+        window: String,
+        /// allowed, warning or exhausted.
+        #[arg(long)]
+        state: String,
+        #[arg(long)]
+        used_pct: Option<f64>,
+        /// Reset time, Unix milliseconds.
+        #[arg(long)]
+        resets_ms: Option<i64>,
+        /// Device that observed it. Defaults to this one.
+        #[arg(long)]
+        device: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorkflowCmd {
+    /// Save a run's matrix as the next version of a named workflow.
+    Save {
+        name: String,
+        #[arg(long = "from")]
+        run: String,
+    },
+    List,
+    Show {
+        name: String,
+    },
+    /// Run a saved workflow as a new run. Overrides apply to this run only.
+    Run {
+        name: String,
+        /// New run id.
+        #[arg(long = "id")]
+        run: String,
+        #[arg(long)]
+        into: PathBuf,
+        #[arg(long)]
+        repeats: Option<u32>,
+        #[arg(long)]
+        max_attempts: Option<u32>,
+        /// `NAME=V1,V2,...` or `NAME=LO..HI` replacing a saved parameter's values.
+        #[arg(long = "param", value_parser = parse_param)]
+        params: Vec<(String, Vec<String>)>,
+        /// Also save these overrides as the workflow's new defaults.
+        #[arg(long)]
+        keep: bool,
+        #[arg(long = "route", value_parser = parse_route)]
+        routes: Vec<(String, String)>,
+        #[arg(long, default_value_t = 4)]
+        concurrency: usize,
+        #[arg(long)]
+        per_device: Option<usize>,
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        priority: i64,
+        #[arg(long)]
+        no_mdns: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -452,6 +544,114 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         },
         Network::Grant(cmd) => grant(&dev, cmd)?,
         Network::Mission(cmd) => mission(&dev, cmd).await?,
+        Network::Mcp => return crate::mcp::serve(&dev).await,
+        Network::Analyze {
+            run,
+            question,
+            agents,
+            results,
+            timeout,
+        } => {
+            let req = sundancer_runtime::analysis::Request {
+                run,
+                question,
+                agents,
+                results,
+                timeout: Duration::from_secs(timeout),
+            };
+            sundancer_runtime::analysis::analyze(dev.home(), &dev.id().to_string(), req).await?
+        }
+        Network::Quota(QuotaCmd::Show) => {
+            use sundancer_runtime::pilot::{now_ms, quota::Quota};
+            let q = Quota::open(dev.home())?;
+            let now = now_ms();
+            let mut pools = Vec::new();
+            for pool in q.pools()? {
+                pools.push(
+                    json!({"pool": pool, "availability": q.availability(&pool, now)?,
+                    "windows": q.windows(&pool)?}),
+                );
+            }
+            json!({"pools": pools, "usage": q.usage(None)?, "turns": q.turns(None)?})
+        }
+        Network::Quota(QuotaCmd::Record {
+            pool,
+            window,
+            state,
+            used_pct,
+            resets_ms,
+            device,
+        }) => {
+            use sundancer_runtime::pilot::{Observation, Window, now_ms, quota::Quota};
+            let state = match state.as_str() {
+                "allowed" => Window::Allowed,
+                "warning" => Window::Warning,
+                "exhausted" => Window::Exhausted,
+                _ => bail!("state must be allowed, warning or exhausted"),
+            };
+            let o = Observation {
+                pool,
+                window,
+                state,
+                used_pct,
+                resets_ms,
+                source: "manual".into(),
+                observed_ms: now_ms(),
+            };
+            let device = device.unwrap_or_else(|| dev.id().to_string());
+            json!({"recorded": Quota::open(dev.home())?.observe(&device, &o)?})
+        }
+        Network::Workflow(cmd) => {
+            use sundancer_runtime::workflow;
+            match cmd {
+                WorkflowCmd::Save { name, run } => json!(workflow::save(dev.home(), &name, &run)?),
+                WorkflowCmd::List => json!(workflow::list(dev.home())?),
+                WorkflowCmd::Show { name } => json!(workflow::get(dev.home(), &name)?),
+                WorkflowCmd::Run {
+                    name,
+                    run,
+                    into,
+                    repeats,
+                    max_attempts,
+                    params,
+                    keep,
+                    routes,
+                    concurrency,
+                    per_device,
+                    priority,
+                    no_mdns,
+                } => {
+                    let o = workflow::Overrides {
+                        repeats,
+                        max_attempts,
+                        params,
+                    };
+                    let (spec, version) = workflow::instantiate(dev.home(), &name, &run, &o, keep)?;
+                    let settings = matrix::Settings {
+                        concurrency,
+                        priority,
+                        routes: routes.into_iter().collect(),
+                        per_device,
+                        no_mdns,
+                        into,
+                        poll: Duration::from_millis(250),
+                    };
+                    let summary = matrix::run(&dev, spec, settings).await?;
+                    println!(
+                        "{}",
+                        json!({"workflow": name, "version": version, "summary": summary})
+                    );
+                    if !summary.complete() {
+                        bail!(
+                            "{} of {} samples are not valid; see summary.json",
+                            summary.tasks - summary.valid,
+                            summary.tasks
+                        );
+                    }
+                    return Ok(());
+                }
+            }
+        }
         Network::Snapshot(cmd) => snapshot(&dev, cmd)?,
         Network::Matrix(MatrixCmd::Status { id }) => json!(Runs::open(dev.home())?.summary(&id)?),
         Network::Matrix(MatrixCmd::Run {

@@ -1,5 +1,7 @@
 # 额度、Token 记账与自动切换
 
+> **M5 已实现：** 按池合并观测、重置后记为未知、累计用量去重、排除耗尽池和按重置时间优先，见 [Pilot 说明](../crates/pilot/README.md)。Codex App Server 查询、Status Line 接入和历史补录尚未实现。
+
 Pilot 在各设备上采集观测值。Runtime 的 Quota Manager 按共享额度池汇总，供各 Mission 的调度器选择 Agent。普通脚本不需要模型额度，监控和重连不触发推理。
 
 ## 获取剩余额度

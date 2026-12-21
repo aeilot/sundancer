@@ -19,6 +19,7 @@ uuid = { version = "1", features = ["v4"] }
 openraft = { version = "0.10", features = ["serde"] }
 libc = "0.2.191"
 futures-util = "0.3.34"
+sundancer-pilot = { path = "../pilot" }
 
 [dev-dependencies]
 tempfile = "3"

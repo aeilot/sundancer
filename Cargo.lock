@@ -3473,6 +3473,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sundancer-pilot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "sundancer-runtime"
 version = "0.1.0"
 dependencies = [
@@ -3487,6 +3500,7 @@ dependencies = [
  "sha2 0.10.9",
  "sundancer-beacon",
  "sundancer-ignition",
+ "sundancer-pilot",
  "sundancer-strata",
  "tempfile",
  "tokio",

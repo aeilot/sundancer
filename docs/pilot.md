@@ -1,5 +1,7 @@
 # Pilot 与 Master Agent
 
+> **M5 已实现：** Claude Code 与 Codex exec 适配器、额度耗尽时交接分析、`sundancer mcp` 入口，见 [Pilot 说明](../crates/pilot/README.md)。按阶段恢复会话尚未实现，目前每次分析都新建会话。
+
 Master 是 Mission 在某个阶段需要的决策角色。Pilot 负责与设备上的官方 CLI 交互。Runtime 保存计划、执行记录和预算，即使原会话退出也能继续工作。
 
 ## 两种入口

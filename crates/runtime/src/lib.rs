@@ -2,11 +2,13 @@
 //!
 //! A remote device never sends a command line. It names a grant that the user
 //! of this device recorded, plus arguments inside that grant's range.
+pub mod analysis;
 pub mod client;
 mod consensus;
 pub mod control;
 mod ledger;
 pub mod matrix;
+pub mod workflow;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,7 @@ use tokio::{
 };
 
 pub use ledger::{ArgRule, Artifact, Grant, Ledger, NewGrant, Program, valid_id, valid_name};
+pub use sundancer_pilot as pilot;
 pub use sundancer_strata as strata;
 use sundancer_strata::{Strata, Unavailable};
 

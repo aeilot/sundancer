@@ -1,4 +1,4 @@
-# Runtime · 双机协作、实验矩阵与 Mission 共识
+# Runtime · 双机协作、实验矩阵、Mission 共识与按需推理
 
 M2 让一台设备把已授权的脚本交给另一台设备执行，断线后恢复查询，再取回经过校验的结果。[Beacon](../beacon/src/lib.rs) 负责设备身份、一次性邀请和直连 QUIC，Runtime 负责授权、Attempt 去重和结果回传，进程托管沿用 [Ignition](../ignition/README.md)。全程无需模型、API Key、公网中继或 Docker。
 
@@ -86,6 +86,28 @@ sd $MAC remote --to $ARCH_ID --via 192.168.1.20:7400 status --mission m4 --attem
 - **进度仍按需拉取。** 结果和日志留在执行端，控制端用 `remote … status`、`fetch` 读取，不经过共识。执行端推送进度和事件游标尚未实现。
 - **本机控制通道。** CLI 通过回环 TCP 与本机节点通信，令牌在 `runtime/control.json`（权限 0600）。`mission` 命令都需要本机正在运行 `node serve`。
 
+## 按需推理与 Workflow（M5）
+
+监控、重试和汇总都由 Runtime 按规则完成，只有需要判断时才调用 Agent。[Pilot](../pilot/README.md) 驱动本机的 `claude` 和 `codex`。
+
+```sh
+# 分析一次运行：按偏好顺序尝试，额度耗尽的 Agent 自动交给下一个
+sd $MAC analyze --run bench --question "哪组参数吞吐最高？" --agent claude --agent codex --results results
+sd $MAC quota show                        # 各额度池的窗口、可用性与 Token 用量
+
+# 保存并复跑纯脚本流程，全程不调用模型
+sd $MAC workflow save bench-flow --from bench
+sd $MAC workflow run bench-flow --id bench-2 --repeats 5 --into results-2   # 覆盖只作用于本次
+sd $MAC workflow run bench-flow --id bench-3 --repeats 5 --keep --into r3    # 同时保存为新默认值
+
+# 在已有的 Claude Code 或 Codex 会话中使用：把 `sundancer mcp` 配置为 stdio MCP 服务器
+```
+
+- **分析只读，不碰实验。** `analyze` 把运行规格、计数、每个 Task 的 Attempt 和不超过 128 KiB 的小结果文件交给 Agent，要求按固定 JSON Schema 回答。Agent 没有任何工具。分析过程中不会提交、取消或重启任何 Attempt，输出中的 `submitted` 恒为 0。
+- **额度耗尽即交接。** 第一个 Agent 被拒绝时，Runtime 记录这次额度观测，把目标、已完成的步骤和原因写成交接说明，交给下一个可用的 Agent。之后的分析直接跳过已耗尽的额度池，不会为了探测额度再去调用它。每一步都记在 `runtime/runs.db` 的 `analyses` 表。
+- **Workflow 保存的是做法，不是结果。** 保存时只记录矩阵规格（Mission、参数、重复次数、重试上限、期望文件、目标设备与 grant），不包含批准、会话、进程或完成标记。复跑时创建新的 Run，重新经过执行端授权；临时覆盖不影响下次复跑，`--keep` 才写成新版本。
+- **MCP 入口。** `sundancer mcp` 提供 `status`、`run_status`、`run_results`、`start_matrix`、`start_workflow` 五个工具。启动的运行是本机 Ignition 作业，作业 ID 由 Run 决定，所以重复调用不会重复启动，关闭会话后运行继续。这个入口不调用任何模型，规划由用户当前的 Agent 完成。
+
 ## 结果目录与下载
 
 每个 Attempt 在执行端有独立目录 `runtime/attempts/<job>/out`，既是工作目录，也通过 `SUNDANCER_OUTPUT_DIR` 告知脚本。同时提供 `SUNDANCER_MISSION_ID`、`SUNDANCER_TASK_ID` 和 `SUNDANCER_ATTEMPT_ID`。作业结束后，Runtime 只登记该目录顶层的普通文件，文件名限 ASCII 字母、数字、`.`、`-`、`_`，不以点开头，最多 64 个，符号链接和子目录不会离开本机。
@@ -107,4 +129,5 @@ sd $MAC remote --to $ARCH_ID --via 192.168.1.20:7400 status --mission m4 --attem
 - [Docker Compose 演示](../../dev/m2/demo.sh)在无默认路由的内部网络中运行两个只读容器。两个 Worker 各自只批准一半样本，控制端提交后离开，Arch 断网 3 秒，重连后重放请求仍只有一个作业，最后合并 CSV 核对 1 至 10 各出现一次。在仓库根目录运行 `sh dev/m2/demo.sh`，需要 Docker 和 `aarch64-linux-musl-gcc`，其他架构用 `SUNDANCER_TARGET` 与 `SUNDANCER_BIN` 指定。
 - [矩阵测试](../cli/tests/matrix.rs)用两台 Worker 跑 100 个样本：一个样本注入一次失败，控制端在中途被强杀后续跑，最终 100 个有效样本、101 次执行，两台 Worker 的作业总数也是 101。结果按快照中的配置计算，数据集没有进入任何快照、任务目录或结果。另一个测试验证同池单名额下按优先级启动、重放提高优先级、取消排队、撤销后启动前拒绝，以及其他池不受阻塞。
 - [Mission 测试](../cli/tests/mission.rs)覆盖 M4 的四个验收场景。双投票节点：交接领导权后控制端下线，已提交的作业照常完成，新分派报 `NO_QUORUM` 且不执行；控制端回来后，挂起的分派提交，执行端因不是给领导者的 grant 而拒绝；Worker 在作业中途重启后仍只有一个作业。三投票节点：控制端被隔离，多数派选出新领导者并提交、执行分派，少数派无法提交；恢复后控制端追上新领导者，旧请求没有启动任何作业，用同一 Attempt 重试只执行一次，三个副本的已提交分派一致。不在组内的 Fleet 成员读取 Mission 状态被拒绝。分区通过测试专用的 `SUNDANCER_TEST_PARTITION` 文件丢弃 RPC，所有进程保持运行。存储层另外通过了 openraft 自带的存储一致性测试套件。
+- [Pilot 测试](../cli/tests/pilot.rs)用回放事件的假 `claude`、`codex` 覆盖 M5 验收。实验进行中 Claude 额度耗尽，Codex 接手分析；执行端作业数不变，矩阵进程没有中断，最后仍是 4 个样本、4 次执行；第二次分析直接跳过 Claude。保存的 Workflow 带临时覆盖复跑后默认值不变；通过 MCP 启动 Workflow，重复调用只启动一个作业，关闭会话后运行照常完成，全程没有调用任何 Agent CLI，记录的模型轮次为 0。
 - Mac 与 Arch 实机上的 LAN、mDNS 与已有 Tailscale 网络尚未验证，见[路线图](../../docs/roadmap.md)。mDNS 在 macOS 主机上能发现同机节点，但监听端启动后要过几秒才开始广播；在 Compose 内部网络中尚未观察到发现结果，演示因此统一使用 `--via`。

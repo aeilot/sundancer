@@ -68,6 +68,8 @@ M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Att
 
 M4 把 `runtime.db` 升级到版本 3，新增 `voting(mission, peer, member_rev)`，记录只投票、不执行的同意。每个 Mission 组一个 `runtime/missions/<mission>.db`：`meta` 存投票、提交位置、应用位置、成员配置和快照；`log` 存 Raft 日志；`assignments` 是复制的已提交分派，按 Attempt 唯一；`dispatched` 只在本机记录对指定给本机的分派做了什么。应用命令与应用位置在同一事务内写入。`runtime/control.json` 保存本机控制通道的端口和令牌。
 
+M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` 保存矩阵规格的各个版本；`analyses(id, step, run, agent, session, status, output)` 记录每次分析的每一步，包括交接。`pilot/pilot.db` 中，`observations` 按 (pool, window) 只保留最新观测；`usage_records` 按原生记录标识去重；`baselines` 保存累计型来源每个会话上次的累计值。
+
 | 文件 | 表或目录 | 写入规则 |
 | --- | --- | --- |
 | `strata/` | `objects/<sha256>`、`snapshots/<id>.json`、`labels/<name>` | 对象只读且按内容去重。快照 ID 由排序后的条目决定，名称不能改指 |
