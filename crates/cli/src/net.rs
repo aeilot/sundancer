@@ -35,6 +35,63 @@ pub enum Network {
     /// Run a parameter matrix across granted devices, with retries.
     #[command(subcommand)]
     Matrix(MatrixCmd),
+    /// Replicate a Mission's assignments with Raft. Workers run only committed work.
+    #[command(subcommand)]
+    Mission(MissionCmd),
+}
+
+#[derive(Subcommand)]
+pub enum MissionCmd {
+    /// Form a Raft group of this device and the given voters. Needs `node serve`.
+    Create {
+        #[arg(long = "id")]
+        mission: String,
+        /// A voting device. Repeat for each; this device always votes.
+        #[arg(long = "member", required = true)]
+        members: Vec<String>,
+        /// `DEVICE=HOST:PORT` address hint shared with every voter.
+        #[arg(long = "route", value_parser = parse_route)]
+        routes: Vec<(String, String)>,
+    },
+    /// Commit an assignment. The device runs it only if its own grant allows.
+    Assign {
+        #[arg(long)]
+        mission: String,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        attempt: String,
+        /// Device that should run it.
+        #[arg(long)]
+        device: String,
+        /// The grant on that device, issued to this device.
+        #[arg(long)]
+        grant: String,
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        priority: i64,
+        /// Seconds to wait for a majority before reporting NO_QUORUM.
+        #[arg(long, default_value_t = 5)]
+        wait: u64,
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Show leader, term, voters and committed assignments, from this node.
+    Status { mission: String },
+    /// Hand leadership to another voter. Run on the current leader.
+    Handoff {
+        mission: String,
+        #[arg(long)]
+        to: String,
+    },
+    /// List Mission groups on this device.
+    List,
+    /// Agree to keep a Mission's control data with a device, without granting it anything to run.
+    Allow {
+        #[arg(long)]
+        mission: String,
+        #[arg(long)]
+        peer: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -233,6 +290,7 @@ impl From<Route> for Dial {
         Self {
             via: route.via,
             no_mdns: route.no_mdns,
+            ..Default::default()
         }
     }
 }
@@ -283,6 +341,8 @@ struct AttemptArgs {
 enum Command {
     /// Check the authenticated session and view its execution boundary.
     Ping,
+    /// A Mission group's state as the remote voter sees it. Voters only.
+    Mission { mission: String },
     /// Submit an attempt under a grant. Repeating the same request is safe.
     Submit {
         #[arg(long)]
@@ -391,6 +451,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         },
         Network::Grant(cmd) => grant(&dev, cmd)?,
+        Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Snapshot(cmd) => snapshot(&dev, cmd)?,
         Network::Matrix(MatrixCmd::Status { id }) => json!(Runs::open(dev.home())?.summary(&id)?),
         Network::Matrix(MatrixCmd::Run {
@@ -504,6 +565,11 @@ fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {
 async fn remote(session: &Session, action: Command) -> Result<Value> {
     Ok(match action {
         Command::Ping => session.call("node.capabilities", json!({})).await?,
+        Command::Mission { mission } => {
+            session
+                .call("mission.status", json!({"mission": mission}))
+                .await?
+        }
         Command::Submit {
             mission,
             task,
@@ -648,5 +714,77 @@ fn snapshot(dev: &Device, cmd: SnapshotCmd) -> Result<Value> {
                 )
                 .collect::<Vec<_>>()
         ),
+    })
+}
+
+async fn mission(dev: &Device, cmd: MissionCmd) -> Result<Value> {
+    use sundancer_runtime::control::local;
+    let home = dev.home();
+    Ok(match cmd {
+        MissionCmd::Create {
+            mission,
+            members,
+            routes,
+        } => {
+            let mut hints: std::collections::HashMap<String, Vec<std::net::SocketAddr>> =
+                Default::default();
+            for (device, via) in routes {
+                let addrs = tokio::net::lookup_host(via.as_str())
+                    .await?
+                    .collect::<Vec<_>>();
+                hints.entry(device).or_default().extend(addrs);
+            }
+            let members: Vec<Value> = members
+                .into_iter()
+                .map(|id| {
+                    let addrs = hints.remove(&id).unwrap_or_default();
+                    json!({"id": id, "addrs": addrs})
+                })
+                .collect();
+            ensure!(
+                hints.is_empty(),
+                "--route names a device that is not a --member"
+            );
+            local(
+                home,
+                "mission.create",
+                json!({"mission":mission,"members":members}),
+            )
+            .await?
+        }
+        MissionCmd::Assign {
+            mission,
+            task,
+            attempt,
+            device,
+            grant,
+            priority,
+            wait,
+            args,
+        } => {
+            local(
+                home,
+                "mission.assign",
+                json!({"mission":mission,"task":task,"attempt":attempt,"device":device,
+                    "grant":grant,"args":args,"priority":priority,"wait_ms":wait*1000}),
+            )
+            .await?
+        }
+        MissionCmd::Status { mission } => {
+            local(home, "mission.status", json!({"mission": mission})).await?
+        }
+        MissionCmd::Handoff { mission, to } => {
+            local(
+                home,
+                "mission.handoff",
+                json!({"mission": mission, "to": to}),
+            )
+            .await?
+        }
+        MissionCmd::List => local(home, "mission.list", json!({})).await?,
+        MissionCmd::Allow { mission, peer } => {
+            Ledger::open(home)?.allow_voting(dev, &mission, &peer)?;
+            json!({"mission": mission, "peer": peer, "voting": true})
+        }
     })
 }

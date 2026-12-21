@@ -3,6 +3,8 @@
 //! A remote device never sends a command line. It names a grant that the user
 //! of this device recorded, plus arguments inside that grant's range.
 pub mod client;
+mod consensus;
+pub mod control;
 mod ledger;
 pub mod matrix;
 
@@ -88,7 +90,7 @@ struct Fetch {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
-fn params<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+pub(crate) fn params<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|_| Refusal("INVALID_ARGUMENT").into())
 }
 
@@ -154,6 +156,7 @@ struct Context {
     dev: Device,
     launch: Launch,
     options: Options,
+    groups: Arc<consensus::Groups>,
     // One admission pass at a time, so two requests cannot both take the
     // last slot of a pool.
     admission: Mutex<()>,
@@ -161,6 +164,20 @@ struct Context {
 
 impl Context {
     fn submit(&self, peer: &str, req: Submit) -> Result<Value> {
+        let attempt = AttemptRef {
+            mission_id: req.mission_id.clone(),
+            attempt_id: req.attempt_id.clone(),
+        };
+        self.enqueue(peer, req)?;
+        // The attempt is durable. If admission fails now, the periodic pass
+        // retries it; the caller sees `queued` and can keep asking.
+        let _ = self.admit();
+        self.status(peer, attempt, false)
+    }
+
+    /// Check a request against this device's grants and record it, once.
+    /// Used for direct submissions and for committed Mission assignments.
+    fn enqueue(&self, peer: &str, req: Submit) -> Result<()> {
         ids(&[
             &req.mission_id,
             &req.task_id,
@@ -192,18 +209,7 @@ impl Context {
             &req.args,
             req.priority,
         )?;
-        drop(ledger);
-        // The attempt is durable. If admission fails now, the periodic pass
-        // retries it; the caller sees `queued` and can keep asking.
-        let _ = self.admit();
-        self.status(
-            peer,
-            AttemptRef {
-                mission_id: req.mission_id,
-                attempt_id: req.attempt_id,
-            },
-            false,
-        )
+        Ok(())
     }
 
     /// Start waiting attempts while their pools have room: highest priority
@@ -390,10 +396,14 @@ pub async fn serve(
     let home = dev.home().to_owned();
     // Settle jobs whose supervisor vanished while no node was serving.
     spawn_blocking(move || Store::open(&home)?.reconcile()).await??;
+    let groups = consensus::Groups::open(dev.clone()).await?;
+    let (control, token) = control::bind(dev.home()).await?;
+    tokio::spawn(control::serve(control, token, groups.clone()));
     let ctx = Arc::new(Context {
         dev,
         launch,
         options,
+        groups,
         admission: Mutex::new(()),
     });
     let mut active = JoinSet::new();
@@ -404,7 +414,12 @@ pub async fn serve(
             Some(_) = active.join_next(), if !active.is_empty() => {}
             _ = tick.tick() => {
                 let ctx = ctx.clone();
-                let _ = spawn_blocking(move || ctx.admit()).await;
+                let _ = spawn_blocking(move || {
+                    // Committed assignments for this device join local admission.
+                    let _ = ctx.groups.dispatch(|by, req| ctx.enqueue(by, req));
+                    ctx.admit()
+                })
+                .await;
             }
             incoming = listener.accept(), if active.len() < 64 => {
                 let Some(incoming) = incoming else { break };
@@ -434,9 +449,22 @@ async fn handle(ctx: Arc<Context>, session: Session) -> Result<()> {
             send_artifact(&ctx, &peer, &req.id, req.params, &mut tx, session.max).await?;
             continue;
         }
+        let id = req.id.clone();
+        if req.method.starts_with("raft.") || req.method.starts_with("mission.") {
+            let value = if ctx.dev.member(&peer).is_err() {
+                Err(Refusal("DENIED").into())
+            } else {
+                ctx.groups.serve(&peer, &req.method, req.params).await
+            };
+            let frame = match value {
+                Ok(result) => wire::success(&id, result),
+                Err(err) => wire::failure(&id, code(&err)),
+            };
+            reply(&mut tx, &frame, session.max).await?;
+            continue;
+        }
         let worker = ctx.clone();
         let who = peer.clone();
-        let id = req.id.clone();
         let value = spawn_blocking(move || worker.control(&who, &req.method, req.params))
             .await
             .map_err(anyhow::Error::from)

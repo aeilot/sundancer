@@ -73,9 +73,16 @@ impl Device {
 
     pub fn serve_with(&mut self, extra: &[&str]) {
         self.stop();
+        // A restarted device keeps its address, as a real machine would.
+        let bind = if self.addr.is_empty() {
+            "127.0.0.1:0".to_owned()
+        } else {
+            self.addr.clone()
+        };
         let mut child = Command::new(env!("CARGO_BIN_EXE_sundancer"))
             .env("SUNDANCER_HOME", &self.home)
-            .args(["node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"])
+            .env("SUNDANCER_TEST_PARTITION", self.partition())
+            .args(["node", "serve", "--bind", &bind, "--no-mdns"])
             .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -90,6 +97,16 @@ impl Device {
         assert_eq!(info["endpoint"], self.id.as_str());
         self.addr = info["addresses"][0].as_str().unwrap().to_owned();
         self.serve = Some(child);
+    }
+
+    /// Devices listed in this file are unreachable to and from this node.
+    pub fn partition(&self) -> PathBuf {
+        self.home.with_extension("partition")
+    }
+
+    pub fn cut_off(&self, peers: &[&Device]) {
+        let ids: Vec<&str> = peers.iter().map(|d| d.id.as_str()).collect();
+        std::fs::write(self.partition(), ids.join("\n")).unwrap();
     }
 
     pub fn stop(&mut self) {

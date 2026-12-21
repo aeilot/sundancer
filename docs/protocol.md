@@ -50,7 +50,7 @@
 | mission.snapshot | source_id | 对应来源的状态与一致游标。超出帧上限时返回授权的快照产物引用 |
 | artifact.fetch | artifact_id、offset | size、offset、length、digest。校验范围和授权，按内容版本续传 |
 
-Raft 投票、日志复制及成员变更走独立的内部协议，具体编码随 Raft 库确定。事件订阅者不能通过业务消息伪造共识提交。
+Raft 投票、日志复制及成员变更走独立的内部协议，具体编码随 Raft 库确定。M4 复用节点 ALPN 上的控制流：`raft.append`、`raft.vote`、`raft.prevote`、`raft.snapshot`、`raft.transfer` 携带 `mission` 和 openraft 的 serde 编码；`mission.propose` 把提案转给领导者，`mission.status` 只对投票节点开放。事件订阅者不能通过业务消息伪造共识提交。
 
 ## 恢复与错误
 

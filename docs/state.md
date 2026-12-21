@@ -16,7 +16,7 @@ M1 的作业表和后续 Runtime 关系见[数据模型](data-model.md)。跨节
 
 ## 首版 Raft 边界
 
-沿用[标准 Raft](https://raft.github.io/raft.pdf) 的多数派选举、提交和成员变更安全规则。允许按 Mission 选择投票组，批量提交实验计划，合并传输，减少小消息和写入。票数按已提交的成员配置计算，不能按当前在线设备数重算。具体 Rust 库和默认投票组配置待定。
+沿用[标准 Raft](https://raft.github.io/raft.pdf) 的多数派选举、提交和成员变更安全规则。允许按 Mission 选择投票组，批量提交实验计划，合并传输，减少小消息和写入。票数按已提交的成员配置计算，不能按当前在线设备数重算。M4 采用 [openraft](https://github.com/databendlabs/openraft) 0.10，投票组默认是控制端加全部执行端，日志、投票和状态机存于每个 Mission 一个 SQLite 文件，见 [Runtime 说明](../crates/runtime/README.md#mission-共识m4)。
 
 - 两个投票节点需要两票。即使提前将 Leader 交给 Arch，Mac 离线后 Arch 也无法单独提交新决定。
 - 三个投票节点需要两票。剩余两个投票节点能通信并完成选举时，可以继续提交。第三台机器必须获得相应控制数据的访问授权。普通 Worker 和只读副本不计票。

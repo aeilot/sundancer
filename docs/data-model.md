@@ -66,6 +66,8 @@ M2 在同一目录新增两个库，均为 0600 且拒绝符号链接。未知�
 
 M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Attempt 视为已启动。grants 增加 `snapshot`、`run` 和 `pool`；attempts 增加 `priority`、`queued_ms`、`phase`（queued、launched、finished、cancelled、denied、blocked）和物化时的 `inputs`。快照 grant 的 Attempt 在 `runtime/attempts/<job>/work` 物化私有视图。
 
+M4 把 `runtime.db` 升级到版本 3，新增 `voting(mission, peer, member_rev)`，记录只投票、不执行的同意。每个 Mission 组一个 `runtime/missions/<mission>.db`：`meta` 存投票、提交位置、应用位置、成员配置和快照；`log` 存 Raft 日志；`assignments` 是复制的已提交分派，按 Attempt 唯一；`dispatched` 只在本机记录对指定给本机的分派做了什么。应用命令与应用位置在同一事务内写入。`runtime/control.json` 保存本机控制通道的端口和令牌。
+
 | 文件 | 表或目录 | 写入规则 |
 | --- | --- | --- |
 | `strata/` | `objects/<sha256>`、`snapshots/<id>.json`、`labels/<name>` | 对象只读且按内容去重。快照 ID 由排序后的条目决定，名称不能改指 |
@@ -85,7 +87,7 @@ M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Att
 | sessions、usage | 按适配器、会话与原生事件标识去重。累计量只记增量。外部用量无法归属时允许 Attempt 为空 |
 | quota_windows | 共享额度池、服务商限制标识、窗口和观测时间。未知与零分开记录 |
 | events、cursors | (mission_id, source_id, seq) 唯一。每个消费者单独保存已提交游标 |
-| raft_state | 每个投票组独立维护任期、投票、日志、快照和应用位置。具体存储交给选定的 Raft 实现 |
+| raft_state | 每个投票组独立维护任期、投票、日志、快照和应用位置。M4 存于 `runtime/missions/<mission>.db` |
 
 ## 一致性与迁移
 

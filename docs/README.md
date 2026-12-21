@@ -6,7 +6,7 @@ Sundancer 用 Rust 构建轻量的分布式 Agent 执行系统。用户在一个
 
 ## 阅读指南
 
-M1 已支持本机持久执行，M2 已支持两台设备配对、授权和远程执行，M3 已支持输入快照、本机优先级队列和实验矩阵。无参数或 `--demo` 进入模拟 TUI。`cargo run -- job --help` 查看真实本机作业命令，`cargo run -- worker` 启动仅使用标准输入输出的本地 Worker，`cargo run -- grant --help` 与 `cargo run -- remote --help` 查看双机命令。这些入口只适用于可信程序。Raft、Agent 与调度仍是设计方案。
+M1 已支持本机持久执行，M2 已支持两台设备配对、授权和远程执行，M3 已支持输入快照、本机优先级队列和实验矩阵，M4 已支持按 Mission 的 Raft 分派。无参数或 `--demo` 进入模拟 TUI。`cargo run -- job --help` 查看真实本机作业命令，`cargo run -- worker` 启动仅使用标准输入输出的本地 Worker，`cargo run -- grant --help` 与 `cargo run -- remote --help` 查看双机命令。这些入口只适用于可信程序。Agent 与跨设备调度仍是设计方案。
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |

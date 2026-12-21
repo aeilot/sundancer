@@ -211,7 +211,7 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
     bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn private_dir(path: &Path) -> Result<()> {
+pub(crate) fn private_dir(path: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -284,7 +284,7 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 2 {
+        if version != 3 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -292,9 +292,14 @@ impl Ledger {
                 0 => {
                     tx.execute_batch(include_str!("ledger.sql"))?;
                     tx.execute_batch(include_str!("ledger_v2.sql"))?;
+                    tx.execute_batch(include_str!("ledger_v3.sql"))?;
                 }
-                1 => tx.execute_batch(include_str!("ledger_v2.sql"))?,
-                2 => {}
+                1 => {
+                    tx.execute_batch(include_str!("ledger_v2.sql"))?;
+                    tx.execute_batch(include_str!("ledger_v3.sql"))?;
+                }
+                2 => tx.execute_batch(include_str!("ledger_v3.sql"))?,
+                3 => {}
                 v => bail!("unsupported runtime database version {v}"),
             }
             tx.commit()?;
@@ -497,6 +502,39 @@ impl Ledger {
             bail!(Refusal("EXPIRED"));
         }
         Ok(grant)
+    }
+
+    /// Agree to keep Mission control data with `peer`, without granting it
+    /// anything to run.
+    pub fn allow_voting(&self, dev: &Device, mission: &str, peer: &str) -> Result<()> {
+        ensure!(valid_id(mission), "invalid mission id");
+        let rev = dev.member(peer)?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO voting VALUES(?1,?2,?3,?4)",
+            params![mission, peer, rev as i64, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Whether this device agreed to take part in `mission` with `peer`:
+    /// an explicit voting consent or a live grant to that peer for the Mission.
+    pub fn may_vote(&self, dev: &Device, mission: &str, peer: &str) -> Result<bool> {
+        let Ok(rev) = dev.member(peer) else {
+            return Ok(false);
+        };
+        let consent: Option<i64> = self
+            .db
+            .query_row(
+                "SELECT 1 FROM voting WHERE mission=?1 AND peer=?2 AND member_rev=?3
+                 UNION ALL
+                 SELECT 1 FROM grants WHERE mission=?1 AND peer=?2 AND member_rev=?3
+                   AND revoked_ms IS NULL AND expires_ms>?4
+                 LIMIT 1",
+                params![mission, peer, rev as i64, now_ms()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(consent.is_some())
     }
 
     /// The exact program to run. The pinned script, or the snapshot entry in

@@ -399,6 +399,7 @@ impl Runner<'_> {
             let dial = Dial {
                 via: self.settings.routes.get(device).cloned(),
                 no_mdns: self.settings.no_mdns,
+                ..Default::default()
             };
             let peer = device.parse::<EndpointId>().ok()?;
             match dial.node(self.dev, peer).await {

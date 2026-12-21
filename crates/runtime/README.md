@@ -1,4 +1,4 @@
-# Runtime · 双机协作与实验矩阵
+# Runtime · 双机协作、实验矩阵与 Mission 共识
 
 M2 让一台设备把已授权的脚本交给另一台设备执行，断线后恢复查询，再取回经过校验的结果。[Beacon](../beacon/src/lib.rs) 负责设备身份、一次性邀请和直连 QUIC，Runtime 负责授权、Attempt 去重和结果回传，进程托管沿用 [Ignition](../ignition/README.md)。全程无需模型、API Key、公网中继或 Docker。
 
@@ -61,6 +61,31 @@ sd $MAC matrix status bench
 - **本机优先级队列。** grant 用 `--pool` 指定资源池，`node serve --slots POOL=N` 限制该池同时运行的 Attempt 数，未列出的池不限。池满时 `task.submit` 返回 `queued`；名额释放后按 `priority` 从高到低、同级按入队顺序启动。启动前重新核对授权，期间被撤销或过期的进入 `denied`。用同一请求换更高的 `--priority` 重放只调整等待顺序。运行中的作业不会为高优先级任务让路。排队的 Attempt 可直接取消，进入 `cancelled`。
 - **实验矩阵。** `matrix run` 在控制端按参数顺序展开笛卡儿积，第一个参数变化最慢，每个组合与重复序号对应稳定的 Task，如 `c007-r3`。Attempt ID 为 `<run>-<task>-a<n>`，先写入本地 `runtime/runs.db` 再发送，控制端崩溃后续跑只会重发同一个 Attempt。`failed` 和 `timed_out` 在 `--max-attempts` 内用新 Attempt 重试；`unknown`、`cancelled`、`denied`、`blocked` 和授权拒绝不自动重试，记为 `blocked` 等人处理。成功但缺少 `--expect` 文件的结果视为无效并重试。每个有效样本的结果存进 `<into>/<task>/`，`<into>/summary.json` 列出每个 Task 的全部 Attempt。整个过程只按规则执行，不调用模型。并发上限作用于整个矩阵，`--per-device` 可再限制单台设备。续跑必须使用相同的参数、重复次数、目标和期望文件；路由、并发和优先级可以修改。
 
+## Mission 共识（M4）
+
+M4 让分派经过按 Mission 组织的 Raft 组（[openraft](https://github.com/databendlabs/openraft) 0.10）。分派先由多数派提交，Worker 只执行已提交且指定给本机的部分。控制端离线后，已提交的工作照常进行；缺少多数派时，新分派一律不会提交。
+
+```sh
+# 每个投票节点都要同意参与。对某设备有该 Mission 的 grant 即视为同意；只投票、不执行的设备用 mission allow
+sd $ARCH grant add --id g --peer $MAC_ID --mission m4 --script bench.sh --interpreter /bin/sh --arg 1..9
+sd $SERVER mission allow --mission m4 --peer $MAC_ID
+
+# Mac（node serve 运行中）：建组，本机自动成为投票节点
+sd $MAC mission create --id m4 --member $ARCH_ID --member $SERVER_ID \
+    --route $ARCH_ID=192.168.1.20:7400 --route $SERVER_ID=192.168.1.30:7400
+sd $MAC mission assign --mission m4 --task t1 --attempt t1-a1 --device $ARCH_ID --grant g -- 3
+sd $MAC mission status m4                 # 领导者、任期、投票节点、已提交分派
+sd $MAC mission handoff m4 --to $ARCH_ID  # 离开前交出领导权
+sd $MAC remote --to $ARCH_ID --via 192.168.1.20:7400 status --mission m4 --attempt t1-a1
+```
+
+- **投票组默认是控制端加全部执行端。** 两个投票节点需要两票，三个需要两票。成员按 EndpointId 识别，`--route` 只是地址提示，会随成员配置复制给每个投票节点。成员变更、只读副本和 learner 尚未实现。
+- **分派以执行端授权为准，领导者不增加权限。** 分派记录 `by`，即提出分派的设备。Worker 按自己对 `by` 的 grant 校验，与谁当领导者无关。转发给领导者的提案只能代表发送方自己。被拒绝的分派仍会提交，执行端记为 `refused:<代码>`，不会重试。
+- **等不到多数派时报 `NO_QUORUM`。** `mission assign` 默认等 5 秒。这条分派可能已写入领导者日志，多数派恢复后仍会提交并执行。用同一个 Attempt 重试是安全的：状态机按 Attempt 去重，返回 `fresh: false`。
+- **只有投票节点能读控制数据。** Raft RPC 和 `mission.status` 只接受当前成员配置中的设备；组尚未建立时，只接受已同意参与的设备。其他 Fleet 成员一律收到 `DENIED`。
+- **进度仍按需拉取。** 结果和日志留在执行端，控制端用 `remote … status`、`fetch` 读取，不经过共识。执行端推送进度和事件游标尚未实现。
+- **本机控制通道。** CLI 通过回环 TCP 与本机节点通信，令牌在 `runtime/control.json`（权限 0600）。`mission` 命令都需要本机正在运行 `node serve`。
+
 ## 结果目录与下载
 
 每个 Attempt 在执行端有独立目录 `runtime/attempts/<job>/out`，既是工作目录，也通过 `SUNDANCER_OUTPUT_DIR` 告知脚本。同时提供 `SUNDANCER_MISSION_ID`、`SUNDANCER_TASK_ID` 和 `SUNDANCER_ATTEMPT_ID`。作业结束后，Runtime 只登记该目录顶层的普通文件，文件名限 ASCII 字母、数字、`.`、`-`、`_`，不以点开头，最多 64 个，符号链接和子目录不会离开本机。
@@ -81,4 +106,5 @@ sd $MAC matrix status bench
 - [双设备测试](../cli/tests/fleet.rs)在本机回环上启动真实进程：配对与邀请重放、无授权拒绝、重放去重、`CONFLICT`、越界参数、跨 Mission 与第三台设备拒绝、执行端重启换端口后继续等待、断点续传与摘要校验、撤销、修改脚本、移除与重新加入。
 - [Docker Compose 演示](../../dev/m2/demo.sh)在无默认路由的内部网络中运行两个只读容器。两个 Worker 各自只批准一半样本，控制端提交后离开，Arch 断网 3 秒，重连后重放请求仍只有一个作业，最后合并 CSV 核对 1 至 10 各出现一次。在仓库根目录运行 `sh dev/m2/demo.sh`，需要 Docker 和 `aarch64-linux-musl-gcc`，其他架构用 `SUNDANCER_TARGET` 与 `SUNDANCER_BIN` 指定。
 - [矩阵测试](../cli/tests/matrix.rs)用两台 Worker 跑 100 个样本：一个样本注入一次失败，控制端在中途被强杀后续跑，最终 100 个有效样本、101 次执行，两台 Worker 的作业总数也是 101。结果按快照中的配置计算，数据集没有进入任何快照、任务目录或结果。另一个测试验证同池单名额下按优先级启动、重放提高优先级、取消排队、撤销后启动前拒绝，以及其他池不受阻塞。
+- [Mission 测试](../cli/tests/mission.rs)覆盖 M4 的四个验收场景。双投票节点：交接领导权后控制端下线，已提交的作业照常完成，新分派报 `NO_QUORUM` 且不执行；控制端回来后，挂起的分派提交，执行端因不是给领导者的 grant 而拒绝；Worker 在作业中途重启后仍只有一个作业。三投票节点：控制端被隔离，多数派选出新领导者并提交、执行分派，少数派无法提交；恢复后控制端追上新领导者，旧请求没有启动任何作业，用同一 Attempt 重试只执行一次，三个副本的已提交分派一致。不在组内的 Fleet 成员读取 Mission 状态被拒绝。分区通过测试专用的 `SUNDANCER_TEST_PARTITION` 文件丢弃 RPC，所有进程保持运行。存储层另外通过了 openraft 自带的存储一致性测试套件。
 - Mac 与 Arch 实机上的 LAN、mDNS 与已有 Tailscale 网络尚未验证，见[路线图](../../docs/roadmap.md)。mDNS 在 macOS 主机上能发现同机节点，但监听端启动后要过几秒才开始广播；在 Compose 内部网络中尚未观察到发现结果，演示因此统一使用 `--via`。

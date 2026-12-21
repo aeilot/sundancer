@@ -1,0 +1,533 @@
+//! Durable Raft state for one Mission group in a single SQLite file.
+//!
+//! The log, vote and applied business state share one database, so applying
+//! a command and recording how far the log was applied happen in one
+//! transaction. A restart therefore never applies a committed entry twice.
+use super::{Applied, Assignment, Cfg, Command};
+use anyhow::{Context as _, Result, ensure};
+use futures_util::{Stream, StreamExt};
+use openraft::{
+    EntryPayload, LogState, OptionalSend, RaftLogReader, RaftSnapshotBuilder,
+    storage::{EntryResponder, IOFlushed, RaftLogStorage, RaftStateMachine},
+    type_config::alias::{
+        EntryOf, LogIdOf, SnapshotMetaOf, SnapshotOf, StoredMembershipOf, VoteOf,
+    },
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior::Immediate, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fmt::Debug,
+    fs::{self, OpenOptions},
+    io,
+    ops::{Bound, RangeBounds},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+
+const SCHEMA: &str = "
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS log(idx INTEGER PRIMARY KEY, entry TEXT NOT NULL) STRICT;
+-- Replicated: committed assignments of this Mission.
+CREATE TABLE IF NOT EXISTS assignments(
+    attempt TEXT PRIMARY KEY,
+    task TEXT NOT NULL,
+    device TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    args TEXT NOT NULL,
+    priority INTEGER NOT NULL,
+    by_peer TEXT NOT NULL,
+    log_index INTEGER NOT NULL
+) STRICT;
+-- Local only: what this device did with an assignment addressed to it.
+CREATE TABLE IF NOT EXISTS dispatched(
+    attempt TEXT PRIMARY KEY,
+    outcome TEXT NOT NULL,
+    at_ms INTEGER NOT NULL
+) STRICT;
+";
+
+fn ioe(e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(e.to_string())
+}
+
+#[derive(Clone)]
+pub struct Store {
+    db: Arc<Mutex<Connection>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Image {
+    assignments: Vec<Assignment>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if !path.try_exists()? {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)?;
+        }
+        ensure!(
+            fs::symlink_metadata(path)?.is_file(),
+            "invalid mission database"
+        );
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        // Raft assumes a completed write survives power loss.
+        db.pragma_update(None, "synchronous", "FULL")?;
+        db.execute_batch(SCHEMA).context("mission schema")?;
+        Ok(Self {
+            db: Arc::new(Mutex::new(db)),
+        })
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn get<T: DeserializeOwned>(db: &Connection, key: &str) -> io::Result<Option<T>> {
+        let text: Option<String> = db
+            .query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0))
+            .optional()
+            .map_err(ioe)?;
+        text.map(|t| serde_json::from_str(&t).map_err(ioe))
+            .transpose()
+    }
+
+    fn put<T: Serialize>(db: &Connection, key: &str, value: &T) -> io::Result<()> {
+        db.execute(
+            "INSERT OR REPLACE INTO meta VALUES(?1,?2)",
+            params![key, serde_json::to_string(value).map_err(ioe)?],
+        )
+        .map_err(ioe)?;
+        Ok(())
+    }
+
+    /// Committed assignments, oldest first.
+    pub fn assignments(&self) -> Result<Vec<Assignment>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+             ORDER BY log_index",
+        )?;
+        let rows = stmt.query_map([], Assignment::from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Assignments addressed to `device` that this device has not acted on.
+    pub fn undispatched(&self, device: &str) -> Result<Vec<Assignment>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+             WHERE device=?1 AND attempt NOT IN (SELECT attempt FROM dispatched)
+             ORDER BY log_index",
+        )?;
+        let rows = stmt.query_map([device], Assignment::from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn mark(&self, attempt: &str, outcome: &str) -> Result<()> {
+        self.db().execute(
+            "INSERT OR IGNORE INTO dispatched VALUES(?1,?2,?3)",
+            params![attempt, outcome, sundancer_beacon::now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn outcome(&self, attempt: &str) -> Result<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT outcome FROM dispatched WHERE attempt=?1",
+                [attempt],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    fn image(db: &Connection) -> io::Result<Vec<u8>> {
+        let mut stmt = db
+            .prepare(
+                "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+                 ORDER BY log_index",
+            )
+            .map_err(ioe)?;
+        let assignments = stmt
+            .query_map([], Assignment::from_row)
+            .map_err(ioe)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(ioe)?;
+        serde_json::to_vec(&Image { assignments }).map_err(ioe)
+    }
+}
+
+impl Assignment {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let args: String = r.get(4)?;
+        Ok(Self {
+            attempt: r.get(0)?,
+            task: r.get(1)?,
+            device: r.get(2)?,
+            grant: r.get(3)?,
+            args: serde_json::from_str(&args).unwrap_or_default(),
+            priority: r.get(5)?,
+            by: r.get(6)?,
+        })
+    }
+
+    /// Insert unless the attempt is already assigned. Replays and retried
+    /// proposals of the same attempt therefore change nothing.
+    fn insert(&self, db: &Connection, index: u64) -> io::Result<bool> {
+        let n = db
+            .execute(
+                "INSERT OR IGNORE INTO assignments VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    self.attempt,
+                    self.task,
+                    self.device,
+                    self.grant,
+                    serde_json::to_string(&self.args).map_err(ioe)?,
+                    self.priority,
+                    self.by,
+                    index as i64
+                ],
+            )
+            .map_err(ioe)?;
+        Ok(n == 1)
+    }
+}
+
+fn range_sql<RB: RangeBounds<u64>>(range: &RB) -> (i64, i64) {
+    let lo = match range.start_bound() {
+        Bound::Included(n) => *n as i64,
+        Bound::Excluded(n) => *n as i64 + 1,
+        Bound::Unbounded => 0,
+    };
+    let hi = match range.end_bound() {
+        Bound::Included(n) => *n as i64,
+        Bound::Excluded(n) => *n as i64 - 1,
+        Bound::Unbounded => i64::MAX,
+    };
+    (lo, hi)
+}
+
+impl RaftLogReader<Cfg> for Store {
+    async fn try_get_log_entries<RB: RangeBounds<u64> + Clone + Debug + OptionalSend>(
+        &mut self,
+        range: RB,
+    ) -> Result<Vec<EntryOf<Cfg>>, io::Error> {
+        let (lo, hi) = range_sql(&range);
+        let db = self.db();
+        let mut stmt = db
+            .prepare("SELECT entry FROM log WHERE idx>=?1 AND idx<=?2 ORDER BY idx")
+            .map_err(ioe)?;
+        let rows = stmt
+            .query_map(params![lo, hi], |r| r.get::<_, String>(0))
+            .map_err(ioe)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(serde_json::from_str(&row.map_err(ioe)?).map_err(ioe)?);
+        }
+        Ok(out)
+    }
+
+    async fn read_vote(&mut self) -> Result<Option<VoteOf<Cfg>>, io::Error> {
+        Self::get(&self.db(), "vote")
+    }
+}
+
+impl RaftLogStorage<Cfg> for Store {
+    type LogReader = Store;
+
+    async fn get_log_state(&mut self) -> Result<LogState<Cfg>, io::Error> {
+        let db = self.db();
+        let last_purged_log_id: Option<LogIdOf<Cfg>> = Self::get(&db, "purged")?;
+        let last: Option<String> = db
+            .query_row("SELECT entry FROM log ORDER BY idx DESC LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(ioe)?;
+        let last_log_id = match last {
+            Some(text) => {
+                let entry: EntryOf<Cfg> = serde_json::from_str(&text).map_err(ioe)?;
+                Some(entry.log_id)
+            }
+            None => last_purged_log_id.clone(),
+        };
+        Ok(LogState {
+            last_purged_log_id,
+            last_log_id,
+        })
+    }
+
+    async fn get_log_reader(&mut self) -> Self::LogReader {
+        self.clone()
+    }
+
+    async fn save_vote(&mut self, vote: &VoteOf<Cfg>) -> Result<(), io::Error> {
+        Self::put(&self.db(), "vote", vote)
+    }
+
+    async fn save_committed(&mut self, committed: Option<LogIdOf<Cfg>>) -> Result<(), io::Error> {
+        Self::put(&self.db(), "committed", &committed)
+    }
+
+    async fn read_committed(&mut self) -> Result<Option<LogIdOf<Cfg>>, io::Error> {
+        Ok(Self::get::<Option<LogIdOf<Cfg>>>(&self.db(), "committed")?.flatten())
+    }
+
+    async fn append<I>(&mut self, entries: I, callback: IOFlushed<Cfg>) -> Result<(), io::Error>
+    where
+        I: IntoIterator<Item = EntryOf<Cfg>> + OptionalSend,
+        I::IntoIter: OptionalSend,
+    {
+        let result = (|| {
+            let mut db = self.db();
+            let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
+            for entry in entries {
+                tx.execute(
+                    "INSERT OR REPLACE INTO log VALUES(?1,?2)",
+                    params![
+                        entry.log_id.index as i64,
+                        serde_json::to_string(&entry).map_err(ioe)?
+                    ],
+                )
+                .map_err(ioe)?;
+            }
+            tx.commit().map_err(ioe)
+        })();
+        let reply = result.as_ref().map(|_| ()).map_err(ioe);
+        callback.io_completed(reply);
+        result
+    }
+
+    async fn truncate_after(&mut self, last: Option<LogIdOf<Cfg>>) -> Result<(), io::Error> {
+        let from = last.map_or(0, |id| id.index as i64 + 1);
+        self.db()
+            .execute("DELETE FROM log WHERE idx>=?1", [from])
+            .map_err(ioe)?;
+        Ok(())
+    }
+
+    async fn purge(&mut self, log_id: LogIdOf<Cfg>) -> Result<(), io::Error> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
+        Self::put(&tx, "purged", &log_id)?;
+        tx.execute("DELETE FROM log WHERE idx<=?1", [log_id.index as i64])
+            .map_err(ioe)?;
+        tx.commit().map_err(ioe)
+    }
+}
+
+/// The state machine view of the same database.
+#[derive(Clone)]
+pub struct Machine(pub Store);
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    meta: SnapshotMetaOf<Cfg>,
+    data: Vec<u8>,
+}
+
+impl RaftSnapshotBuilder<Cfg> for Machine {
+    type SnapshotData = Vec<u8>;
+
+    async fn build_snapshot(&mut self) -> Result<SnapshotOf<Cfg, Vec<u8>>, io::Error> {
+        let mut db = self.0.db();
+        let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
+        let last_log_id: Option<LogIdOf<Cfg>> = Store::get(&tx, "applied")?;
+        let last_membership: StoredMembershipOf<Cfg> =
+            Store::get(&tx, "membership")?.unwrap_or_default();
+        let data = Store::image(&tx)?;
+        let meta = SnapshotMetaOf::<Cfg> {
+            last_log_id,
+            last_membership,
+        };
+        Store::put(
+            &tx,
+            "snapshot",
+            &Saved {
+                meta: meta.clone(),
+                data: data.clone(),
+            },
+        )?;
+        tx.commit().map_err(ioe)?;
+        Ok(SnapshotOf::<Cfg, Vec<u8>> {
+            meta,
+            snapshot: data,
+        })
+    }
+}
+
+impl RaftStateMachine<Cfg> for Machine {
+    type SnapshotData = Vec<u8>;
+    type SnapshotBuilder = Machine;
+
+    async fn applied_state(
+        &mut self,
+    ) -> Result<(Option<LogIdOf<Cfg>>, StoredMembershipOf<Cfg>), io::Error> {
+        let db = self.0.db();
+        Ok((
+            Store::get(&db, "applied")?,
+            Store::get(&db, "membership")?.unwrap_or_default(),
+        ))
+    }
+
+    async fn apply<Strm>(&mut self, mut entries: Strm) -> Result<(), io::Error>
+    where
+        Strm: Stream<Item = Result<EntryResponder<Cfg>, io::Error>> + Unpin + OptionalSend,
+    {
+        while let Some(item) = entries.next().await {
+            let (entry, responder) = item?;
+            let applied = {
+                let mut db = self.0.db();
+                let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
+                let applied = match &entry.payload {
+                    EntryPayload::Blank => Applied { fresh: false },
+                    EntryPayload::Normal(Command::Assign(a)) => Applied {
+                        fresh: a.insert(&tx, entry.log_id.index)?,
+                    },
+                    EntryPayload::Membership(m) => {
+                        let stored =
+                            StoredMembershipOf::<Cfg>::new(Some(entry.log_id.clone()), m.clone());
+                        Store::put(&tx, "membership", &stored)?;
+                        Applied { fresh: false }
+                    }
+                };
+                Store::put(&tx, "applied", &Some(entry.log_id.clone()))?;
+                tx.commit().map_err(ioe)?;
+                applied
+            };
+            if let Some(responder) = responder {
+                responder.send(applied);
+            }
+        }
+        Ok(())
+    }
+
+    async fn get_snapshot_builder(&mut self) -> Self::SnapshotBuilder {
+        self.clone()
+    }
+
+    async fn install_snapshot(
+        &mut self,
+        meta: &SnapshotMetaOf<Cfg>,
+        snapshot: Vec<u8>,
+    ) -> Result<(), io::Error> {
+        let image: Image = serde_json::from_slice(&snapshot).map_err(ioe)?;
+        let mut db = self.0.db();
+        let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
+        tx.execute("DELETE FROM assignments", []).map_err(ioe)?;
+        for (i, a) in image.assignments.iter().enumerate() {
+            a.insert(&tx, i as u64)?;
+        }
+        Store::put(&tx, "applied", &meta.last_log_id)?;
+        Store::put(&tx, "membership", &meta.last_membership)?;
+        Store::put(
+            &tx,
+            "snapshot",
+            &Saved {
+                meta: meta.clone(),
+                data: snapshot,
+            },
+        )?;
+        tx.commit().map_err(ioe)
+    }
+
+    async fn get_current_snapshot(
+        &mut self,
+    ) -> Result<Option<SnapshotOf<Cfg, Vec<u8>>>, io::Error> {
+        let saved: Option<Saved> = Store::get(&self.0.db(), "snapshot")?;
+        Ok(saved.map(|s| SnapshotOf::<Cfg, Vec<u8>> {
+            meta: s.meta,
+            snapshot: s.data,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openraft::{
+        StorageError,
+        testing::log::{StoreBuilder, Suite},
+    };
+    use tempfile::TempDir;
+
+    struct Builder;
+    impl StoreBuilder<Cfg, Store, Machine, TempDir> for Builder {
+        async fn build(&self) -> Result<(TempDir, Store, Machine), StorageError<Cfg>> {
+            let dir = TempDir::new().unwrap();
+            let store = Store::open(&dir.path().canonicalize().unwrap().join("m.db")).unwrap();
+            Ok((dir, store.clone(), Machine(store)))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_sees_an_assignment_only_once_it_is_applied() {
+        use crate::consensus::Peer;
+        use openraft::{
+            impls::{Entry, LogId, leader_id_adv::LeaderId},
+            storage::IOFlushed,
+        };
+        let dir = TempDir::new().unwrap();
+        let mut store = Store::open(&dir.path().canonicalize().unwrap().join("m.db")).unwrap();
+        let a = Assignment {
+            task: "t".into(),
+            attempt: "a1".into(),
+            device: "dev".into(),
+            grant: "g".into(),
+            args: vec![],
+            priority: 0,
+            by: "ctl".into(),
+        };
+        let entry = Entry {
+            log_id: LogId::new(
+                LeaderId {
+                    term: 1,
+                    node_id: Peer("ctl".into()),
+                },
+                1,
+            ),
+            payload: EntryPayload::Normal(Command::Assign(a.clone())),
+        };
+        // Replicated to this follower but not yet committed.
+        store
+            .append([entry.clone()], IOFlushed::noop())
+            .await
+            .unwrap();
+        assert!(store.undispatched("dev").unwrap().is_empty());
+        // Committed entries reach the state machine through apply.
+        let mut machine = Machine(store.clone());
+        machine
+            .apply(futures_util::stream::iter([Ok((entry.clone(), None))]))
+            .await
+            .unwrap();
+        assert_eq!(store.undispatched("dev").unwrap(), std::slice::from_ref(&a));
+        assert!(store.undispatched("other").unwrap().is_empty());
+        store.mark("a1", "accepted").unwrap();
+        assert!(store.undispatched("dev").unwrap().is_empty());
+        // Applying the same attempt again, e.g. after a restart, changes nothing.
+        machine
+            .apply(futures_util::stream::iter([Ok((entry, None))]))
+            .await
+            .unwrap();
+        assert_eq!(store.assignments().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn storage_meets_the_openraft_contract() {
+        Suite::test_all(Builder).await.unwrap();
+    }
+}
