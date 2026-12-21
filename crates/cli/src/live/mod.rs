@@ -1,5 +1,6 @@
 //! Real terminal. Only an explicit planner/analysis action may invoke Pilot.
 mod actions;
+mod clipboard;
 mod editor;
 mod grants;
 mod render;
@@ -14,10 +15,10 @@ use crossterm::{
 use editor::{Edit, Editor, OptionRow};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs,
     io::{self, IsTerminal},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -32,6 +33,7 @@ use sundancer_runtime::{
     plan::Plan,
     workflow,
 };
+use tokio::sync::Notify;
 
 const AGENTS: [&str; 3] = ["Auto", "Codex", "Claude Code"];
 
@@ -133,7 +135,8 @@ enum Work {
     ),
     Serve,
     Invite(Option<EndpointId>),
-    Join(String, Option<String>),
+    CopyInvitation(String),
+    Join(Invitation, Option<String>, Arc<Notify>),
     Route(String, String),
     Grants,
     PreviewGrant(String),
@@ -152,12 +155,37 @@ enum Answer {
     Plan(Box<Plan>, Vec<String>),
     Page(String, Vec<String>),
     Invitation(String),
+    InvitationCopied(bool),
+}
+
+enum CopyStatus {
+    Ready,
+    Copied,
+    Unavailable,
+}
+
+struct Pairing {
+    text: String,
+    expires_ms: i64,
+    copy: CopyStatus,
+}
+
+struct JoinWait {
+    expires_ms: i64,
+    stop: Option<Arc<Notify>>,
+}
+
+impl Pairing {
+    fn expired(&self) -> bool {
+        self.expires_ms <= sundancer_beacon::now_ms()
+    }
 }
 
 enum Sheet {
-    Fleet,
+    Fleet(Option<String>),
+    PairRequest(String),
     Page(String, Vec<String>),
-    Invitation(String),
+    Invitation(Pairing),
     Agents,
     Confirm(String, Vec<String>, Work),
     Plan(Box<Plan>, Vec<String>),
@@ -167,11 +195,7 @@ impl Sheet {
     fn requires_full_review(&self) -> bool {
         matches!(
             self,
-            Self::Confirm(
-                _,
-                _,
-                Work::Share(share::Action::Deliver(_) | share::Action::Approve(_))
-            ) | Self::Confirm(_, _, Work::Analyze(_, _, _, Some(_)))
+            Self::Confirm(..) | Self::Plan(..) | Self::PairRequest(_)
         )
     }
 }
@@ -201,13 +225,17 @@ struct Live {
     selected: usize,
     expanded: bool,
     sheet: Option<Sheet>,
+    deferred: VecDeque<Sheet>,
     scroll: u16,
+    too_small: bool,
     review_end_visible: bool,
     note: String,
     approving: Option<String>,
+    join_wait: Option<JoinWait>,
     error: bool,
     exit_at: Option<Instant>,
     task: Option<mpsc::Receiver<Result<Answer>>>,
+    pending_input: Option<String>,
     starting: bool,
     waiting: Option<(String, Instant)>,
 }
@@ -312,13 +340,17 @@ impl Live {
             selected: 0,
             expanded: false,
             sheet: None,
+            deferred: VecDeque::new(),
             scroll: 0,
+            too_small: false,
             review_end_visible: false,
             note: String::new(),
             approving: None,
+            join_wait: None,
             error: false,
             exit_at: None,
             task: None,
+            pending_input: None,
             starting: false,
             waiting: None,
         };
@@ -342,6 +374,19 @@ impl Live {
             } else if !self.fleet.members.contains_key(&request.endpoint) {
                 joining.push(request.endpoint);
             }
+        }
+        // Selection follows the authenticated identity across refreshes.
+        match &mut self.sheet {
+            Some(Sheet::Fleet(selected))
+                if !selected.as_ref().is_some_and(|id| pending.contains(id)) =>
+            {
+                *selected = pending.first().cloned();
+            }
+            Some(Sheet::PairRequest(id)) if !pending.contains(id) => {
+                self.sheet = None;
+                self.note("Request closed. Use /fleet to review the remaining requests.");
+            }
+            _ => {}
         }
         if let Some(peer) = &self.approving {
             if self.fleet.members.contains_key(peer) {
@@ -542,8 +587,15 @@ impl Live {
             Work::Draft(..) => "Drafting a local script for review…",
             Work::Analyze(..) => "Analysing verified results…",
             Work::Serve | Work::Invite(_) => "Checking local node…",
+            Work::CopyInvitation(_) => "Copying invitation…",
             Work::Route(..) => "Checking the private address…",
-            Work::Join(..) => "Waiting for the fleet owner to approve this device…",
+            Work::Join(invite, _, stop) => {
+                self.join_wait = Some(JoinWait {
+                    expires_ms: invite.expires_ms,
+                    stop: Some(stop.clone()),
+                });
+                ""
+            }
             Work::Grants | Work::Run(_) => "Checking devices and grants…",
             Work::PreviewGrant(_) => "Checking the local script…",
             Work::ApproveGrant(_) | Work::RevokeGrant(_) => "Saving local permissions…",
@@ -580,15 +632,34 @@ impl Live {
         Ok(())
     }
 
+    fn idle(&self) -> bool {
+        self.sheet.is_none() && self.editor.text.is_empty() && !self.editor.open()
+    }
+
+    // A background result must not turn a character in the next command
+    // into a clipboard write or an approval, or replace another open panel.
+    fn show_deferred(&mut self) -> bool {
+        if self.idle()
+            && let Some(sheet) = self.deferred.pop_front()
+        {
+            self.scroll = 0;
+            self.review_end_visible = false;
+            self.sheet = Some(sheet);
+            return true;
+        }
+        false
+    }
+
     fn poll(&mut self) -> Result<bool> {
         let Some(rx) = &self.task else {
-            if self
-                .waiting
-                .as_ref()
-                .is_some_and(|(_, time)| Instant::now() >= *time)
-                && self.sheet.is_none()
-                && self.editor.text.is_empty()
-                && !self.editor.open()
+            if self.show_deferred() {
+                return Ok(true);
+            }
+            if self.idle()
+                && self
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|(_, time)| Instant::now() >= *time)
             {
                 let id = self.waiting.as_ref().expect("scheduled check").0.clone();
                 self.dispatch(Work::Share(share::Action::Check(id, false)))?;
@@ -609,13 +680,14 @@ impl Live {
             Ok(result) => result,
         };
         self.task = None;
+        self.join_wait = None;
+        let pending_input = self.pending_input.take();
         self.waiting = None;
         self.starting = false;
-        self.scroll = 0;
         self.note("");
         match result {
             Ok(Answer::Confirm(title, lines, work)) => {
-                self.sheet = Some(Sheet::Confirm(title, lines, work))
+                self.deferred.push_back(Sheet::Confirm(title, lines, work))
             }
             Ok(Answer::Waiting(id, names)) => {
                 self.note(format!("Waiting for {names}   ·   use /review there. Esc to stop checking. Resume with /launch {id}"));
@@ -627,13 +699,39 @@ impl Live {
                     "Controller {job} started. You can close this terminal."
                 ));
             }
-            Ok(Answer::Grant(preview)) => self.sheet = Some(grants::review(&self.fleet, preview)),
+            Ok(Answer::Grant(preview)) => self
+                .deferred
+                .push_back(grants::review(&self.fleet, preview)),
             Ok(Answer::Message(text)) => self.note(text),
-            Ok(Answer::Page(title, lines)) => self.page(&title, lines),
-            Ok(Answer::Plan(plan, warnings)) => self.sheet = Some(Sheet::Plan(plan, warnings)),
-            Ok(Answer::Invitation(text)) => self.sheet = Some(Sheet::Invitation(text)),
-            Err(e) => self.failed(e),
+            Ok(Answer::Page(title, lines)) => self.deferred.push_back(Sheet::Page(title, lines)),
+            Ok(Answer::Plan(plan, warnings)) => {
+                self.deferred.push_back(Sheet::Plan(plan, warnings))
+            }
+            Ok(Answer::Invitation(text)) => {
+                let pair = Pairing {
+                    expires_ms: Invitation::decode(&text)?.expires_ms,
+                    text,
+                    copy: CopyStatus::Ready,
+                };
+                self.deferred.push_back(Sheet::Invitation(pair));
+            }
+            Ok(Answer::InvitationCopied(ok)) => {
+                // Closing the sheet while the helper runs must not reopen it.
+                if let Some(Sheet::Invitation(pair)) = &mut self.sheet {
+                    self.scroll = 0;
+                    pair.copy = if ok {
+                        CopyStatus::Copied
+                    } else {
+                        CopyStatus::Unavailable
+                    };
+                }
+            }
+            Err(e) => {
+                self.editor.retry = pending_input;
+                self.failed(e);
+            }
         }
+        self.show_deferred();
         self.refresh()?;
         Ok(true)
     }
@@ -705,6 +803,19 @@ impl Live {
     }
 
     fn submit(&mut self, input: String) -> Result<bool> {
+        let retry = editor::retryable(&input);
+        let busy = self.task.is_some() && self.waiting.is_none();
+        self.editor.retry = None;
+        let result = self.submit_command(input);
+        if result.is_err() {
+            self.editor.retry = retry;
+        } else if !busy && self.task.is_some() {
+            self.pending_input = retry;
+        }
+        result
+    }
+
+    fn submit_command(&mut self, input: String) -> Result<bool> {
         let (cmd, args) = input
             .split_once(char::is_whitespace)
             .map(|(a, b)| (a, b.trim()))
@@ -764,7 +875,7 @@ impl Live {
                     .map(str::to_owned)
                     .collect(),
             ),
-            "/fleet" => self.sheet = Some(Sheet::Fleet),
+            "/fleet" => self.sheet = Some(Sheet::Fleet(self.snapshot.pending.first().cloned())),
             "/node" => self.dispatch(Work::Serve)?,
             "/pair" => self.dispatch(Work::Invite(if args.is_empty() {
                 None
@@ -809,12 +920,12 @@ impl Live {
                     "Join this fleet?".into(),
                     vec![
                         "Confirm the owner identity on the other device.".into(),
-                        invite.owner,
+                        invite.owner.clone(),
                         format!("Your ID   {}", self.dev.id()),
                         via.as_ref().map_or_else(|| "Connect directly using the invitation or local discovery.".into(), |v|format!("Private address   {v}   ·   no multicast lookup")),
                         "The local worker will start after pairing. No script or model is authorized.".into(),
                     ],
-                    Work::Join(text, via),
+                    Work::Join(invite, via, Arc::new(Notify::new())),
                 ));
             }
             "/approve" | "/reject" => {
@@ -829,13 +940,7 @@ impl Live {
                     "verify the ID in /fleet and enter at least its first 8 characters"
                 );
                 let peer = pending[0].clone();
-                self.dev.approve(peer.parse()?, cmd == "/approve")?;
-                self.note(if cmd == "/approve" {
-                    "Approved. Waiting for the device to join. No execution rights granted."
-                } else {
-                    "Request declined."
-                });
-                self.approving = (cmd == "/approve").then_some(peer);
+                self.decide_pairing(peer, cmd == "/approve")?;
             }
             "/name" => {
                 self.refresh()?;
@@ -1047,6 +1152,17 @@ impl Live {
         Ok(false)
     }
 
+    fn decide_pairing(&mut self, peer: String, accept: bool) -> Result<()> {
+        self.dev.approve(peer.parse()?, accept)?;
+        self.note(if accept {
+            "Approved. Waiting for the device to join. No execution rights granted."
+        } else {
+            "Request declined."
+        });
+        self.approving = accept.then_some(peer);
+        Ok(())
+    }
+
     fn key(&mut self, k: KeyEvent) -> Result<bool> {
         if k.kind == KeyEventKind::Release {
             return Ok(false);
@@ -1063,14 +1179,64 @@ impl Live {
             return Ok(false);
         }
         self.exit_at = None;
+        // Only the resize prompt is visible. Keep Ctrl+C available, but
+        // never act on a hidden confirmation, invitation or command line.
+        if self.too_small {
+            return Ok(false);
+        }
+        if k.code == Esc
+            && self.sheet.is_none()
+            && !self.editor.open()
+            && let Some(wait) = &mut self.join_wait
+        {
+            if let Some(stop) = wait.stop.take() {
+                stop.notify_one();
+            }
+            return Ok(false);
+        }
         if k.code == Esc && self.sheet.is_none() && !self.editor.open() && self.stop_checking() {
             self.note("Stopped checking. Use /sent to resume. No job started.");
             return Ok(false);
         }
         if let Some(sheet) = self.sheet.take() {
+            let pressed = k.kind == KeyEventKind::Press
+                && k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            let reviewed = std::mem::take(&mut self.review_end_visible);
             match (&sheet, k.code) {
+                (Sheet::PairRequest(peer), Esc) => {
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::Fleet(Some(peer.clone())));
+                }
                 (_, Esc) => {
                     self.scroll = 0;
+                }
+                (Sheet::Invitation(_), Char('r' | 'R'))
+                    if pressed && !self.snapshot.pending.is_empty() =>
+                {
+                    self.scroll = 0;
+                    self.sheet = Some(match self.snapshot.pending.as_slice() {
+                        [peer] => Sheet::PairRequest(peer.clone()),
+                        peers => Sheet::Fleet(peers.first().cloned()),
+                    });
+                }
+                (Sheet::Fleet(Some(peer)), Up | Down) => {
+                    let pending = &self.snapshot.pending;
+                    let index = pending
+                        .iter()
+                        .position(|id| id == peer)
+                        .context("Request closed. Reopen /fleet.")?;
+                    let next =
+                        (index + if k.code == Up { pending.len() - 1 } else { 1 }) % pending.len();
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::Fleet(Some(pending[next].clone())));
+                }
+                (Sheet::Fleet(Some(peer)), Enter) if pressed => {
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::PairRequest(peer.clone()));
+                }
+                (Sheet::PairRequest(peer), Char('y' | 'Y' | 'n' | 'N')) if pressed && reviewed => {
+                    self.decide_pairing(peer.clone(), matches!(k.code, Char('y' | 'Y')))?;
+                    self.refresh()?;
                 }
                 (Sheet::Agents, Up | Down) => {
                     self.selected =
@@ -1083,11 +1249,13 @@ impl Live {
                     self.agent = self.selected;
                     self.note(format!("Pilot   ·   {}", AGENTS[self.agent]));
                 }
-                (Sheet::Plan(..) | Sheet::Confirm(..), Char('y' | 'Y'))
-                    if k.kind == KeyEventKind::Press
-                        && (!sheet.requires_full_review() || self.review_end_visible)
-                        && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+                (Sheet::Invitation(pair), Char('c' | 'C'))
+                    if pressed && self.task.is_none() && !pair.expired() =>
                 {
+                    self.dispatch(Work::CopyInvitation(pair.text.clone()))?;
+                    self.sheet = Some(sheet);
+                }
+                (Sheet::Plan(..) | Sheet::Confirm(..), Char('y' | 'Y')) if pressed && reviewed => {
                     let work = match sheet {
                         Sheet::Plan(plan, _) => Work::Start(plan),
                         Sheet::Confirm(_, _, w) => w,
@@ -1095,7 +1263,7 @@ impl Live {
                     };
                     self.dispatch(work)?;
                 }
-                (Sheet::Page(..) | Sheet::Fleet | Sheet::Invitation(_), Enter) => {}
+                (Sheet::Page(..) | Sheet::Fleet(None) | Sheet::Invitation(_), Enter) => {}
                 _ => {
                     self.scroll = match k.code {
                         Up => self.scroll.saturating_sub(1),
@@ -1152,7 +1320,11 @@ pub fn run() -> Result<()> {
                 let active = app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
                     || app.waiting.is_some()
                     || !app.snapshot.joining.is_empty()
-                    || matches!(app.sheet, Some(Sheet::Fleet | Sheet::Invitation(_)));
+                    || app.join_wait.is_some()
+                    || matches!(
+                        app.sheet,
+                        Some(Sheet::Fleet(_) | Sheet::Invitation(_) | Sheet::PairRequest(_))
+                    );
                 refresh = now
                     + if active {
                         Duration::from_secs(1)
@@ -1185,8 +1357,10 @@ pub fn run() -> Result<()> {
                     }
                 },
                 Event::Resize(..) => dirty = true,
-                Event::Paste(s) if app.sheet.is_none() => {
-                    app.editor.paste(&s);
+                Event::Paste(s) if !app.too_small && app.sheet.is_none() => {
+                    if let Err(e) = app.editor.paste(&s) {
+                        app.failed(e);
+                    }
                     dirty = true;
                 }
                 _ => {}

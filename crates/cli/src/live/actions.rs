@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
-use sundancer_beacon::{Device, Dial, Invitation, now_ms};
+use sundancer_beacon::{Device, Dial, now_ms};
 use sundancer_ignition::Store;
 use sundancer_runtime::{
     analysis, control,
@@ -268,6 +268,9 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
             let invitation = dev.invite(target, 300)?;
             Ok(Answer::Invitation(invitation))
         }
+        Work::CopyInvitation(text) => Ok(Answer::InvitationCopied(
+            super::clipboard::copy_invitation(&text).await,
+        )),
         Work::Route(peer, address) => {
             let session = Dial {
                 via: Some(address),
@@ -284,16 +287,32 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 fleet.label(&peer)
             )))
         }
-        Work::Join(text, via) => {
-            let invite = Invitation::decode(&text)?;
+        Work::Join(invite, via, stop) => {
             let owner = invite.owner.clone();
-            Dial {
+            let remaining = invite.expires_ms.saturating_sub(now_ms());
+            ensure!(remaining > 0, "invitation expired");
+            let dial = Dial {
                 no_mdns: via.is_some(),
                 via,
                 ..Default::default()
+            };
+            // Drop the actual join future on cancellation, including any
+            // in-flight RPC or retry delay. A committed roster wins a race
+            // with Esc while the transport is closing the session.
+            let stopped = tokio::select! {
+                biased;
+                _ = stop.notified() => Some("Stopped waiting. The owner may still see the request until it expires."),
+                _ = tokio::time::sleep(Duration::from_millis(remaining as u64)) => Some("Invitation expired. Ask the owner for a new invitation."),
+                result = dial.join(dev, invite) => {
+                    result?;
+                    None
+                }
+            };
+            if let Some(reason) = stopped
+                && dev.roster()?.owner != owner
+            {
+                return Ok(Answer::Message(reason.into()));
             }
-            .join(dev, invite)
-            .await?;
             let message = match node(dev).await {
                 Ok(_) => "Worker ready. No work authorized.".to_string(),
                 Err(e) => format!("Use /node to start the worker. {e}"),

@@ -106,12 +106,173 @@ fn live_references_keep_colors_after_unicode_clipping_and_delete_as_units() -> R
 }
 
 #[test]
+fn pairing_keeps_copy_feedback_in_the_panel_and_plain_text_free_of_borders() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let text = app.dev.invite(None, 300)?;
+    let deliver = |app: &mut Live, answer| -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        app.task = Some(rx);
+        tx.send(Ok(answer)).unwrap();
+        assert!(app.poll()?);
+        Ok(())
+    };
+    deliver(&mut app, Answer::Invitation(text.clone()))?;
+    let visible = |app: &mut Live, needle: &str| {
+        let screen = draw(app, 40, 14);
+        (0..14).any(|y| row(&screen, y).contains(needle))
+    };
+    assert!(visible(&mut app, "C Copy invitation"));
+    assert!(app.task.is_none());
+    let check_selection = |app: &mut Live| {
+        for w in [40, 80, 120] {
+            let screen = draw(app, w, 32);
+            let rows: Vec<_> = (0..32).map(|y| row(&screen, y)).collect();
+            let first = rows.iter().position(|r| r.starts_with("sd1.")).unwrap();
+            let selected = rows[first..].iter().take_while(|r| !r.trim().is_empty());
+            assert!(selected.map(|r| r.trim_end()).collect::<String>() == text);
+        }
+    };
+    check_selection(&mut app);
+    deliver(&mut app, Answer::InvitationCopied(false))?;
+    assert!(visible(&mut app, "C Retry copy"));
+    check_selection(&mut app);
+    deliver(&mut app, Answer::InvitationCopied(true))?;
+    app.refresh()?;
+    assert!(visible(&mut app, "Copied to clipboard"));
+    key(&mut app, Esc);
+    deliver(&mut app, Answer::InvitationCopied(true))?;
+    assert!(app.sheet.is_none() && app.note.is_empty());
+    key(&mut app, Char('c'));
+    assert_eq!(app.editor.text, "c");
+    Ok(())
+}
+
+#[test]
+fn arriving_preview_does_not_consume_y_from_the_next_draft() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let (tx, rx) = mpsc::channel();
+    app.task = Some(rx);
+    type_text(&mut app, "m");
+    tx.send(Ok(Answer::Confirm("Confirm".into(), vec![], Work::Grants)))
+        .unwrap();
+    assert!(app.poll()?);
+    key(&mut app, Char('y'));
+    assert_eq!(app.editor.text, "my");
+    assert!(app.task.is_none() && app.sheet.is_none());
+    app.editor.clear();
+    assert!(app.poll()?);
+    // A queued key cannot act on the new panel before its first draw.
+    key(&mut app, Char('y'));
+    assert!(matches!(app.sheet, Some(Sheet::Confirm(..))) && app.task.is_none());
+    Ok(())
+}
+
+#[test]
+fn late_invitation_waits_for_the_draft_and_open_panel() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let (tx, rx) = mpsc::channel();
+    app.task = Some(rx);
+    type_text(&mut app, "/do");
+    tx.send(Ok(Answer::Invitation(app.dev.invite(None, 300)?)))
+        .unwrap();
+    assert!(app.poll()?);
+    assert!(app.sheet.is_none());
+    let screen = draw(&mut app, 100, 24);
+    assert!((0..24).all(|y| !row(&screen, y).contains("sd1.")));
+    key(&mut app, Char('c'));
+    assert_eq!(app.editor.menu.as_deref(), Some("doc"));
+    assert!(!app.poll()?);
+    key(&mut app, Esc);
+    type_text(&mut app, "/help");
+    key(&mut app, Enter);
+    assert!(!app.poll()?);
+    assert!(matches!(app.sheet, Some(Sheet::Page(..))));
+    key(&mut app, Esc);
+    assert!(app.poll()?);
+    assert!(matches!(app.sheet, Some(Sheet::Invitation(_))));
+    key(&mut app, Esc);
+    assert!(!app.poll()? && app.sheet.is_none());
+    Ok(())
+}
+
+#[test]
+fn pairing_rejects_modified_or_repeated_copy_keys_and_expires_in_place() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    app.sheet = Some(Sheet::Invitation(Pairing {
+        text: "sd1.placeholder".into(),
+        expires_ms: i64::MAX,
+        copy: CopyStatus::Ready,
+    }));
+    for modifier in [
+        KeyModifiers::ALT,
+        KeyModifiers::CONTROL,
+        KeyModifiers::SUPER,
+    ] {
+        assert!(!app.key(KeyEvent::new(Char('c'), modifier))?);
+        assert!(app.task.is_none());
+    }
+    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+        let mut event = KeyEvent::new(Char('C'), KeyModifiers::SHIFT);
+        event.kind = kind;
+        assert!(!app.key(event)?);
+        assert!(app.task.is_none());
+    }
+    let Some(Sheet::Invitation(pair)) = &mut app.sheet else {
+        panic!("pairing closed unexpectedly");
+    };
+    pair.expires_ms = 0;
+    key(&mut app, Char('c'));
+    assert!(app.task.is_none());
+    let screen = draw(&mut app, 100, 20);
+    assert!((0..20).any(|y| row(&screen, y).contains("Invitation expired")));
+    assert!((0..20).all(|y| !row(&screen, y).contains("sd1.")));
+    key(&mut app, Enter);
+    assert!(app.sheet.is_none());
+    Ok(())
+}
+
+#[test]
+fn resize_prompt_prevents_hidden_actions_until_the_screen_recovers() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    app.sheet = Some(Sheet::Invitation(Pairing {
+        text: "sd1.placeholder".into(),
+        expires_ms: i64::MAX,
+        copy: CopyStatus::Ready,
+    }));
+    draw(&mut app, 39, 20);
+    key(&mut app, Char('c'));
+    assert!(app.task.is_none());
+    draw(&mut app, 40, 14);
+    key(&mut app, Esc);
+    assert!(app.sheet.is_none());
+    app.sheet = Some(Sheet::Confirm("Test".into(), vec![], Work::Grants));
+    draw(&mut app, 80, 13);
+    key(&mut app, Char('y'));
+    assert!(app.task.is_none() && matches!(app.sheet, Some(Sheet::Confirm(..))));
+    draw(&mut app, 80, 24);
+    key(&mut app, Esc);
+    type_text(&mut app, "/help");
+    draw(&mut app, 34, 10);
+    key(&mut app, Enter);
+    assert!(app.sheet.is_none());
+    draw(&mut app, 40, 14);
+    key(&mut app, Enter);
+    assert!(matches!(app.sheet, Some(Sheet::Page(..))));
+    Ok(())
+}
+
+#[test]
 fn pasted_invitation_is_private_and_control_keys_cannot_confirm_or_repeat_exit() -> Result<()> {
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
     let other = Device::open(&dir.path().join("other"))?;
     let invitation = other.invite(None, 180)?;
-    app.editor.paste(&invitation);
+    app.editor.paste(&invitation)?;
     let draft = draw(&mut app, 100, 25);
     assert!(!row(&draft, 22).contains(&invitation[invitation.len() - 8..]));
     assert!(row(&draft, 22).contains("/join •"));
@@ -257,5 +418,207 @@ fn exact_commands_and_device_names_beat_longer_prefixes() -> Result<()> {
     type_text(&mut app, "@locAl");
     key(&mut app, Tab);
     assert_eq!(app.editor.text, "@local ");
+    Ok(())
+}
+
+#[test]
+fn draft_moves_by_grapheme_and_keeps_reference_ranges_in_sync() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    type_text(&mut app, "中文 e\u{301}👩‍💻 @loc");
+    key(&mut app, Tab);
+    key(&mut app, Home);
+    key(&mut app, Right);
+    key(&mut app, Delete);
+    type_text(&mut app, "间");
+    for _ in 0..2 {
+        key(&mut app, Right);
+    }
+    key(&mut app, Delete);
+    key(&mut app, Backspace);
+    assert_eq!(app.editor.text, "中间  @local ");
+    key(&mut app, Home);
+    type_text(&mut app, "插入 @cod");
+    key(&mut app, Tab);
+    let refs: Vec<_> = app
+        .editor
+        .mentions
+        .iter()
+        .map(|m| &app.editor.text[m.range.clone()])
+        .collect();
+    assert_eq!(refs, ["@codex", "@local"]);
+    key(&mut app, End);
+    key(&mut app, Left);
+    key(&mut app, Left);
+    key(&mut app, Char('X'));
+    assert!(app.editor.text.ends_with("@locaXl "));
+    assert_eq!(app.editor.mentions.len(), 1);
+    key(&mut app, Home);
+    let screen = draw(&mut app, 40, 14);
+    // The CJK graphemes occupy two terminal cells each.
+    assert_eq!(screen[(4, 11)].symbol(), "插");
+    assert_eq!(screen[(6, 11)].symbol(), "入");
+    Ok(())
+}
+
+#[test]
+fn paste_preserves_boundaries_and_never_submits_a_batch() -> Result<()> {
+    let mut editor = Editor::default();
+    editor.paste("/run demo a=1\r\n--top\t2\n--retest 3")?;
+    assert_eq!(editor.text, "/run demo a=1 --top 2 --retest 3");
+    let original = editor.text.clone();
+    assert!(editor.paste("/start @local\r\n/quit").is_err());
+    assert!(editor.paste(&"测".repeat(5500)).is_err());
+    assert_eq!(editor.text, original);
+    editor.clear();
+    editor.paste("前后")?;
+    editor.key(Left.into());
+    editor.paste("中\n间")?;
+    assert_eq!(editor.text, "前中 间后");
+    Ok(())
+}
+
+#[test]
+fn join_shows_an_editable_address_but_never_exposes_the_invitation() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let invitation = Device::open(&dir.path().join("other"))?.invite(None, 180)?;
+    type_text(&mut app, "/join --via 192.0.2.18:7400");
+    assert!(app.editor.masked().is_none());
+    let wrapped = format!("{}\r\n{}", &invitation[..16], &invitation[16..]);
+    app.editor.paste(&wrapped)?;
+    for (width, height) in [(40, 14), (76, 24), (120, 34)] {
+        let screen = draw(&mut app, width, height);
+        let input = row(&screen, height - 3);
+        assert!(input.contains("192.0.2.18:7400"));
+        assert!(input.contains('•') && !input.contains("sd1."));
+        assert!(!input.contains(&invitation[invitation.len() - 8..]));
+    }
+    key(&mut app, Left);
+    key(&mut app, Left);
+    key(&mut app, Backspace);
+    key(&mut app, Char('1'));
+    assert_eq!(
+        app.editor.masked().unwrap().0,
+        "/join --via 192.0.2.18:7401 ••••••••"
+    );
+    key(&mut app, Enter);
+    assert!(
+        matches!(&app.sheet, Some(Sheet::Confirm(_, _, Work::Join(_, Some(via), _))) if via == "192.0.2.18:7401")
+    );
+    key(&mut app, Esc);
+    key(&mut app, Up);
+    assert!(app.editor.text.is_empty());
+    app.editor.paste("/join --via sd1.invalid")?;
+    assert!(!app.editor.masked().unwrap().0.contains("invalid"));
+    Ok(())
+}
+
+#[test]
+fn references_match_the_command_and_argument_position() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    app.editor.references.extend([
+        OptionRow::reference("arch", "Linux", MentionKind::Device),
+        OptionRow::reference("arch/claude", "Remote", MentionKind::Agent),
+        OptionRow::reference("mission-demo", "Experiment", MentionKind::Mission),
+    ]);
+    for (line, expected) in [
+        ("/start @", "local arch"),
+        ("/start @local @", "arch"),
+        ("/doctor @", "local arch"),
+        ("/grant demo @", "local arch"),
+        ("/send demo @", "local arch"),
+        ("/route @", "arch"),
+        ("/watch @", "mission-demo"),
+        ("/history @", "mission-demo"),
+        ("/run @", "mission-demo"),
+        ("/run demo a=1 @", "local arch"),
+        ("/draft sh @", "codex claude"),
+    ] {
+        app.editor.clear();
+        type_text(&mut app, line);
+        let actual: Vec<_> = app
+            .editor
+            .options()
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(actual.join(" "), expected, "{line}");
+    }
+    app.editor.clear();
+    type_text(&mut app, "/doctor @12345678");
+    assert!(app.editor.target_ready());
+    Ok(())
+}
+
+#[test]
+fn up_recovers_only_failed_non_private_commands() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let bad = "/run demo a=\"1..3";
+    type_text(&mut app, bad);
+    key(&mut app, Enter);
+    let timeout = Instant::now() + Duration::from_secs(5);
+    while !app.poll()? {
+        assert!(Instant::now() < timeout, "validation did not finish");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.note.contains("unclosed quote"));
+    key(&mut app, Up);
+    assert_eq!(app.editor.text, bad);
+    key(&mut app, Char('"'));
+    assert_eq!(app.editor.text, format!("{bad}\""));
+    app.editor.clear();
+    assert!(app.submit("/route @missing".into()).is_err());
+    key(&mut app, Up);
+    assert_eq!(app.editor.text, "/route @missing");
+    for line in [
+        "/join sd1.invalid",
+        "/note private",
+        "/run demo sd1.bad",
+        "/draft sh private",
+        "a private question",
+    ] {
+        app.editor.clear();
+        assert!(editor::retryable(line).is_none());
+    }
+    assert!(app.submit("/join sd1.invalid".into()).is_err());
+    key(&mut app, Up);
+    assert!(app.editor.text.is_empty());
+    Ok(())
+}
+
+#[test]
+fn hidden_grant_details_block_confirmation_after_resize() -> Result<()> {
+    let root = tempdir()?;
+    let mut app = Live::new(Device::open(&root.path().join("ui"))?)?;
+    let source = root.path().join("example.sh");
+    fs::write(&source, "exit 0\n")?;
+    let args = format!(
+        "demo @local --script '{}' --interpreter /bin/sh --arg 1..4 --output result --max-runs 1",
+        source.display()
+    );
+    let preview = grants::preview(&app.dev, &app.fleet, &args)?;
+    app.sheet = Some(grants::review(&app.fleet, Box::new(preview)));
+    draw(&mut app, 120, 34);
+    assert!(app.review_end_visible);
+    let small = draw(&mut app, 40, 14);
+    assert!(!app.review_end_visible);
+    assert!((0..14).any(|y| row(&small, y).contains("Read to end")));
+    key(&mut app, Char('y'));
+    assert!(app.task.is_none() && matches!(app.sheet, Some(Sheet::Confirm(..))));
+    key(&mut app, End);
+    draw(&mut app, 40, 14);
+    assert!(app.review_end_visible);
+    key(&mut app, Home);
+    draw(&mut app, 40, 14);
+    assert!(!app.review_end_visible);
+    key(&mut app, Esc);
+    assert!(
+        sundancer_runtime::Ledger::open(app.dev.home())?
+            .grants()?
+            .is_empty()
+    );
     Ok(())
 }

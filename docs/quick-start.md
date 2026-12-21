@@ -25,6 +25,8 @@ Use the same version on both devices. Run these commands in a shell, then enter 
 
 Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Tab** for the device panel, **/** for commands and **Esc** to close a preview.
 
+When a preview says `Read to end`, use **↓**, **Page Down** or **End** to reach the last line before confirming. Edit commands with **←**, **→**, **Home**, **End** and **Delete**. On an empty line, **↑** restores the last failed command when the footer offers it. Invitations, notes and model prompts are excluded. Paste one command at a time. Line breaks separate arguments without submitting the command.
+
 **Native scripts run with the worker account's file and network permissions.** Check the caller, code and allowed arguments on each device before granting access.
 
 ## Run on one computer
@@ -36,12 +38,16 @@ Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Ta
 
 ## Pair once
 
-1. On the Mac, type `/pair`. Send the invitation privately to the other device. It expires in five minutes.
+1. On the Mac, type `/pair` and press **C**. When you see `Copied to clipboard`, send the invitation privately to the other device. It expires in five minutes.
 2. On Linux, paste the invitation into Sundancer. Check the owner ID against the Mac, then press **Y**.
-3. Open `/fleet` on the Mac and compare the pending identity with the Linux ID. Use `/approve PREFIX` with the first eight characters of that ID. Wait for both devices to show as paired.
+3. When the request arrives, press **R** on the Mac. If several devices are waiting or you already closed the invitation, open `/fleet`, select a request with **↑** or **↓** and press **Enter**. Compare the full ID with the Linux ID. Press **Y** to approve or **N** to reject. Wait for both devices to show as paired.
 4. On the Mac, type `/name @PREFIX arch` with the Linux ID prefix. On Linux, type `/name @PREFIX mac` with the Mac ID prefix.
 
-Pairing starts the workers on demand. If they are stopped later, use `/node`. A running worker outlives its terminal. To use an existing Tailscale network, start the workers in separate terminals with `./sundancer node serve --bind 0.0.0.0:7400 --no-mdns` before pairing. Join with `/join --via HOST:7400 INVITATION` using the Mac's private address. On the Mac, use `/route @arch HOST:7400` with the workstation's address.
+Copy uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` or `xsel` on X11. If the clipboard is unavailable, select the borderless text starting with `sd1.` or press **C** to retry. **Ctrl+C** keeps its usual exit behavior.
+
+While waiting for approval, **Esc** stops polling on the joining device. The owner may still see the request until it expires. The owner can also use `/approve PREFIX` or `/reject PREFIX` with at least eight unique leading characters of the device ID.
+
+Pairing starts the workers on demand. If they are stopped later, use `/node`. A running worker outlives its terminal. To use an existing Tailscale network, start the workers in separate terminals with `./sundancer node serve --bind 0.0.0.0:7400 --no-mdns` before pairing. Enter `/join --via HOST:7400` using the Mac's private address, then paste the invitation. You can check and edit the address while the invitation stays hidden. On the Mac, use `/route @arch HOST:7400` with the workstation's address.
 
 ## Try the built-in experiment
 

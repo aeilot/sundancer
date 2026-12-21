@@ -8,6 +8,9 @@ The workspace identifies this candidate as `1.0.0`. Changes below are relative t
 
 ### Added
 
+- Press **C** in `/pair` to copy just the invitation. You can also select it manually without picking up the panel borders.
+- Press **R** on a pairing request or select one in `/fleet` to check the full device ID and approve or reject it. The joining device shows the time left and can stop waiting with **Esc**.
+- Edit commands in place and use **↑** on an empty line to recover a failed command. Invitations, notes and model prompts stay out of recall.
 - `/doctor` checks worker reachability and interpreter availability. `/start @local` runs the built-in CPU experiment on a single device. `/start` can compare two paired devices.
 - `/design` can request a script and parameter grid from a local CLI. `/send` shares a reviewed source file or draft. Recipients can approve, decline or reopen requests in the terminal or through `sundancer review`.
 - Offline runs persist work on each worker. The controller reports how many samples workers have actually received. It can be restarted on the original device to collect results.
@@ -20,8 +23,12 @@ The workspace identifies this candidate as `1.0.0`. Changes below are relative t
 
 - `sundancer node serve` announces readiness only after restoring state and publishing the new local control ticket.
 - A complete device name at the end of `/start` or `/doctor` can be submitted with one Enter. Tab continues to complete partial names.
+- Reference suggestions follow the command and argument being edited. `/join --via` keeps the address visible while masking the invitation.
 
 ### Fixed
+
+- Confirmation keys only work when the end of the preview is visible. Background results wait for the current draft, and the resize prompt ignores hidden actions.
+- Pasting a multiline command keeps arguments separate. Pasting a wrapped invitation preserves its original value.
 
 - On busy devices, Raft could restart a slow handshake on every heartbeat and stall after a voter came back online. The handshake can now finish even when the waiting request expires. Raft discards that request. Elections and leadership transfers reuse the replication connection, while heartbeats use a separate connection.
 

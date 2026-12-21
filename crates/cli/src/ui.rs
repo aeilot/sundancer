@@ -3,7 +3,8 @@ use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub(crate) const SUN: Color = Color::Rgb(255, 155, 84);
 pub(crate) const MINT: Color = Color::Rgb(105, 206, 166);
@@ -330,12 +331,21 @@ fn modal(f: &mut Frame, area: Rect, a: &App) {
     }
     row(f, inner, inner.height - 1, label(hint));
 }
-pub(crate) fn draft(f: &mut Frame, r: Rect, text: &str, mentions: &[Mention], hint: &str) -> usize {
+pub(crate) fn draft(
+    f: &mut Frame,
+    r: Rect,
+    text: &str,
+    cursor: usize,
+    mentions: &[Mention],
+    hint: &str,
+) -> usize {
     let mut input_width = 0;
-    let mut offset = text.len();
-    for (i, ch) in text.char_indices().rev() {
-        let w = ch.width().unwrap_or(0);
-        if input_width + w > usize::from(r.width.saturating_sub(4)) {
+    let mut offset = cursor;
+    let available = usize::from(r.width.saturating_sub(4));
+    let left = available - text[cursor..].width().min(available / 3);
+    for (i, ch) in text[..cursor].grapheme_indices(true).rev() {
+        let w = ch.width();
+        if input_width + w > left {
             break;
         }
         offset = i;
@@ -449,6 +459,7 @@ pub fn draw(f: &mut Frame, a: &App) {
         f,
         Rect::new(r.x, r.y + footer + 1, r.width, 1),
         text,
+        text.len(),
         if a.view == View::Menu {
             &[]
         } else {

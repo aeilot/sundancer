@@ -1,4 +1,4 @@
-"""Two real workers, terminals and scripts. Only model replies are fixtures."""
+"""Two real workers, terminals and scripts. Clipboard and model replies are fixtures."""
 import json
 import os
 from pathlib import Path
@@ -294,17 +294,154 @@ def followup(mac, arch, root, trial, earlier):
     print("Run focus, local notes and conversation restored. Approved excerpt delivered without raw files.", flush=True)
 
 
+def command_editing(env, root):
+    script = root / "local-example.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    with Terminal(env) as ui:
+        ui.send("/start @")
+        ui.expect("@local")
+        ui.settle()
+        assert "@codex" not in ui.screen() and "@claude" not in ui.screen()
+        ui.send("\x15\x1b[200~/run demo a=1\r\n--top 2\x1b[201~")
+        ui.expect("› /run demo a=1 --top 2")
+        ui.send("\x15")
+        command(ui, '/run demo a="1..3', "unclosed quote in /run")
+        ui.expect("↑ Edit failed command")
+        ui.send("\x1b[A")
+        ui.expect('› /run demo a="1..3')
+        ui.send('\x1b[D\x1b[3~4"')
+        ui.expect('› /run demo a="1..4"')
+        ui.send("\x15")
+        command(ui, f'/grant demo @local --id ui-preview --script "{script}" '
+                '--interpreter /bin/sh --arg 1..3 --output n.txt --max-runs 1',
+                "Allow a script on this device?")
+        ui.resize(40, 14)
+        ui.expect("Read to end")
+        ui.send("y")
+        ui.settle()
+        assert "Read to end" in ui.screen() and not approvals(env)
+        ui.send("\x1b[F")
+        ui.expect("Y Confirm")
+        ui.resize(34, 10)
+        ui.expect("resize to 40")
+        ui.send("y")
+        ui.settle()
+        assert not approvals(env)
+        ui.resize(120, 34)
+        ui.expect("Argument 1")
+        ui.expect("Y Confirm")
+        ui.send("y")
+        ui.expect("Granted ui-preview")
+        assert [g["id"] for g in approvals(env)] == ["ui-preview"]
+        ui.exit_twice()
+    print("Command editing, draft recovery and grant review after resize passed.", flush=True)
+
+
+def pairing_controls(env, root):
+    """Exercise cancellation, selection across a refresh and both decisions."""
+    host, one, two = [dict(env, SUNDANCER_HOME=str(root / name))
+                      for name in ("owner", "guest1", "guest2")]
+    earlier, later = sorted((one, two), key=lambda e: checked(e, "node", "id"), reverse=True)
+    first, second = [checked(e, "node", "id") for e in (earlier, later)]
+
+    def request(guest, via):
+        code = checked(host, "fleet", "invite")
+        guest.send(f"/join --via {via} ")
+        guest.send("\x1b[200~" + code + "\x1b[201~\r")
+        guest.expect("Join this fleet?")
+        guest.resize(40, 14)
+        guest.expect("Read to end")
+        guest.send("y")
+        guest.settle()
+        assert "Join this fleet?" in guest.screen()
+        guest.send("\x1b[F")
+        guest.expect("Y Confirm")
+        guest.send("y")
+        guest.expect("Esc Stop waiting")
+        guest.resize(120, 34)
+        guest.expect("Waiting for the fleet owner")
+
+    with node(host) as address, node(earlier), node(later), Terminal(earlier) as a, Terminal(later) as b, Terminal(host) as owner:
+        request(a, address)
+        command(owner, "/fleet", first)
+        a.send("\x1b")
+        a.expect("Stopped waiting")
+        command(a, "/doctor", "Device check")
+        a.close_sheet()
+        request(b, address)
+        # The newly arrived ID sorts first. Preserve the original selection.
+        owner.expect("Pending   2 / 2")
+        owner.expect(first)
+        owner.send("\x1b[B")
+        owner.expect("Pending   1 / 2")
+        owner.send("\r")
+        owner.expect("Review pairing request")
+        owner.expect(second)
+        owner.send("n")
+        owner.expect("Request declined.")
+        pending, = json.loads(checked(host, "fleet", "pending"))
+        assert pending["endpoint"] == first
+        command(owner, "/fleet", first)
+        owner.send("\r")
+        owner.expect("Review pairing request")
+        owner.send("y")
+        owner.expect("Approved.")
+        # A cancelled client must not finish enrolling on the next retry.
+        a.settle(1.4)
+        for device in (host, earlier, later):
+            assert len(json.loads(checked(device, "fleet", "members"))["members"]) == 1
+        for ui in (a, b, owner):
+            ui.exit_twice()
+    print("Small-screen review, cancelled join and identity-bound pairing decisions passed.", flush=True)
+
+
+def pair_with_clipboard(mac, arch, peer, via, root):
+    # Isolate PATH so these checks cannot change the developer's clipboard.
+    helpers = root / "clipboard"
+    helpers.mkdir(mode=0o700)
+    sender = dict(mac, PATH=str(helpers), WAYLAND_DISPLAY="test")
+    for program in ("pbcopy", "wl-copy"):
+        helper = helpers / program
+        helper.write_text("""#!/bin/sh
+printf '%s %s\\n' "${0##*/}" "$*" >> "$HOME/clipboard/calls"
+if [ ! -f "$HOME/clipboard/ready" ]; then
+    echo "private helper diagnostic" >&2
+    exit 1
+fi
+/bin/cat > "$HOME/clipboard/copied"
+""")
+        helper.chmod(0o700)
+
+    def copy(owner):
+        calls = helpers / "calls"
+        assert not calls.exists()
+        owner.send("c")
+        owner.expect("Clipboard unavailable")
+        owner.expect("C Retry copy")
+        assert "private helper diagnostic" not in owner.screen()
+        (helpers / "ready").touch()
+        owner.send("C")
+        owner.expect("Copied to clipboard")
+        expected = "pbcopy" if sys.platform == "darwin" else "wl-copy --type text/plain"
+        assert [line.rstrip() for line in calls.read_text().splitlines()] == [expected] * 2
+        return (helpers / "copied").read_bytes().decode("ascii")
+
+    pair_in_terminals(sender, arch, peer, via=via, copy_invitation=copy)
+
+
 def test(root):
     env = dict(HOME=str(root), PATH=os.environ["PATH"], TERM="xterm-256color",
                SUNDANCER_CLAUDE_BIN=str(root / "agent"), SUNDANCER_CODEX_BIN=str(root / "agent"))
     mac = dict(env, SUNDANCER_HOME=str(root / "mac"))
     arch = dict(env, SUNDANCER_HOME=str(root / "arch"))
+    command_editing(dict(env, SUNDANCER_HOME=str(root / "editing")), root)
+    pairing_controls(env, root)
     solo(dict(env, SUNDANCER_HOME=str(root / "solo")))
     peer = checked(arch, "node", "id")
     status, = json.loads(checked(arch, "doctor", "--no-mdns"))["devices"]
     assert status["endpoint"] == peer and not status["available"] and "/node" in status["next"]
     with node(mac) as ma, node(arch) as aa:
-        pair_in_terminals(mac, arch, peer, via=ma)
+        pair_with_clipboard(mac, arch, peer, ma, root)
         with Terminal(mac) as ctl:
             command(ctl, f"/route @arch {aa}", "Address verified for @arch")
             ctl.exit_twice()

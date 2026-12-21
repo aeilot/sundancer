@@ -148,7 +148,7 @@ sundancer remote --to "$ARCH" --via "$ARCH_ADDR" --no-mdns ping
 sundancer remote --to "$ARCH" --no-mdns ping
 ```
 
-也可以在默认终端中通过 `/pair`、粘贴邀请、`/fleet` 和 `/approve` 完成首次配对。指定地址使用 `/join --via HOST:PORT INVITATION`。若要换到新网络，控制端通过 `/route @arch HOST:PORT` 认证并记住新地址。换网测试不要在矩阵命令上固定 `--route`。[端口变更测试](../crates/cli/tests/experiment.rs)覆盖关闭组播、占用旧端口、重启 Worker 并通过新地址重新订阅，结果必须来自原 PID。已配对的设备无需再次加入。配对本身不授予执行、快照读取或 Agent 调用权限。
+也可以用[终端配对](tui.md#首次连接设备)。在 `/pair` 按 C 复制邀请，另一端输入 `/join --via HOST:PORT` 并粘贴邀请，核对拥有者 ID 后按 Y。拥有者按 R 查看请求，核对完整设备 ID 后按 Y 批准。若要换到新网络，控制端通过 `/route @arch HOST:PORT` 认证并记住新地址。换网测试不要在矩阵命令上固定 `--route`。[端口变更测试](../crates/cli/tests/experiment.rs)覆盖关闭组播、占用旧端口、重启 Worker 并通过新地址重新订阅，结果必须来自原 PID。已配对的设备无需再次加入。配对本身不授予执行、快照读取或 Agent 调用权限。
 
 ### 3. 授权并建立投票组
 

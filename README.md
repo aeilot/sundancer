@@ -49,7 +49,9 @@ The script measures hashing throughput for three input sizes, twice each. The de
 
 ## Add a second machine
 
-[Pair the devices](docs/quick-start.md#pair-once) over a LAN or an existing Tailscale network. On the controller, run `/doctor` and `/start`. The other machine reviews the request with `/review`. Confirm the plan on the controller to run six samples per device and compare three pairs of measurements.
+[Pair the devices](docs/quick-start.md#pair-once) over a LAN or an existing Tailscale network. On the controller, enter `/pair` and press **C** to copy the invitation. Paste it on the other device and check the owner ID. Back on the controller, press **R** to review the request and verify the other device's full ID before approving.
+
+Once paired, run `/doctor` and `/start`. The other machine reviews the script with `/review`. Confirm the plan on the controller to run six samples per device and compare three pairs of measurements.
 
 | To do this | In the terminal |
 | --- | --- |

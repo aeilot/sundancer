@@ -1,7 +1,9 @@
 /node   Start the worker on this device
 /start   Try the built-in CPU experiment   ·   /doctor   Check devices
-/pair   Create a five-minute invitation, then /join on the other device
-/fleet   Check the full identity before /approve
+/pair   C copies the invitation. R reviews a request. Invitations expire in 5 minutes.
+/join   Paste an invitation. Esc stops waiting for approval.
+/fleet   ↑↓ select a request. Enter reviews the full ID. Y approves and N rejects.
+Check the full ID on the other device. /approve PREFIX and /reject PREFIX also work.
 /name @device arch   Set a local nickname
 /route @arch HOST:PORT   Verify a new address. Pair with /join --via HOST:PORT INVITATION
 /draft sh @claude GOAL   Save a script to review, without running it
@@ -31,6 +33,9 @@ Add --top 3 --retest 5 to repeat the fastest three combinations five times on ea
 /followup @arch/claude QUESTION   Review and share the last question and summary
 
 Plain text proposes a plan using Pilot after confirmation.
+Read to the end of a preview before confirming. Use ↓, PgDn or End.
+Edit with ← → Home End and Delete. ↑ on an empty line restores a failed command.
+Paste one command at a time. Newlines separate arguments. Paste never submits.
 Use @codex or @claude to pin the next decision. Auto can hand off once.
 /analyze @codex @arch/claude Which batch is fastest?
 Remote analysis needs sundancer agent allow on that device.

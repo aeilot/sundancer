@@ -169,7 +169,10 @@ class Terminal:
                 if not data:
                     break
                 self.draw(data)
-        raise AssertionError(f"expected {message!r}, screen\n{self.screen()}")
+        screen = self.screen()
+        if "Pair device" in screen or "sd1." in screen:
+            screen = "[private pairing screen]"
+        raise AssertionError(f"expected {message!r}, screen\n{screen}")
 
     def settle(self, seconds=0.22):
         deadline = time.monotonic() + seconds
@@ -214,18 +217,25 @@ class Terminal:
         assert self.child.returncode == 0
 
 
-def pair_in_terminals(mac, arch, arch_id=None, terminal=Terminal, via=None):
+def pair_in_terminals(mac, arch, arch_id=None, terminal=Terminal, via=None, copy_invitation=None):
     with terminal(mac) as owner, terminal(arch) as guest:
         owner.send("/pair\r")
         owner.expect("Pair device")
+        owner.expect("C Copy invitation")
         owner.settle()
         part = owner.screen().split("sd1.", 1)[1].split("Check the full", 1)[0]
-        invitation = "sd1." + re.sub(r"[^0-9A-Za-z_-]", "", part)
+        invitation = "sd1." + "".join(part.split())
+        assert re.fullmatch(r"sd1\.[0-9A-Za-z_-]+", invitation), "Selection includes text from the UI"
+        if copy_invitation:
+            copied = copy_invitation(owner)
+            assert copied == invitation, "Clipboard must contain only the original invitation"
+            invitation = copied
         if via:
-            guest.send(f"/join --via {via} ")
+            guest.send(f"/join --via {via}")
+            guest.expect(f"/join --via {via}")
         guest.send("\x1b[200~" + invitation + "\x1b[201~")
-        guest.expect("/join •")
-        assert invitation[:12] not in guest.screen()
+        guest.expect(f"/join --via {via} •" if via else "/join •")
+        assert invitation[:12] not in guest.screen() and invitation[-12:] not in guest.screen()
         guest.send("\r")
         guest.expect("Join this fleet?")
         guest.expect("Your ID")
@@ -239,11 +249,18 @@ def pair_in_terminals(mac, arch, arch_id=None, terminal=Terminal, via=None):
         arch_id = identity.group(1)
         guest.send("y")
         owner.expect("Request received")
-        owner.close_sheet()
-        owner.send("/fleet\r")
-        owner.expect(arch_id)
-        owner.close_sheet()
-        owner.send("/approve " + arch_id[:8] + "\r")
+        if copy_invitation:
+            owner.send("r")
+            owner.expect("Review pairing request")
+            owner.expect(arch_id)
+            owner.expect("Y Approve")
+            owner.send("y")
+        else:
+            owner.close_sheet()
+            owner.send("/fleet\r")
+            owner.expect(arch_id)
+            owner.close_sheet()
+            owner.send("/approve " + arch_id[:8] + "\r")
         owner.expect("Approved.")
         owner.send("/fleet\r")
         guest.expect("Paired with")

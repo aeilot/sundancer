@@ -3445,6 +3445,7 @@ dependencies = [
  "sundancer-runtime",
  "tempfile",
  "tokio",
+ "unicode-segmentation",
  "unicode-width",
 ]
 
