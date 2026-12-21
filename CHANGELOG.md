@@ -21,6 +21,10 @@ The workspace identifies this candidate as `1.0.0`. Changes below are relative t
 - `sundancer node serve` announces readiness only after restoring state and publishing the new local control ticket.
 - A complete device name at the end of `/start` or `/doctor` can be submitted with one Enter. Tab continues to complete partial names.
 
+### Fixed
+
+- On busy devices, Raft could restart a slow handshake on every heartbeat and stall after a voter came back online. The handshake can now finish even when the waiting request expires. Raft discards that request. Elections and leadership transfers reuse the replication connection, while heartbeats use a separate connection.
+
 ### Upgrade notes
 
 Stop old workers and controllers and back up the full workspace first. This candidate migrates the runtime ledger from schema 8 to 10 and the run database from 4 to 6. Use the same revision across the fleet. To roll back, restore the matching backup and programs together.

@@ -226,10 +226,7 @@ impl Groups {
             return Ok(g);
         }
         let store = Store::open(&self.dir.join(format!("{mission}.db")))?;
-        let factory = net::Factory {
-            dev: self.dev.clone(),
-            mission: mission.to_owned(),
-        };
+        let factory = net::Factory::new(self.dev.clone(), mission);
         let raft = Raft::new(
             self.me(),
             config(mission)?,

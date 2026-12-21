@@ -23,6 +23,21 @@ fn status(dev: &Device, mission: &str) -> Value {
     json(&dev.home, &["mission", "status", mission])
 }
 
+// A successful create only means a quorum is present. A follower may
+// still be waiting for its first membership entry and cannot yet vote.
+fn joined(dev: &Device, created: &Value) -> bool {
+    let out = sd(&dev.home, &["mission", "status", "m4"], None);
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("NOT_FOUND"), "{err}");
+        return false;
+    }
+    let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+    view["voters"] == created["voters"]
+        && view["leader"] == created["leader"]
+        && view["applied"].is_u64()
+}
+
 fn jobs(dev: &Device) -> usize {
     json(&dev.home, &["job", "list", "--json"])
         .as_array()
@@ -248,6 +263,9 @@ fn only_the_majority_side_of_a_partition_commits_and_nothing_runs_twice() {
         ],
     );
     assert_eq!(created["voters"].as_array().unwrap().len(), 3);
+    wait_for("both followers to join before the partition", || {
+        joined(&arch, &created) && joined(&mac, &created)
+    });
     let term = created["term"].as_u64().unwrap();
 
     // A fleet member outside the Mission sees nothing of it.
@@ -332,9 +350,7 @@ fn proposals_are_bound_to_the_sending_voter_and_cannot_bypass_commit() {
         ],
     );
     assert_eq!(created["leader"], ctl.id);
-    wait_for("voters", || {
-        status(&arch, "m4")["voters"].as_array().unwrap().len() == 2
-    });
+    wait_for("voters", || joined(&arch, &created));
     let raw = ctl.remote(
         &arch,
         &[
