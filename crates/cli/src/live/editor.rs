@@ -52,6 +52,11 @@ const COMMANDS: &[(&str, &str, bool)] = &[
     ("workflows", "List saved workflows", false),
     ("analyze", "Ask a question about verified results", true),
     ("agents", "Choose the master agent", false),
+    (
+        "setup",
+        "Check, install or sign in to Codex and Claude Code",
+        false,
+    ),
     ("refresh", "Read Codex limits without inference", false),
     ("usage", "Observed quotas and token usage", false),
     ("fleet", "Devices, identity and pairing requests", false),

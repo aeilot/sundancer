@@ -206,6 +206,11 @@ impl Picker {
             "/doctor",
         );
         menu.command(
+            "Set up agents",
+            "Check, install or sign in to Codex and Claude Code",
+            "/setup",
+        );
+        menu.command(
             "Choose agent",
             "Select the default local planner",
             "/agents",

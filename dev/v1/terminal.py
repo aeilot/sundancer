@@ -667,7 +667,113 @@ fi
     pair_in_terminals(sender, arch, peer, via=via, copy_invitation=copy)
 
 
+def agent_setup(root):
+    """Run only fixture executables, including the package manager and login."""
+    tools = root / "setup bin"
+    tools.mkdir(mode=0o700)
+    env = dict(HOME=str(root), SUNDANCER_HOME=str(root / "setup"),
+               TERM="xterm-256color", PATH=str(tools),
+               ANTHROPIC_API_KEY="fixture", OPENAI_API_KEY="fixture")
+    log = root / "setup.log"
+
+    def fixture(name, script):
+        path = tools / name
+        path.write_text('#!/bin/sh\nset -eu\ntest -z "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}"\n'
+                        'echo "${0##*/} $*" >> "$HOME/setup.log"\n' + script)
+        path.chmod(0o700)
+
+    fixture("claude", r'''
+case "$*" in
+  --version) echo '2.1.99 (Claude Code)' ;;
+  'auth status') echo '{"loggedIn":true,"email":"private@example.org"}' ;;
+  *) exit 90 ;;
+esac
+''')
+    fixture("candidate", r'''
+case "$*" in
+  --version) echo 'codex-cli 0.160.0' ;;
+  'login status') echo "private account" >&2; test -f "$HOME/logged-in" ;;
+  login) test -t 0 && test -t 1 || exit 92
+         echo "Finish fixture login"
+         read -r reply
+         test "$reply" = ok
+         : > "$HOME/logged-in" ;;
+  *) exit 91 ;;
+esac
+''')
+    fixture("npm", r'''
+test "$*" = 'install --global @openai/codex'
+test -t 0 && test -t 1 || exit 93
+/bin/cp "$HOME/setup bin/candidate" "$HOME/setup bin/codex"
+''')
+    with Terminal(env) as ui:
+        ui.expect("/setup")
+        ui.expect("Codex Missing")
+        ui.expect("Claude Found")
+        assert not log.exists(), "startup must not execute local CLIs"
+        command(ui, "/setup", "Set up local agents")
+        ui.expect("Review installation with npm")
+        ui.expect("Signed in")
+        assert "private@example.org" not in ui.screen()
+        ui.send("\r")
+        ui.expect("npm install --global @openai/codex")
+        ui.resize(40, 14)
+        ui.expect("Read to end")
+        ui.send("y")
+        ui.settle()
+        assert not (tools / "codex").exists(), "hidden content must block approval"
+        ui.close_sheet()
+        ui.expect("Set up local agents")
+        ui.expect("Esc Back")
+        ui.resize(120, 34)
+        ui.expect("Review installation with npm")
+        assert not (tools / "codex").exists()
+        ui.send("\r")
+        ui.expect("Y Install")
+        ui.send("y")
+        ui.expect("Review sign-in")
+        ui.expect("0.160.0")
+        assert not (root / "logged-in").exists()
+        assert "private account" not in ui.screen()
+        ui.send("\r")
+        ui.expect("codex login")
+        ui.send("y")
+        ui.expect("Finish fixture login")
+        ui.send("\x03")
+        ui.expect("Command failed or cancelled")
+        ui.expect("Review sign-in")
+        assert not (root / "logged-in").exists()
+        ui.send("\r")
+        ui.expect("Y Sign in")
+        ui.send("y")
+        ui.expect("Finish fixture login")
+        ui.send("ok\r")
+        ui.expect("Use Codex as the master agent")
+        ui.send("\r")
+        ui.expect("Pilot   ·   Codex")
+        ui.exit_twice()
+    with Terminal(env) as ui:
+        command(ui, "/agents", "Master agent")
+        ui.expect("› Codex")
+        ui.send("s")
+        ui.expect("Use Codex as the master agent")
+        ui.send("\x1b[B")
+        ui.expect("Use Claude Code as the master agent")
+        ui.send("r")
+        ui.expect("Use Claude Code as the master agent")
+        ui.close_sheet()
+        ui.exit_twice()
+    calls = log.read_text().splitlines()
+    assert calls.count("npm install --global @openai/codex") == 1
+    assert calls.count("codex login") == 2  # First cancelled, then explicitly retried.
+    assert set(calls) <= {"claude --version", "claude auth status", "codex --version",
+                          "codex login status", "codex login", "npm install --global @openai/codex"}
+    assert launches(env) == 0
+    print("Passive discovery, reviewed installation, sign-in and agent selection passed.")
+
+
 def test(root, capture=None):
+    agent_setup(root)
     env = dict(HOME=str(root), PATH=os.environ["PATH"], TERM="xterm-256color",
                SUNDANCER_CLAUDE_BIN=str(root / "agent"), SUNDANCER_CODEX_BIN=str(root / "agent"))
     if capture:

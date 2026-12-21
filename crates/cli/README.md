@@ -23,6 +23,19 @@ Press **/** for commands, **@** for devices, agents and missions, or **Tab** to 
 
 Sundancer 1.2 keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. With a run selected, **Shift+Tab** changes the prompt between planning, analysis and a follow-up with a reviewed excerpt.
 
+### Set up local agents (unreleased)
+
+On startup the terminal looks for `codex` and `claude` in absolute directories on `PATH`. The welcome screen shows what it found. You can pair devices, run approved tasks and inspect results without installing either tool.
+
+1. Enter `/setup` or press **S** inside `/agents`. Sundancer runs version and login-status checks for the standard CLIs. It discards account details and does not send a prompt.
+2. Select a tool with **↑↓**. For a missing tool, press **Enter** to inspect the executable and installation command. Sundancer uses a Homebrew cask on macOS when available, otherwise global npm. If neither is available, install [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup) yourself.
+3. Read the preview. Press **Y** to continue or **Esc** to go back. Installation and login have separate confirmations. Complete sign-in in the official terminal or browser flow.
+4. Press **R** to check again. On a signed-in row, **Enter** saves that tool as the default. Use `/agents` to return to Auto. Sign-in does not indicate remaining quota. See `/usage` for observed limits.
+
+If a new shell changes `PATH`, restart Sundancer from that shell. Custom paths set via `SUNDANCER_CODEX_BIN` or `SUNDANCER_CLAUDE_BIN` are left for you to verify and manage.
+
+### Common actions
+
 | Task | Commands |
 | --- | --- |
 | Connect an agent | `/mcp` displays the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |

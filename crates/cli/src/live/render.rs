@@ -311,6 +311,15 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
         ));
         lines.push(Line::default());
         lines.push(Line::from("Distributed Agent Harness".fg(BLUE).bold()));
+        lines.push(Line::from(vec![
+            "/setup    ".fg(BLUE).bold(),
+            if width >= 51 {
+                a.setup.summary()
+            } else {
+                "Set up local agents".into()
+            }
+            .into(),
+        ]));
         if a.fleet.members.len() <= 1 {
             lines.push(Line::from(vec![
                 "/pair     ".fg(BLUE),
@@ -539,7 +548,7 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
     }
 }
 
-fn sheet_lines(a: &Live, sheet: &Sheet) -> (String, Vec<String>, &'static str) {
+fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &'static str) {
     let close = "↑↓ Scroll    Esc Close";
     match sheet {
         Sheet::Fleet(selected) => {
@@ -633,11 +642,21 @@ fn sheet_lines(a: &Live, sheet: &Sheet) -> (String, Vec<String>, &'static str) {
             }
             ("Pair device".into(), lines, hint)
         }
+        Sheet::Setup => (
+            "Set up local agents".into(),
+            a.setup.lines(a.selected, width),
+            if width < 48 {
+                "↑↓  R Rescan  PgDn  Esc Back"
+            } else {
+                "↑↓ Pick   Enter Select   R Rescan   Esc Back"
+            },
+        ),
+        Sheet::SetupReview(request) => request.review(),
         Sheet::Agents => {
             let lines = vec![
                 "Auto   ·   rank by observed quota and reset time".into(),
-                "Codex   ·   use only the local Codex CLI".into(),
-                "Claude Code   ·   use only the local Claude CLI".into(),
+                a.setup.agent_label(0),
+                a.setup.agent_label(1),
                 String::new(),
                 "Auto tries each available local CLI once. Pinning one disables handoff.".into(),
                 "Name @arch/claude in a goal or /analyze for a remote CLI.".into(),
@@ -646,7 +665,11 @@ fn sheet_lines(a: &Live, sheet: &Sheet) -> (String, Vec<String>, &'static str) {
             (
                 "Master agent".into(),
                 lines,
-                "↑↓ Choose    Enter Select    Esc Cancel",
+                if width < 48 {
+                    "↑↓ Pick   Enter   S Setup   Esc"
+                } else {
+                    "↑↓ Choose   Enter Select   S Setup   Esc Cancel"
+                },
             )
         }
         Sheet::Confirm(title, lines, work) => (
@@ -778,6 +801,17 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
 
 fn field_style(sheet: &Sheet, line: &str) -> Style {
     let normal = Style::new();
+    if matches!(sheet, Sheet::Setup) {
+        if line.starts_with("Enter") {
+            return normal.fg(BLUE).bold();
+        }
+        if line.contains("Signed in") {
+            return normal.fg(MINT);
+        }
+        if line.contains("Missing") || line.contains("failed") || line.contains("Sign in") {
+            return normal.fg(SUN);
+        }
+    }
     if matches!(sheet, Sheet::Invitation(_) | Sheet::Agents) {
         return normal;
     }
@@ -861,7 +895,6 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
 }
 
 fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
-    let (title, lines, hint) = sheet_lines(a, sheet);
     // Manual selection across wrapped lines must not pick up borders,
     // indentation or text from the workspace behind the dialog.
     let (w, pad, borders) = if matches!(sheet, Sheet::Invitation(_)) {
@@ -870,15 +903,23 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
         (area.width.saturating_sub(4).min(94), 3, Borders::ALL)
     };
     let inner = usize::from(w.saturating_sub(2 * pad)).max(1);
+    let (title, lines, hint) = sheet_lines(a, sheet, inner);
     let mut body = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        let active = matches!(sheet, Sheet::Agents) && a.selected == i;
+        let active = matches!(sheet, Sheet::Agents | Sheet::Setup) && a.selected == i;
         let style = if active {
             Style::new().bg(SELECTED).bold()
         } else {
             field_style(sheet, line)
         };
-        let prefix = if active { "› " } else { "" };
+        let prefix = if active {
+            "› "
+        } else if matches!(sheet, Sheet::Setup) && i < 2 || matches!(sheet, Sheet::Agents) && i < 3
+        {
+            "  "
+        } else {
+            ""
+        };
         let mut s = prefix.to_string();
         let mut width = prefix.width();
         for c in clean(line).graphemes(true) {
@@ -937,12 +978,10 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
     } else {
         hint.into()
     };
-    row(
-        f,
-        panel,
-        h.saturating_sub(2),
-        Line::from(format!("   {hint}").fg(BLUE)),
-    );
+    // Keep both edges of the dialog intact, even at the minimum width.
+    let indent = (usize::from(w).saturating_sub(hint.width()) / 2).clamp(1, 3) as u16;
+    let footer = Rect::new(panel.x + indent, panel.y, w - 2 * indent, h);
+    row(f, footer, h.saturating_sub(2), Line::from(hint.fg(BLUE)));
     (skip, !more)
 }
 

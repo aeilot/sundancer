@@ -8,6 +8,7 @@ mod grants;
 mod picker;
 mod reader;
 mod render;
+mod setup;
 mod share;
 mod theme;
 
@@ -133,6 +134,8 @@ enum Sheet {
     Task,
     Invitation(Pairing),
     Agents,
+    Setup,
+    SetupReview(setup::Request),
     Confirm(String, Vec<String>, Work),
     Plan(Box<Plan>, Vec<String>),
 }
@@ -141,7 +144,7 @@ impl Sheet {
     fn requires_full_review(&self) -> bool {
         matches!(
             self,
-            Self::Confirm(..) | Self::Plan(..) | Self::PairRequest(_)
+            Self::Confirm(..) | Self::Plan(..) | Self::PairRequest(_) | Self::SetupReview(_)
         )
     }
 }
@@ -170,6 +173,7 @@ struct Live {
     chat: Option<reader::Chat>,
     direct: Option<direct::Activity>,
     availability: availability::Availability,
+    setup: setup::Setup,
     snapshot: Snapshot,
     agent: usize,
     selected: usize,
@@ -292,6 +296,7 @@ impl Live {
             chat: None,
             direct: None,
             availability: availability::Availability::default(),
+            setup: setup::Setup::detect(),
             snapshot: Snapshot::default(),
             agent,
             selected: 0,
@@ -1046,6 +1051,10 @@ impl Live {
                 });
             }
             "/report" => self.dispatch(Work::Report(self.run_id(args)?))?,
+            "/setup" => {
+                ensure!(args.is_empty(), "use /setup to check local agents");
+                self.open_setup()?;
+            }
             "/agents" => {
                 self.selected = self.agent;
                 self.sheet = Some(Sheet::Agents);
@@ -1249,6 +1258,10 @@ impl Live {
                     self.scroll = 0;
                     self.sheet = Some(Sheet::Fleet(Some(peer.clone())));
                 }
+                (Sheet::SetupReview(_), Esc) => {
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::Setup);
+                }
                 (_, Esc) => {
                     self.scroll = 0;
                 }
@@ -1280,17 +1293,25 @@ impl Live {
                     self.decide_pairing(peer.clone(), matches!(k.code, Char('y' | 'Y')))?;
                     self.refresh()?;
                 }
+                (Sheet::Agents, Char('s' | 'S')) if pressed => self.open_setup()?,
+                (Sheet::Setup, Up | Down) => {
+                    self.selected = 1 - self.selected;
+                    self.scroll = 0;
+                    self.sheet = Some(sheet);
+                }
+                (Sheet::Setup, Char('r' | 'R')) if pressed => self.rescan(),
+                (Sheet::Setup, Enter) if pressed && self.scroll == 0 => self.choose_setup()?,
+                (Sheet::SetupReview(_), Char('y' | 'Y')) if pressed && reviewed => {
+                    if let Sheet::SetupReview(request) = sheet {
+                        self.setup.approved = Some(request);
+                    }
+                }
                 (Sheet::Agents, Up | Down) => {
                     self.selected =
                         (self.selected + if k.code == Up { 2 } else { 1 }) % AGENTS.len();
                     self.sheet = Some(sheet);
                 }
-                (Sheet::Agents, Enter) => {
-                    Runs::open(self.dev.home())?
-                        .select_agent(["auto", "codex", "claude"][self.selected])?;
-                    self.agent = self.selected;
-                    self.note(format!("Pilot   ·   {}", AGENTS[self.agent]));
-                }
+                (Sheet::Agents, Enter) => self.select_agent(self.selected)?,
                 (Sheet::Invitation(pair), Char('c' | 'C'))
                     if pressed && self.task.is_none() && !pair.expired() =>
                 {
@@ -1397,6 +1418,28 @@ pub fn run() -> Result<()> {
         let mut refresh = Instant::now();
         let mut dirty = true;
         loop {
+            if let Some(request) = app.setup.approved.take() {
+                execute!(
+                    io::stdout(),
+                    event::DisableBracketedPaste,
+                    crossterm::cursor::Show
+                )?;
+                ratatui::try_restore()?;
+                println!("\nSundancer will resume when the command exits.");
+                app.finish_setup(request);
+                crossterm::terminal::enable_raw_mode()?;
+                execute!(
+                    io::stdout(),
+                    crossterm::terminal::EnterAlternateScreen,
+                    event::EnableBracketedPaste
+                )?;
+                // A fresh buffer repaints everything after the handoff, even
+                // in a PTY that cannot answer a cursor-position query.
+                terminal =
+                    ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
+                dirty = true;
+            }
+            dirty |= app.setup.poll();
             let now = Instant::now();
             if app.exit_at.is_some_and(|t| t <= now) {
                 app.exit_at = None;
@@ -1445,7 +1488,7 @@ pub fn run() -> Result<()> {
             if let Some(t) = app.exit_at {
                 timeout = timeout.min(t.saturating_duration_since(now));
             }
-            if app.task.is_some() {
+            if app.task.is_some() || app.setup.checking() {
                 timeout = timeout.min(Duration::from_millis(80));
             }
             if !event::poll(timeout)? {

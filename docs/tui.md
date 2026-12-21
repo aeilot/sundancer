@@ -2,6 +2,17 @@
 
 运行 `sundancer` 打开真实工作空间。终端与 MCP 客户端可以使用相同的 `SUNDANCER_HOME`，共享设备身份、授权和任务记录。`/task` 用于运行一个程序，`/run` 用于批量实验。两条命令都无需模型。默认输入模式为 `New plan`，发送目标前会先确认是否调用 Pilot。
 
+## 设置本机 Agent（开发版）
+
+此功能在 v1.2.0 标签之后加入。启动时，欢迎页会显示是否在本机 `PATH` 中找到了 Codex 和 Claude Code。此时只查看可执行文件，不启动任何模型工具。配对、运行已授权的任务和读取结果都可以跳过设置。
+
+1. 输入 `/setup`，或在 `/agents` 中按 **S**。Sundancer 会检查标准 CLI 的版本和登录状态，不发送测试问题，不显示邮箱或账号信息。
+2. 用 **↑↓** 选择工具。缺少工具时，按 **Enter** 查看安装命令和可执行文件路径。Mac 优先使用 Homebrew，其他情况使用 npm 全局安装。两者都没有时，可按官方说明自行安装 [Codex](https://developers.openai.com/codex/cli/) 或 [Claude Code](https://code.claude.com/docs/en/setup)。
+3. 读完预览后按 **Y** 执行，按 **Esc** 取消。安装和登录分开确认。登录时只在官方 CLI 或浏览器中操作。
+4. 按 **R** 重新检查。选中已登录的工具，按 **Enter** 保存为默认 Agent。要恢复自动选择，在 `/agents` 选择 **Auto**。登录状态和剩余额度是两件事，额度记录在 `/usage` 中查看。
+
+如果安装后需要修改 `PATH`，请在新 Shell 中重新打开 Sundancer。设置了 `SUNDANCER_CODEX_BIN` 或 `SUNDANCER_CLAUDE_BIN` 时，Sundancer 只检查自定义程序是否存在，不调用它来检查登录，也不会替换它。
+
 ## 对话与任务
 
 从 **v1.2.0** 开始，分析结果留在主屏。[从 v1.1 升级](distribution.md#upgrade-from-11)后，用原来的 `SUNDANCER_HOME` 启动 `sundancer`，即可回看旧回答。
@@ -157,6 +168,7 @@ v1.2.0 会自动查找局域网地址。要查看附近节点，可在 Shell 中
 | `/report` | 根据收据重新核验文件，查看完整组的相对吞吐量、均值和缺口 |
 | `/save quick`、`/workflows` | 保存当前矩阵、列出本机模板 |
 | `/run quick x2 --grant gpu-v2` | 覆盖本次重复次数并选择各执行端已有的新授权，保留模板 |
+| `/setup`（开发版） | 检查本机 CLI，分别确认安装和登录 |
 | `/agents` | 选择 Auto、Codex 或 Claude Code。默认仅考虑本机 CLI |
 | `/usage`、`/refresh` | 查看已记录的 Token 与额度，显式读取 Codex 的最新窗口 |
 | `@codex @arch/claude @mission-ffn 比较两个批次并收集 benchmark.json` | 根据额度从候选中选择规划者。异机规划需要 `agent allow --scope plan`，返回矩阵后再次确认 |

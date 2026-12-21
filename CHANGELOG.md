@@ -4,6 +4,8 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+- The terminal now finds local Codex and Claude Code executables at startup. Open `/setup` to check sign-in status, review an installation or login, and select a default agent. Each command needs a separate confirmation.
+
 ## [1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0)
 
 See the [terminal guide](docs/quick-start.md#read-a-conversation) and [upgrade steps for 1.1](docs/distribution.md#upgrade-from-11). The workspace database schemas are unchanged.

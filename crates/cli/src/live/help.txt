@@ -1,6 +1,8 @@
 ↓ or Enter on an empty line   Choose an action
 Tab   Toggle Mission Control   ·   Shift+Tab   Change message mode for this run
 /theme   Choose dark, light or monochrome for this session
+/setup   Check local Codex and Claude Code   ·   Review installation or sign-in
+/agents   Choose a master agent   ·   S opens local setup
 PgUp/PgDn   Read older or newer messages   ·   Home/End   Jump when the line is empty
 /runs   ↑↓ Choose   ·   Enter Open   ·   H Read history without switching
 /history   Read full local answers and notes   ·   /usage   See reported tokens and quotas
