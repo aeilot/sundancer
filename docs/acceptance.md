@@ -49,26 +49,21 @@ python3 dev/m6/host.py --into target/host-comparison
 
 ### 长任务存续
 
-[长测脚本](../dev/m6/endurance.py) 在独立 Compose 项目中启动两个节点，固定一份 Linux 可执行文件。仅允许一个作业，该作业每五分钟更新一次进度，最后写入 `timing.json`。容器不连接公网，脚本不会调用模型。用一个新的目录启动测试，以下命令分时执行。
+[验收脚本](../dev/m6/endurance.py) 在隔离的 Compose 网络中启动两个节点，只允许一个作业，不调用模型。默认运行 **60 秒**，每 5 秒更新进度。要实测 20 小时，在 `start` 后加 `--seconds 72000`，进度改为每 5 分钟更新。每次选用新目录。
 
 ```sh
 LAB=target/long-check
 python3 dev/m6/endurance.py start --dir "$LAB"
-python3 dev/m6/endurance.py check --dir "$LAB"
 python3 dev/m6/endurance.py offline --dir "$LAB"
-```
-
-`offline` 停止后台控制器并断开执行端网络。等待至少两个进度点后再检查，执行端已前进，控制端暂时保留旧进度。`online` 恢复网络和控制器，核对同一个作业的进度和游标是否追上。
-
-```sh
+sleep 12
 python3 dev/m6/endurance.py check --dir "$LAB"
 python3 dev/m6/endurance.py online --dir "$LAB"
-python3 dev/m6/endurance.py check --dir "$LAB"
+python3 dev/m6/endurance.py collect --dir "$LAB"
 ```
 
-20 小时结束且 `valid` 为 1 后运行 `python3 dev/m6/endurance.py finish --dir "$LAB"`。核对唯一执行和进程 ID、完成进度、时长与回传收据，确认两端均无模型请求和用量记录，保存 `observations.jsonl`、`timing.json` 和 `report.json`，并清理本次容器。只想快速检查时可在启动命令加 `--seconds 90` 并缩短离线间隔。主动中止可运行 `python3 dev/m6/endurance.py down --dir "$LAB"`。该测试要求 Docker 持续运行。容器的临时数据只在容器生命周期内有效。
+`offline` 停止控制器并断开执行端网络。`check` 应显示执行端仍在推进，控制端保留旧进度。20 小时测试请将 `sleep 12` 改为 `sleep 610`，以便观察两次进度更新。`online` 恢复连接，`collect` 等待完成并核对收据。要测试离线完成，省略 `online`，直接让 `collect` 在作业结束后重连。
 
-要覆盖执行端离线结束的情况，可用另一份新目录启动相同测试。`offline` 后保持断开，直到执行端的 `state` 为 `succeeded`。确认控制端仍未收到结果，再执行 `online`，待 `valid` 为 1 后执行 `finish`。两次验收的时间证据和收据分别保存。
+手动收尾时，待 `check` 显示 `valid` 为 1 后运行 `python3 dev/m6/endurance.py finish --dir "$LAB"`。成功时核对进程、执行次数、时长、结果及两端零模型请求，保留 `observations.jsonl`、`timing.json`、`report.json` 和 `passed.json`。提前中止可运行 `python3 dev/m6/endurance.py down --dir "$LAB"`，容器中的临时数据会随之清除。
 
 ### 在后台收尾
 

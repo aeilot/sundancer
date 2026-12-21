@@ -17,7 +17,7 @@
 | M5 按需推理 | 本机草稿、跨设备规划和结果分析、按授权交接、额度窗口、Token 记账、Workflow 与 MCP | [本机回放](../crates/cli/tests/pilot.rs) 与[异机回放](../crates/cli/tests/agent.rs) 走真实进程和 QUIC。实验不重启，脚本复跑不调用模型。[安装版 CLI](../dev/m6/cli.py) 通过本地固定回复验证草稿、分项用量、额度拒绝和切换。真实 Codex App Server 在本机返回了可用窗口与重置时间，重复查询命中缓存 |
 | M6 用户流程 | [默认终端](tui.md)、确认后脱离终端运行、每设备完整比较或分摊、按收据核对报告 | [首次启动](../dev/m6/first_run.py) 从空白容器按[英文指南](quick-start.md)完成两轮共 24 个样本，模型请求为零。[伪终端](../dev/m6/terminal.py) 覆盖配对、私网地址切换、拒绝计划、退出再打开、复用、跨 Mission 暂停恢复和交接。一次本地 CLI 回放生成脚本，审阅授权后两轮共四次执行未再次调用模型。Compose 运行 2 × 10 × 5 个 CPU 样本。[原生 Mac 与 Linux 容器](../dev/m6/host.py)再运行 100 个 CPU 样本，核对快照复用、原始文件和不同平台的结果。Apple M4 独立完成 10 × 5 个 Metal 样本 |
 
-离线、重连和长时间等待由程序处理。20 小时边界使用[虚拟时钟](../crates/runtime/src/matrix.rs)验证，覆盖重复恢复和零模型调用。真实进程重启、事件游标、撤销、预算、结果缺失和篡改由[实验测试](../crates/cli/tests/experiment.rs)覆盖。[隔离网络实时时长测试](acceptance.md#长任务存续)涵盖中途重连和离线结束两种情况。每次单独检查[后台回收](acceptance.md#在后台收尾)生成的 `passed.json`，尚未完整回收的作业不计作通过。
+离线、重连和长时间等待由程序处理。20 小时边界使用[虚拟时钟](../crates/runtime/src/matrix.rs)验证，覆盖重复恢复和零模型调用。真实进程重启、事件游标、撤销、预算、结果缺失和篡改由[实验测试](../crates/cli/tests/experiment.rs)覆盖。[隔离网络存续测试](acceptance.md#长任务存续)默认运行 60 秒。中途断线重连的 60 秒用例和离线结束的 24 秒用例都只执行一次，两个节点的模型请求均为零。[后台回收](acceptance.md#在后台收尾)通过后写入 `passed.json`。两组 20 小时实测已提前停止，未计作通过。
 
 ## 待实机复验
 

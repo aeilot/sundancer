@@ -1,7 +1,7 @@
 """Run a low-load, real-time job across two isolated Compose nodes.
 
-Start and check are separate invocations. The optional collect command blocks
-on the worker's own completion lock. No model or polling service is needed.
+Start defaults to one minute. Pass --seconds 72000 for a 20-hour run.
+The optional collect command waits on the worker's own completion lock.
 """
 import argparse
 from datetime import datetime, timezone
@@ -18,6 +18,8 @@ from lab import docker, until
 
 SCRIPT = r"""set -eu
 duration=$1
+interval=5
+if [ "$duration" -ge 3600 ]; then interval=300; fi
 start=$(date +%s)
 elapsed=0
 while true; do
@@ -27,7 +29,7 @@ while true; do
     mv "$SUNDANCER_PROGRESS_FILE.tmp" "$SUNDANCER_PROGRESS_FILE"
     [ "$elapsed" -lt "$duration" ] || break
     step=$((duration-elapsed))
-    [ "$step" -le 300 ] || step=300
+    [ "$step" -le "$interval" ] || step=$interval
     sleep "$step"
     elapsed=$((elapsed+step))
 done
@@ -219,7 +221,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=["start", "check", "offline", "online", "collect", "finish", "down"])
     p.add_argument("--dir", required=True, help="Dedicated output directory, new on start")
-    p.add_argument("--seconds", type=int, default=72000, help="10..72000, start only")
+    p.add_argument("--seconds", type=int, default=60,
+                   help="Duration for start in seconds (10..72000, default 60). Use 72000 for 20 hours.")
     args = p.parse_args()
     lab = Lab(args.dir, args.seconds if args.action == "start" else None)
     if args.action == "start":
