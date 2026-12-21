@@ -1,0 +1,23 @@
+name: Documentation issue
+description: Point out an incorrect command, missing step or unclear explanation.
+labels: ["documentation"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page and section
+      description: Link to a public page or give the path and heading. For an archive, include its version.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What was unclear or did not work?
+      description: Share the instruction and the result you saw. Remove private data first.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: Mention any setup or command that worked for you.

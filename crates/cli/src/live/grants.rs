@@ -30,7 +30,7 @@ pub(super) fn preview(dev: &Device, fleet: &Fleet, args: &str) -> Result<GrantPr
     Ledger::open(dev.home())?.preview_grant(dev, new)
 }
 
-fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
+pub(super) fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
     let mut lines = vec![
         format!(
             "Mission {}   ·   grant {}   ·   pool {}",

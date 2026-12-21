@@ -2,6 +2,9 @@
 name = "sundancer-strata"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Content-addressed snapshots and local input materialization for Sundancer"
 publish = false
 
 [dependencies]

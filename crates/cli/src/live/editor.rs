@@ -3,9 +3,42 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 
 const COMMANDS: &[(&str, &str, bool)] = &[
     ("run", "Plan an experiment or rerun a workflow", true),
+    (
+        "start",
+        "Review a first CPU experiment with no model calls",
+        false,
+    ),
+    (
+        "doctor",
+        "Check device connections and available interpreters",
+        false,
+    ),
+    (
+        "design",
+        "Draft a script and matrix for selected devices",
+        true,
+    ),
+    ("send", "Share an existing script or draft for review", true),
+    ("inbox", "Pending script requests for this device", false),
+    (
+        "review",
+        "Read a request and choose local permissions",
+        false,
+    ),
+    ("decline", "Decline a pending script request", false),
+    ("sent", "View recent deliveries", false),
+    ("launch", "Resume a delivery and check approvals", true),
     ("control", "Toggle Mission Control", false),
     ("runs", "Recent experiments", false),
     ("watch", "Switch to a run or @mission", true),
+    ("status", "Read progress without inference", false),
+    ("history", "Reopen this conversation", false),
+    ("note", "Save a private note on the current run", true),
+    (
+        "followup",
+        "Review the last answer and ask a different agent",
+        true,
+    ),
     ("report", "Verify results and compare measurements", false),
     ("pause", "Hold new samples", false),
     ("resume", "Continue this experiment", false),
@@ -84,6 +117,30 @@ impl Editor {
     pub fn open(&self) -> bool {
         self.mention.is_some() || self.menu.is_some()
     }
+    /// A complete trailing target should behave like the same pasted command.
+    /// Partial matches and Tab still select a suggestion for further editing.
+    pub fn target_ready(&self) -> bool {
+        let Some(start) = self.mention else {
+            return false;
+        };
+        let target = &self.text[start + 1..];
+        !target.is_empty()
+            && matches!(
+                self.text.split_whitespace().next(),
+                Some("/start" | "/doctor" | "/run" | "/watch" | "/history" | "/status")
+            )
+            && self
+                .options()
+                .get(self.selected)
+                .is_none_or(|row| row.name == target)
+    }
+
+    fn submit(&mut self) -> Edit {
+        let line = std::mem::take(&mut self.text);
+        self.clear();
+        Edit::Submit(line.trim().to_owned())
+    }
+
     pub fn options(&self) -> Vec<OptionRow> {
         if let Some(query) = self.menu.as_ref() {
             let mut matches: Vec<_> = COMMANDS
@@ -114,6 +171,7 @@ impl Editor {
                 !r.name.contains('/')
                     || !self.text.starts_with('/')
                     || self.text.starts_with("/analyze ")
+                    || self.text.starts_with("/followup ")
             })
             .filter(|r| {
                 r.name.to_lowercase().contains(&filter) || r.detail.to_lowercase().contains(&filter)
@@ -183,6 +241,7 @@ impl Editor {
                     self.selected =
                         (self.selected + if key.code == Down { 1 } else { count - 1 }) % count;
                 }
+                Enter if self.target_ready() => return self.submit(),
                 Tab | Enter => {
                     let opts = self.options();
                     let Some(row) = opts.get(self.selected) else {
@@ -268,11 +327,7 @@ impl Editor {
                 self.text.push('@');
             }
             Char(c) if !c.is_control() && self.text.len() < 16384 => self.text.push(c),
-            Enter if !self.text.trim().is_empty() => {
-                let line = std::mem::take(&mut self.text);
-                self.clear();
-                return Edit::Submit(line.trim().to_owned());
-            }
+            Enter if !self.text.trim().is_empty() => return self.submit(),
             _ => {}
         }
         Edit::None

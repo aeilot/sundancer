@@ -1,0 +1,30 @@
+name: Feature request
+description: Describe a workflow Sundancer cannot support yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A concrete experiment and the result you need are more useful than an implementation proposal.
+        Keep private scripts, machine identifiers and account details out of this issue.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the devices involved, where the work should run and how you would use the result.
+    validations:
+      required: true
+  - type: textarea
+    id: limitation
+    attributes:
+      label: Where does the current workflow fall short?
+      description: Include any workaround you use today.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would count as success?
+      description: Note what should happen when a device disconnects and whether the change would need new permissions or model calls.
+    validations:
+      required: true

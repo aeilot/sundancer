@@ -2,6 +2,9 @@
 name = "sundancer-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Terminal UI and command-line tools for running experiments across macOS and Linux"
 publish = false
 
 [[bin]]

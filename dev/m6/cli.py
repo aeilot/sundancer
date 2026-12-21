@@ -160,6 +160,49 @@ def run(server, home):
     print("Five CLI launches. Four usage records. No job, grant or live model call.")
 
 
+def design(server, root):
+    """Exercise installed CLIs with the v1 script-and-matrix schema."""
+    env = environment(root / "design", server.server_port)
+    server.calls, server.saw_raw = [], []
+    server.answer = dict(language="sh", summary=ANSWER["summary"], source=ANSWER["source"],
+                         params=PLAN["params"], repeats=1, outputs=ANSWER["outputs"])
+    with node(env), Terminal(env) as ui:
+        for candidates, result in (("@codex", "codex"), ("@claude", "claude"), ("@codex @claude", "claude")):
+            server.refuse = " " in candidates
+            prompt = f"{candidates} @local @mission-fixture Write n to value.txt for inputs 1 and 2"
+            if server.refuse:
+                ui.send("/design " + prompt + "\r")
+                ui.expect("Design an experiment?")
+            else:
+                # An ordinary goal with no existing grants can propose a new script.
+                ui.send(prompt + "\r")
+                ui.expect("Ask Pilot for a plan?")
+            ui.send("y")
+            ui.expect("Review experiment", 35)
+            ui.expect("Drafted by " + result)
+            ui.expect("2 samples per device")
+            ui.expect("Shell fixture")
+            assert not json.loads(checked(env, "grant", "list"))
+            if not server.refuse:
+                ui.close_sheet()
+        assert server.calls == ["codex", "claude", "codex", "claude"], server.calls
+        ui.send("\x1b[F")
+        ui.expect("End of source")
+        ui.send("y")
+        ui.expect("Review plan")
+        assert len(json.loads(checked(env, "grant", "list"))) == 1
+        assert not json.loads(checked(env, "job", "list", "--json"))
+        ui.send("y")
+        ui.expect("Complete", 25)
+        ui.send("/report\r")
+        ui.expect("2 / 2 verified")
+        ui.exit_twice()
+    usage = json.loads(checked(env, "quota", "show"))
+    assert usage["requests"] == dict(attempts=4, reported=3, unreported=1, unresolved=0)
+    assert len(server.calls) == 4 and not any(server.saw_raw)
+    print("PASS  Installed CLIs designed a v1 grid, handed off once, then ran two verified jobs.")
+
+
 def pair(server, root):
     """A Codex plan on one identity, followed by delegated Claude analysis on the other."""
     server.calls, server.saw_raw = [], []
@@ -227,5 +270,6 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(prefix="sundancer-cli-") as directory:
                 run(server, Path(directory))
                 pair(server, Path(directory))
+                design(server, Path(directory))
         finally:
             server.shutdown()

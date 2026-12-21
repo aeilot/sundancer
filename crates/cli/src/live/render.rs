@@ -12,7 +12,13 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 type Row = Line<'static>;
 fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if sundancer_runtime::review::printable(c) {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect()
 }
 fn dim(s: &str) -> Row {
@@ -39,6 +45,26 @@ fn meter(n: usize, max: usize, w: usize) -> Row {
 fn conversation(a: &Live, width: u16) -> Vec<Row> {
     let mut lines = Vec::new();
     let s = &a.snapshot;
+    if let Some(pending) = s.inbox.first() {
+        lines.push(Line::from(vec![
+            format!("{} script request(s)   ", s.inbox.len())
+                .fg(SUN)
+                .bold(),
+            format!(
+                "@{}   ·   {}   ",
+                a.fleet.label(&pending.peer),
+                pending.mission
+            )
+            .fg(BLUE),
+            if s.inbox.len() == 1 {
+                "/review"
+            } else {
+                "/inbox"
+            }
+            .fg(MINT),
+        ]));
+        lines.push(Line::default());
+    }
     if let Some(run) = &s.summary {
         let (state, tint) = if run.pending == 0 {
             if run.complete() {
@@ -74,6 +100,41 @@ fn conversation(a: &Live, width: u16) -> Vec<Row> {
             "{} attempts   {} retried   {} failed   {} blocked",
             run.attempts, run.retried, run.failed, run.blocked
         )));
+        if let Some(stage) = &run.retest {
+            let label = if stage.winners.is_empty() {
+                "Initial sweep"
+            } else {
+                "Retest"
+            };
+            lines.push(dim(&format!(
+                "{label}   ·   top {} on @{}   ·   {} repeats each",
+                stage.rule.top,
+                a.fleet.label(&stage.baseline),
+                stage.rule.repeats
+            )));
+        }
+        if let Some(queue) = &run.offline
+            && run.pending > 0
+        {
+            if queue.ready {
+                lines.push(Line::from(
+                    "All samples received   ·   keep workers awake".fg(MINT),
+                ));
+            } else if run
+                .retest
+                .as_ref()
+                .is_some_and(|s| s.winners.is_empty() && queue.received == s.initial)
+            {
+                lines.push(dim(
+                    "First stage received   ·   reconnect for selection and retest",
+                ));
+            } else {
+                lines.push(dim(&format!(
+                    "Offline queue   {}/{} received   ·   stay connected",
+                    queue.received, run.tasks
+                )));
+            }
+        }
         lines.push(Line::default());
         if run.devices.len() > 1 {
             let allocation = if run.devices[0].assigned.is_some() {
@@ -155,6 +216,14 @@ fn conversation(a: &Live, width: u16) -> Vec<Row> {
         } else if s.paused || state == "Controller stopped" {
             lines.push(dim("Use /resume to schedule the remaining samples."));
         }
+        if let Some(prior) = &s.last {
+            lines.push(Line::default());
+            lines.push(Line::from(
+                "Last exchange   ·   /history   ·   /followup".fg(BLUE),
+            ));
+            lines.push(dim(&prior.question.chars().take(96).collect::<String>()));
+            lines.push(text(&prior.summary.chars().take(160).collect::<String>()));
+        }
     } else {
         lines.push(Line::from("What would you like to run?".bold()));
         lines.push(Line::default());
@@ -163,22 +232,23 @@ fn conversation(a: &Live, width: u16) -> Vec<Row> {
                 "Pair another device with /pair or paste an invitation with /join.",
             ));
             lines.push(dim(
-                "A paired device runs only the scripts you approve there.",
+                "To try this device alone, enter /node then /start @local.",
             ));
         } else {
             lines.push(text(
-                "Check available scripts with /grants, then start with /run.",
+                "Try /start for a CPU comparison. Check device connections with /doctor.",
             ));
         }
         lines.push(Line::default());
         lines.push(Line::from(vec![
-            "/run ".fg(BLUE),
-            "compare mib=1..10 x5 --each --expect benchmark.json".fg(DIM),
+            "/start ".fg(BLUE),
+            "   Compare devices with the included script".fg(DIM),
         ]));
-        lines.push(dim("Example   ·   10 inputs, 5 repeats per device"));
+        lines.push(dim("3 inputs, 2 repeats per device   ·   0 model calls"));
         lines.push(Line::default());
+        lines.push(text("/design   Draft an experiment from a goal"));
+        lines.push(text("/send     Share an existing script for review"));
         lines.push(dim("Plain text asks Pilot for a plan after confirmation."));
-        lines.push(dim("Script runs and monitoring use no model tokens."));
     }
     if !s.pending.is_empty() {
         lines.push(Line::from(
@@ -375,6 +445,13 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
         format!("Results   {}", plan.settings.into.display()),
     ];
     lines.splice(3..3, warnings.iter().cloned());
+    if let Some(rule) = spec.retest {
+        let baseline = a.fleet.label(&spec.targets[0].device);
+        lines.insert(2, format!(
+            "Rank by mean throughput on @{baseline}. Retest the top {} combinations {} times per device.",
+            rule.top, rule.repeats
+        ));
+    }
     for (name, values) in &spec.params {
         lines.push(format!("{name}   {}", values.join(", ")));
     }
@@ -417,10 +494,14 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
     lines.push(format!(
         "Parallel limit   {} total   ·   {} per device",
         plan.settings.concurrency,
-        plan.settings
-            .per_device
-            .unwrap_or(plan.settings.concurrency)
+        plan.settings.worker_limit(spec)
     ));
+    if plan.settings.offline {
+        lines.push(
+            "Offline queue   ·   wait for all workers to acknowledge before disconnecting.".into(),
+        );
+        lines.push("Pause holds new submissions only. Accepted work continues. Retries and collection need the controller.".into());
+    }
     if spec.each_target && spec.targets.len() > 1 {
         lines.push(format!(
             "Comparison baseline   @{}",
@@ -433,7 +514,7 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
     lines
 }
 
-fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> u16 {
+fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (u16, bool) {
     let (title, lines, hint) = sheet_lines(a, sheet);
     let w = area.width.saturating_sub(4).min(94);
     let inner = usize::from(w.saturating_sub(6)).max(1);
@@ -481,7 +562,9 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> u16 {
     let skip = usize::from(a.scroll).min(body.len().saturating_sub(r.height as usize));
     let more = body.len() > skip + r.height as usize;
     f.render_widget(Paragraph::new(body).scroll((skip as u16, 0)), r);
-    let hint = if more {
+    let hint = if more && sheet.requires_full_review() {
+        "Read to end   ↓ / PgDn / End    Esc Cancel".into()
+    } else if more {
         format!("{hint}   ↓")
     } else {
         hint.into()
@@ -492,11 +575,12 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> u16 {
         h.saturating_sub(2),
         Line::from(format!("   {hint}").fg(BLUE)),
     );
-    skip as u16
+    (skip as u16, !more)
 }
 
 pub(super) fn draw(f: &mut Frame, a: &mut Live) {
     let area = f.area();
+    a.review_end_visible = false;
     if area.width < 40 || area.height < 14 {
         f.render_widget(
             Paragraph::new(if a.exit_at.is_some() {
@@ -585,6 +669,8 @@ pub(super) fn draw(f: &mut Frame, a: &mut Live) {
     };
     let label = if a.exit_at.is_some() {
         "Press Ctrl+C again to exit"
+    } else if draft.target_ready() {
+        "Enter Submit   Tab Complete   Esc Close"
     } else if draft.open() {
         "↑↓ Select   Enter/Tab   Esc Close"
     } else if r.width < 66 {
@@ -613,7 +699,7 @@ pub(super) fn draw(f: &mut Frame, a: &mut Live) {
         );
     }
     if let Some(sheet) = &a.sheet {
-        a.scroll = modal(f, area, a, sheet);
+        (a.scroll, a.review_end_visible) = modal(f, area, a, sheet);
     } else {
         f.set_cursor_position((r.x + 2 + width as u16, footer + 1));
     }

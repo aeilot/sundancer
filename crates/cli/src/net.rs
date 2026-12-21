@@ -27,6 +27,17 @@ pub enum Network {
     /// Approve what a paired device may run here. Nothing runs without a grant.
     #[command(subcommand)]
     Grant(GrantCmd),
+    /// Read or decide an incoming script request on this device.
+    #[command(subcommand)]
+    Review(crate::reviews::Command),
+    /// Check workers and interpreters without launching a script or model.
+    Doctor {
+        /// Limit the check to this full device ID. By default check the whole fleet.
+        #[arg(long)]
+        device: Option<EndpointId>,
+        #[arg(long)]
+        no_mdns: bool,
+    },
     /// Contact a paired device using its full EndpointId.
     Remote(Remote),
     /// Pin inputs by content; record large data in place.
@@ -53,6 +64,13 @@ pub enum Network {
     },
     /// List recent local script drafts without calling a model.
     Drafts,
+    /// Show the conversation saved locally for a run, without calling an agent.
+    History {
+        run: String,
+        /// Include the other runs in the same mission.
+        #[arg(long)]
+        mission: bool,
+    },
     /// Ask an agent about a run's results; hand over to another on quota exhaustion.
     Analyze {
         /// The matrix run to analyse.
@@ -60,6 +78,9 @@ pub enum Network {
         run: String,
         #[arg(long)]
         question: String,
+        /// Also send this run's last question and summary to the selected CLIs.
+        #[arg(long)]
+        follow_up: bool,
         /// Local codex or claude, or claude@ENDPOINT / codex@ENDPOINT for
         /// aggregate-only analysis on an explicitly authorized device. Repeatable.
         #[arg(long = "agent", default_values_t = ["claude".to_owned(), "codex".to_owned()])]
@@ -177,12 +198,17 @@ pub enum WorkflowCmd {
         /// Also save these overrides as the workflow's new defaults.
         #[arg(long)]
         keep: bool,
+        #[command(flatten)]
+        rule: Retest,
         #[arg(long = "route", value_parser = parse_route)]
         routes: Vec<(String, String)>,
         #[arg(long, default_value_t = 4)]
         concurrency: usize,
         #[arg(long)]
         per_device: Option<usize>,
+        /// Preload an independent queue on each worker.
+        #[arg(long)]
+        offline: bool,
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
         priority: i64,
         #[arg(long)]
@@ -304,7 +330,7 @@ pub enum SnapshotCmd {
 #[derive(Subcommand)]
 pub enum MatrixCmd {
     /// Run, or resume, a matrix until every sample is valid or needs a decision.
-    Run(MatrixArgs),
+    Run(Box<MatrixArgs>),
     /// Show the progress and current device observations without network calls.
     Status { id: String },
     /// Hold new admissions. Already started work and transfers continue.
@@ -323,7 +349,28 @@ pub enum MatrixCmd {
 }
 
 #[derive(Args, Debug)]
+pub(crate) struct Retest {
+    /// Rank this many parameter combinations by mean throughput on the first target.
+    #[arg(long, requires = "retest")]
+    top: Option<usize>,
+    /// Repetitions of each winner on every target, after verifying the first sweep.
+    #[arg(long, requires = "top")]
+    retest: Option<u32>,
+}
+
+impl Retest {
+    pub(crate) fn rule(&self) -> Option<sundancer_runtime::refine::Rule> {
+        Some(sundancer_runtime::refine::Rule {
+            top: self.top?,
+            repeats: self.retest?,
+        })
+    }
+}
+
+#[derive(Args, Debug)]
 pub struct MatrixArgs {
+    #[command(flatten)]
+    rule: Retest,
     /// Stable run id. Running it again resumes; nothing valid is rerun.
     #[arg(long = "id")]
     run: String,
@@ -356,6 +403,9 @@ pub struct MatrixArgs {
     /// Attempts in flight per device.
     #[arg(long)]
     per_device: Option<usize>,
+    /// Preload the complete run. Workers enforce their share of concurrency.
+    #[arg(long)]
+    offline: bool,
     /// Priority of submitted attempts on the workers.
     #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
     priority: i64,
@@ -376,6 +426,7 @@ pub struct MatrixArgs {
 impl MatrixArgs {
     pub fn parts(self) -> (matrix::Spec, matrix::Settings) {
         let Self {
+            rule,
             run,
             mission,
             params,
@@ -387,6 +438,7 @@ impl MatrixArgs {
             routes,
             concurrency,
             per_device,
+            offline,
             priority,
             into,
             no_mdns,
@@ -394,6 +446,7 @@ impl MatrixArgs {
         } = self;
         (
             matrix::Spec {
+                retest: rule.rule(),
                 run,
                 mission,
                 params,
@@ -411,6 +464,7 @@ impl MatrixArgs {
                 priority,
                 routes: routes.into_iter().collect(),
                 per_device,
+                offline,
                 no_mdns,
                 into,
                 poll: Duration::from_millis(250),
@@ -680,16 +734,19 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             slots,
         }) => {
             let listener = Listener::bind(&dev, bind, !no_mdns).await?;
-            println!(
-                "{}",
-                json!({"endpoint":dev.id().to_string(),"addresses":listener.addresses,"mdns":listener.mdns})
-            );
-            io::stdout().flush()?;
             let launch: sundancer_runtime::Launch = Arc::new(crate::jobs::start_with_env);
             let options = sundancer_runtime::Options {
                 slots: slots.into_iter().collect(),
             };
-            return sundancer_runtime::serve(dev, listener, launch, options).await;
+            return sundancer_runtime::serve(dev, listener, launch, options, |dev, listener| {
+                let mut out = io::stdout().lock();
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"endpoint":dev.id().to_string(),"addresses":listener.addresses,"mdns":listener.mdns})
+                )?;
+                Ok(out.flush()?)
+            }).await;
         }
         Network::Node(Node::Discover { seconds }) => {
             json!(sundancer_beacon::discover(&dev, Duration::from_secs(seconds)).await?)
@@ -728,6 +785,10 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         },
         Network::Grant(cmd) => grant(&dev, cmd)?,
+        Network::Review(cmd) => cmd.execute(&dev)?,
+        Network::Doctor { device, no_mdns } => {
+            crate::reviews::doctor(&dev, device, no_mdns).await?
+        }
         Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Mcp => return crate::mcp::serve(&dev).await,
         Network::Agent(cmd) => {
@@ -774,9 +835,11 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             json!(sundancer_runtime::draft::create(&dev, &language, goal, agents).await?)
         }
         Network::Drafts => json!(sundancer_runtime::draft::list(dev.home())?),
+        Network::History { run, mission } => json!(Runs::open(dev.home())?.history(&run, mission)?),
         Network::Analyze {
             run,
             question,
+            follow_up,
             agents,
             results,
             timeout,
@@ -788,7 +851,13 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                 results,
                 timeout: Duration::from_secs(timeout),
             };
-            sundancer_runtime::analysis::analyze(dev.home(), &dev.id().to_string(), req).await?
+            let prior = if follow_up {
+                Some(Runs::open(dev.home())?.excerpt(&req.run)?)
+            } else {
+                None
+            };
+            sundancer_runtime::analysis::analyze_with(dev.home(), &dev.id().to_string(), req, prior)
+                .await?
         }
         Network::Quota(QuotaCmd::Refresh) => {
             sundancer_runtime::pilot::limits::refresh(dev.home(), &dev.id().to_string()).await?
@@ -856,6 +925,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                 WorkflowCmd::List => json!(workflow::list(dev.home())?),
                 WorkflowCmd::Show { name } => json!(workflow::get(dev.home(), &name)?),
                 WorkflowCmd::Run {
+                    rule,
                     name,
                     run,
                     into,
@@ -867,10 +937,12 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     routes,
                     concurrency,
                     per_device,
+                    offline,
                     priority,
                     no_mdns,
                 } => {
                     let o = workflow::Overrides {
+                        retest: rule.rule(),
                         repeats,
                         max_attempts,
                         grant,
@@ -882,6 +954,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                         priority,
                         routes: routes.into_iter().collect(),
                         per_device,
+                        offline,
                         no_mdns,
                         into,
                         poll: Duration::from_millis(250),
@@ -1046,6 +1119,7 @@ async fn remote(session: &Session, action: Command) -> Result<Value> {
                 grant_id: grant,
                 args,
                 priority,
+                queue: None,
             };
             client::submit(session, &req).await?
         }

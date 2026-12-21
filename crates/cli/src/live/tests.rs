@@ -21,6 +21,31 @@ fn row(b: &ratatui::buffer::Buffer, y: u16) -> String {
 }
 
 #[test]
+fn typing_during_passive_review_never_confirms_or_interrupts_a_command() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let (tx, rx) = mpsc::channel();
+    app.waiting = Some(("p-0".into(), Instant::now()));
+    app.task = Some(rx);
+    tx.send(Ok(Answer::Page("stale".into(), vec![]))).unwrap();
+    type_text(&mut app, "/help");
+    assert!(!app.poll()?);
+    assert!(app.sheet.is_none());
+    key(&mut app, Enter);
+    assert!(app.waiting.is_none() && app.task.is_none());
+    assert!(!app.poll()?);
+    assert!(matches!(&app.sheet, Some(Sheet::Page(title,_)) if title != "stale"));
+    key(&mut app, Esc);
+    let (tx, rx) = mpsc::channel();
+    app.waiting = Some(("p-1".into(), Instant::now()));
+    app.task = Some(rx);
+    key(&mut app, Esc);
+    assert!(tx.send(Ok(Answer::Page("stale".into(), vec![]))).is_err());
+    assert!(app.waiting.is_none() && app.task.is_none() && app.sheet.is_none());
+    Ok(())
+}
+
+#[test]
 fn live_popups_anchor_to_the_input_in_compact_and_expanded_views() -> Result<()> {
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
@@ -188,6 +213,29 @@ fn grant_review_pins_the_peer_and_bytes_and_handles_quoted_local_paths() -> Resu
     };
     assert!(ledger.grant_by_id(&id)?.revoked_ms.is_none());
     assert!(ledger.revoke(&id)?.revoked_ms.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_complete_device_at_the_end_of_a_command_takes_one_enter() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    app.editor
+        .references
+        .push(OptionRow::reference("arch", "Linux", MentionKind::Device));
+    for line in ["/start @local", "/start @local @arch", "/doctor @local"] {
+        type_text(&mut app, line);
+        assert!(app.editor.target_ready());
+        assert!(matches!(app.editor.key(Enter.into()), Edit::Submit(s) if s == line));
+        assert!(!app.editor.open() && app.editor.text.is_empty());
+    }
+    type_text(&mut app, "/start @loc");
+    key(&mut app, Enter);
+    assert_eq!(app.editor.text, "/start @local ");
+    type_text(&mut app, "@arch");
+    key(&mut app, Tab);
+    assert_eq!(app.editor.text, "/start @local @arch ");
+    assert!(app.sheet.is_none() && app.task.is_none());
     Ok(())
 }
 

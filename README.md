@@ -3,100 +3,80 @@
 </p>
 
 <p align="center">
-  <strong>Run experiments across your machines. Spend zero tokens waiting.</strong>
+  <strong>Run experiments across your Macs and Linux machines from one terminal.</strong>
 </p>
 
 <p align="center">
-  <a href="#try-it">Demo</a> &nbsp;·&nbsp;
-  <a href="docs/quick-start.md">Pair devices</a> &nbsp;·&nbsp;
-  <a href="#bring-in-an-agent">Agents</a> &nbsp;·&nbsp;
-  <a href="docs/README.md">Docs</a>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="LICENSE">MIT license</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Sundancer** brings your Mac, Linux workstation and coding agents into one terminal. Ask Codex on the Mac to plan a parameter sweep. Run it on both machines, then ask Claude Code on Linux to explain the results.
+Sundancer is a Rust terminal application for running parameter sweeps on computers you own. Pick a script and a set of inputs, review what each machine will run, then close the terminal. When you return, Sundancer checks the output files and compares measurements from matching runs.
 
-You can close the terminal between those two requests. Sundancer tracks every sample and verifies the files as they arrive. You can also run the whole experiment without an agent.
+One binary runs on each machine. Workers communicate directly over your private network. **Scheduling, waiting, recovery and reporting make zero model calls.** You can optionally ask Codex or Claude Code to draft an experiment or interpret the results.
 
-![Sundancer Mission Control showing six completed samples on each worker and a question ready for analysis](docs/live.png)
+![Sundancer shows 56 of 56 samples complete on each of two workers, with no retries or failed jobs](docs/v1-terminal.svg)
 
-*Mission Control after a [run on two Linux containers](dev/m6/first_run.py). Sundancer verified 12 samples with zero model calls. The question is ready to send.*
+*In this [recovery test](dev/v1/portable.py), a Mac and a Linux container finished 100 samples while the controller was stopped. On restart, the controller selected two inputs for 12 more measurements.*
 
-## Try it
+## Quick start
 
-With stable Rust and a C compiler installed, open the interactive demo on one machine.
+This checkout contains the **1.0.0 release candidate**. Build from source with current stable Rust and a C toolchain on macOS or Linux. If you have a 0.1.0 workspace, [back it up before upgrading](docs/distribution.md#upgrade-a-010-workspace).
 
 ```sh
 git clone https://github.com/aeilot/sundancer.git
 cd sundancer
-cargo run --locked -- --demo
+cargo build --locked -p sundancer-cli
+./target/debug/sundancer
 ```
 
-The demo uses simulated data. Press <kbd>Tab</kbd> for Mission Control, <kbd>/</kbd> for commands and <kbd>@</kbd> to pick a device, agent or mission. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> twice to exit.
-
-Run `cargo run --locked` to open your real workspace. For a first live run, try a [five-second local job](crates/ignition/README.md#command-line) or the [two-machine walkthrough](docs/quick-start.md).
-
-## One experiment, two machines
-
-How does input size affect hashing throughput on each device? [Pair the machines and approve the benchmark](docs/quick-start.md) on both. Sundancer connects over a LAN or an existing Tailscale network without SSH or a hosted controller.
-
-Enter this in Sundancer on the Mac.
+To explore the interface with simulated data, run `./target/debug/sundancer --demo`. To run a real experiment on one machine, enter these commands in Sundancer, one at a time.
 
 ```text
-/run compare mib=1..3 x2 @local @arch --each --expect benchmark.json --id first
+/node
+/start @local
 ```
 
-- **Compare machines.** With `--each`, both machines run all three input sizes twice. You get 12 samples and three comparisons.
-- **Split the work.** Omit `--each` to distribute six samples across the two machines.
+Read the [included shell script](examples/throughput.sh) to the end. Press **Y** to authorize it, then confirm the six-sample plan. Run `/report` when it finishes. You should see **6 / 6 verified**. Open `/usage` to check model requests.
 
-Review the plan and press **Y** to start. If the connection drops, workers can finish the jobs they already have. Keep the controller awake to dispatch new work.
+The script measures hashing throughput for three input sizes, twice each. The default results directory is `~/.sundancer/results/RUN_ID/`. It contains the original files, `report.md` and `report.json`.
 
-| Command | What it does |
+> [!IMPORTANT]
+> Native scripts run with the worker account's file and network permissions. Review the exact source, arguments and output scope before approving. Pairing a device grants no execution rights. [Read the security model](SECURITY.md).
+
+## Add a second machine
+
+[Pair the devices](docs/quick-start.md#pair-once) over a LAN or an existing Tailscale network. On the controller, run `/doctor` and `/start`. The other machine reviews the request with `/review`. Confirm the plan on the controller to run six samples per device and compare three pairs of measurements.
+
+| To do this | In the terminal |
 | --- | --- |
-| `/watch first` | Reopen the run |
-| `/report` | Verify files and compare measurements |
-| `/save quick` | Save the workflow |
-| `/run quick` | Repeat it without a model call |
-| `/usage` | Check requests, tokens and quota windows |
+| Reopen a pending review | `/sent` and `/launch ID` on the sender, `/inbox` on the worker |
+| Find a previous run | `/runs`, then `/watch ID` |
+| Recover a stopped controller | `/resume ID` on the original machine |
+| Save and repeat the experiment | `/save quick`, then `/run quick --offline` |
+| Check files and compare results | `/report` |
 
-Look in `~/.sundancer/results/first/` for the approved outputs, `report.md` and `report.json`. Sundancer checks file digests and compares only complete groups with matching scripts, inputs, parameters and units.
+**Wait for `All samples received` before going offline.** Each awake worker can finish its accepted queue. Collection, retries and selection of the next stage need the controller. Closing the terminal leaves background jobs running. Sleeping a machine suspends its own work.
 
-## Bring in an agent
+For a larger experiment, [run a two-stage sweep](docs/experiments.md). The first target ranks ten inputs by mean throughput. Both machines then repeat the best two inputs, keeping the new measurements separate from the original results.
 
-Use an existing Codex or Claude Code login on each machine. Ask for a [script draft](crates/pilot/README.md#draft-a-script), describe a goal to plan a run, or ask about the results. The terminal asks before calling a model. You review the script or plan separately before it can run.
+## Optional coding agents
 
-For example, [allow one analysis call](crates/pilot/README.md#hand-off-to-another-device) on `@arch` for the `compare` mission, then ask from the Mac.
+With a configured local Codex or Claude Code CLI, try the following in Sundancer.
 
 ```text
-/analyze @codex @arch/claude Which input had the largest gap?
+/design @codex @local @mission-math Square 2 and 3 twice and write value.txt
 ```
 
-Both agents are eligible. Sundancer checks known quota windows and reset times. If one CLI hits its limit, the other can take over without repeating the experiment. The remote agent receives the question and aggregate results. Each CLI keeps its own credentials.
+Sundancer asks before calling the model. You review the proposed source and the run plan separately. After execution, use `/analyze @claude What did the measurements show?` or [hand off to an authorized agent on another machine](crates/pilot/README.md#hand-off-to-another-device). Each CLI uses its own login and quota.
 
-**What costs tokens?** Drafting, planning and analysis can use your subscription. Scheduling, monitoring, recovery and reports make **zero model calls**. [See how Sundancer records usage and handles missing counts.](crates/pilot/README.md#quota-and-accounting)
+## Project resources
 
-## Under the hood
+- [User guides and reference](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Support](SUPPORT.md)
+- [Architecture](docs/concepts.md) · [Contributing and tests](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+- [Changelog](CHANGELOG.md) · [Packaging and upgrades](docs/distribution.md) · [Security reporting](SECURITY.md)
 
-Sundancer ships as a single Rust binary. Pairing establishes device identity. Each worker separately approves the scripts it will run, the files it will share and the agents it will expose. **Native scripts run with the worker user's permissions.** Only approve code you trust.
-
-The MVP supports fixed experiment matrices. Optional [Raft groups](crates/runtime/README.md#mission-consensus) can elect a new leader. The run controller and result files stay on the initiating machine.
-
-<details>
-<summary>Explore the Rust workspace</summary>
-
-- [Runtime](crates/runtime/README.md) schedules parameter sweeps and collects results. [Ignition](crates/ignition/README.md) keeps jobs alive after the terminal closes.
-- [Beacon](crates/beacon/src/lib.rs) connects peers over QUIC. [Strata](crates/strata/README.md) transfers missing snapshot objects and lets large datasets stay in place.
-- [Pilot](crates/pilot/README.md) calls an agent for a single decision and records the usage it reports.
-
-</details>
-
-## Build and verify
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
-
-The [development lab](crates/runtime/README.md#development-lab) covers terminal sessions, network interruptions and a 100-sample CPU run. The [installed CLI test](crates/pilot/README.md#check-the-installed-clis-without-a-subscription) uses fixed local replies. A physical Mac–Arch GPU comparison, Tailscale roaming and successful inference on both subscriptions remain to be verified.
-
-[Build trial archives](crates/runtime/README.md#trial-archives) · [Run the GPU benchmark](crates/runtime/README.md#approve-one-program-on-each-machine) · [Acceptance guide in Chinese](docs/acceptance.md)
+Sundancer is distributed under the [MIT license](LICENSE).

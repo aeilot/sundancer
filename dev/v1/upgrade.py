@@ -1,0 +1,123 @@
+"""Exercise a real 0.1.0 -> v1 migration using local archives in disposable homes."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+DEV = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(DEV))
+from install import system_label
+
+
+@contextmanager
+def serving(exe, env, identity, *, legacy=False):
+    cmd = [exe, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"]
+    with subprocess.Popen(cmd, env=env, text=True, stdout=subprocess.PIPE) as child:
+        try:
+            assert json.loads(child.stdout.readline())["endpoint"] == identity
+            if legacy:
+                # 0.1.0 advertised QUIC before binding its local control socket.
+                ticket = Path(env["SUNDANCER_HOME"]) / "runtime/control.json"
+                deadline = time.monotonic() + 10
+                while not ticket.is_file():
+                    assert child.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.02)
+            yield
+        finally:
+            child.terminate()
+            child.wait(timeout=10)
+
+
+def schemas(home):
+    def version(name):
+        db = sqlite3.connect((home / "runtime" / name).as_uri() + "?mode=ro", uri=True)
+        try:
+            assert db.execute("pragma integrity_check").fetchall() == [("ok",)]
+            return db.execute("pragma user_version").fetchone()[0]
+        finally:
+            db.close()
+
+    return version("runtime.db"), version("runs.db")
+
+
+def test(root, legacy, current):
+    home, prefix = root / "workspace", root / "install path"
+    env = dict(HOME=str(root), PATH=os.environ["PATH"], SUNDANCER_HOME=str(home))
+    exe = prefix / "bin/sundancer"
+
+    def install(bundle, *extra, fails=None):
+        archive, = bundle.glob(f"sundancer-*-{system_label()}.tar.gz")
+        proc = subprocess.run([sys.executable, "-B", DEV / "install.py", archive, "--prefix", prefix,
+                               *extra], env=env, text=True, capture_output=True, timeout=15)
+        if fails:
+            assert proc.returncode and fails in proc.stderr, proc
+        else:
+            assert proc.returncode == 0, proc.stderr
+            print(proc.stdout.strip())
+
+    def raw(*args):
+        return subprocess.check_output([exe, *args], env=env, text=True, timeout=45).strip()
+
+    def run(*args):
+        return json.loads(raw(*args))
+
+    install(legacy)
+    assert raw("--version") == "sundancer 0.1.0"
+    assert not home.exists()
+    identity = raw("node", "id")
+    source = root / "source.sh"
+    source.write_text('printf "%d\\n" "$(($1 * $1))" > "$SUNDANCER_OUTPUT_DIR/n.txt"\n')
+    raw("grant", "add", "--id", "stable", "--mission", "migration", "--peer", identity,
+        "--script", source, "--interpreter", "/bin/sh", "--arg", "1..3", "--max-runs", "6",
+        "--output", "n.txt", "--timeout", "30")
+    with serving(exe, env, identity, legacy=True):
+        raw("matrix", "run", "--mission", "migration", "--id", "old", "--target", identity + ":stable",
+            "--param", "n=1..3", "--expect", "n.txt", "--into", root / "before",
+            "--no-mdns", "--max-attempts", "1")
+        assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
+        assert run("matrix", "report", "old")["verified"] == 3
+    grants = run("grant", "list")
+    assert len(grants) == 1
+    assert schemas(home) == (8, 4)
+    previous = hashlib.sha256(exe.read_bytes()).digest()
+    install(current, fails="--replace")
+    install(current, "--replace", "--sha256", "0" * 64, fails="SHA-256 mismatch")
+    assert hashlib.sha256(exe.read_bytes()).digest() == previous
+    print("Preserved old installation after a refused overwrite and a corrupted checksum.")
+    install(current, "--replace")
+    assert raw("--version").startswith("sundancer 1.")
+    assert schemas(home) == (8, 4), "installing a binary must not mutate the user's data"
+    assert raw("node", "id") == identity
+    assert run("grant", "list") == grants
+    assert run("matrix", "report", "old")["verified"] == 3
+    assert run("history", "old")[0]["kind"] == "run"
+    assert schemas(home) == (10, 6)
+    with serving(exe, env, identity):
+        raw("workflow", "run", "squares", "--id", "new", "--into", root / "after",
+            "--offline", "--no-mdns")
+        for key in ["old", "new"]:
+            report = run("matrix", "report", key)
+            assert report["verified"] == report["summary"]["attempts"] == 3
+        assert run("quota", "show")["requests"]["attempts"] == 0
+    for name in ["before", "after"]:
+        assert sorted(int(p.read_text()) for p in (root / name).glob("*/n.txt")) == [1, 4, 9]
+    print("PASS  Real v0.1.0 upgrade, same identity and grant, 3 existing + 3 replayed results, "
+          "healthy databases, zero model calls.")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("legacy", type=Path)
+    parser.add_argument("current", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="sundancer-upgrade-") as name:
+        test(Path(name), args.legacy.resolve(), args.current.resolve())

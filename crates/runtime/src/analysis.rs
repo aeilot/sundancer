@@ -57,6 +57,15 @@ pub(crate) fn prompt(question: &str, context: &Value, handoff: Option<&Value>) -
 /// Run the analysis. Returns the decision record; fails only when no agent
 /// could produce an answer.
 pub async fn analyze(home: &Path, device: &str, req: Request) -> Result<Value> {
+    analyze_with(home, device, req, None).await
+}
+
+pub async fn analyze_with(
+    home: &Path,
+    device: &str,
+    req: Request,
+    previous: Option<crate::history::Excerpt>,
+) -> Result<Value> {
     let (context, attempts_before) = {
         let runs = Runs::open(home)?;
         let spec = runs.spec(&req.run).context("no such run")?;
@@ -70,6 +79,10 @@ pub async fn analyze(home: &Path, device: &str, req: Request) -> Result<Value> {
             "expect": spec.expect,
             "summary": summary,
         });
+        if let Some(prior) = previous {
+            anyhow::ensure!(prior.run == req.run, "context belongs to another run");
+            context["previous_decision"] = json!(prior);
+        }
         if let Some(dir) = &req.results {
             let report = runs.report(&req.run)?;
             context["verified"] = json!(report.verified);
@@ -187,6 +200,7 @@ pub(crate) enum Decision<'a> {
     Analysis,
     Plan(&'a crate::matrix::Settings),
     Draft(&'a str),
+    Design,
 }
 
 /// All decisions share quota selection and accounting. A planner cannot
@@ -206,6 +220,7 @@ pub(crate) async fn decide(
         Decision::Analysis => ("an", valid_summary),
         Decision::Plan(_) => ("plan", crate::plan::valid_proposal),
         Decision::Draft(_) => ("draft", crate::draft::valid),
+        Decision::Design => ("design", crate::design::valid),
     };
     let id = format!("{prefix}-{}", uuid::Uuid::new_v4().simple());
     anyhow::ensure!(!req.timeout.is_zero(), "agent timeout must be positive");
@@ -230,7 +245,7 @@ pub(crate) async fn decide(
             let settings = match &decision {
                 Decision::Plan(settings) => Some(*settings),
                 Decision::Analysis => None,
-                Decision::Draft(_) => bail!("drafting uses local CLIs only"),
+                Decision::Draft(_) | Decision::Design => bail!("drafting uses local CLIs only"),
             };
             let mission = context["mission"].as_str().context("mission")?;
             match Remote::prepare(home, &req.run, mission, name, &quota, settings).await {
@@ -281,11 +296,13 @@ pub(crate) async fn decide(
                     Decision::Analysis => prompt(&req.question, context, handoff.as_ref()),
                     Decision::Plan(_) => crate::plan::prompt(&req.question, context),
                     Decision::Draft(language) => crate::draft::prompt(&req.question, language),
+                    Decision::Design => crate::design::prompt(&req.question, context),
                 },
                 schema: match &decision {
                     Decision::Analysis => schema(),
                     Decision::Plan(_) => crate::plan::schema(),
                     Decision::Draft(_) => crate::draft::schema(),
+                    Decision::Design => crate::design::schema(),
                 },
                 resume: None,
                 cwd: work.clone(),

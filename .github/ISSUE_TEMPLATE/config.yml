@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/aeilot/sundancer/security
+    about: Use Report a vulnerability for permission bypasses, data exposure or other security concerns.
+  - name: Setup and troubleshooting
+    url: https://github.com/aeilot/sundancer/blob/main/SUPPORT.md
+    about: Check the guides and learn what is safe to share before posting.

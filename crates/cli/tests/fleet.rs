@@ -6,6 +6,33 @@ use std::fs;
 use tempfile::tempdir;
 
 #[test]
+fn node_announces_only_after_replacing_the_control_ticket() {
+    let tmp = tempdir().unwrap();
+    let mut dev = Device::new(tmp.path(), "owner");
+    let path = dev.home.join("runtime/control.json");
+    dev.serve();
+    let first = fs::read(&path).unwrap();
+    dev.serve();
+    assert!(fs::read(path).unwrap() != first);
+    let status = json(&dev.home, &["doctor", "--no-mdns"]);
+    assert_eq!(status["devices"][0]["ready_for_review"], true);
+}
+
+#[test]
+fn failed_control_bind_must_not_report_a_ready_node() {
+    let tmp = tempdir().unwrap();
+    let dev = Device::new(tmp.path(), "owner");
+    fs::create_dir_all(dev.home.join("runtime/control.json")).unwrap();
+    let out = sd(
+        &dev.home,
+        &["node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"],
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
 fn paired_devices_run_only_granted_work_once_and_return_verified_results() {
     let temp = tempdir().unwrap();
     let mut ctl = Device::new(temp.path(), "ctl");

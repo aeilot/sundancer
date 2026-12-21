@@ -1,0 +1,30 @@
+# Changelog
+
+This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-a-010-workspace) before opening an older workspace.
+
+## Unreleased
+
+The workspace identifies this candidate as `1.0.0`. Changes below are relative to the [0.1.0 development baseline](https://github.com/aeilot/sundancer/tree/5ae598af8f6e3d796dd7fa20f164dc2730aa343d).
+
+### Added
+
+- `/doctor` checks worker reachability and interpreter availability. `/start @local` runs the built-in CPU experiment on a single device. `/start` can compare two paired devices.
+- `/design` can request a script and parameter grid from a local CLI. `/send` shares a reviewed source file or draft. Recipients can approve, decline or reopen requests in the terminal or through `sundancer review`.
+- Offline runs persist work on each worker. The controller reports how many samples workers have actually received. It can be restarted on the original device to collect results.
+- `/history`, private notes and a remembered run make it possible to resume a conversation. `/followup` shows the excerpt before handing it to another authorized agent.
+- `--top` and `--retest` add a second stage to a sweep. Selection uses verified means on the first target. Each stage has separate samples and comparisons.
+- Packaging supports Apple Silicon and static Linux ARM64 and x86-64 builds, checksums, a local installer and generation of a Homebrew formula.
+- The repository and distribution archives include the [MIT license](LICENSE). New [English](README.md) and [Chinese](README.zh-CN.md) guides cover first runs, recovery and repeat experiments.
+
+### Changed
+
+- `sundancer node serve` announces readiness only after restoring state and publishing the new local control ticket.
+- A complete device name at the end of `/start` or `/doctor` can be submitted with one Enter. Tab continues to complete partial names.
+
+### Upgrade notes
+
+Stop old workers and controllers and back up the full workspace first. This candidate migrates the runtime ledger from schema 8 to 10 and the run database from 4 to 6. Use the same revision across the fleet. To roll back, restore the matching backup and programs together.
+
+### Verification limits
+
+The [acceptance record](docs/v1.md#100-本地验收) distinguishes local and container tests from physical-device testing. Apple notarization, a physical Mac and Arch CUDA comparison, Tailscale roaming and successful live-provider inference still require separate verification.

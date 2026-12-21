@@ -50,6 +50,8 @@ pub struct Assignment {
     #[serde(default)]
     pub priority: i64,
     pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<crate::OfflineQueue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +164,9 @@ pub(crate) fn check(a: &Assignment) -> Result<()> {
     if ![&a.task, &a.attempt, &a.grant].iter().all(|v| valid_id(v))
         || a.device.parse::<EndpointId>().is_err()
         || a.by.parse::<EndpointId>().is_err()
+        || a.queue
+            .as_ref()
+            .is_some_and(|q| !q.valid(&a.task, &a.attempt))
         || a.args.len() > 32
         || a.args.iter().any(|x| x.len() > 256 || x.contains('\0'))
     {
@@ -445,6 +450,7 @@ impl Groups {
                     grant_id: a.grant.clone(),
                     args: a.args.clone(),
                     priority: a.priority,
+                    queue: a.queue.clone(),
                 };
                 match enqueue(&a.by, req) {
                     Ok(()) => group.store.mark(&a.attempt, "accepted")?,

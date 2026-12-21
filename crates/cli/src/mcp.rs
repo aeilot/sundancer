@@ -25,6 +25,15 @@ fn tools() -> Value {
         "required":["device","grant"],"additionalProperties":false});
     let routes = json!({"type":"object","additionalProperties":{"type":"string"},
         "description":"EndpointId to HOST:PORT, for devices LAN discovery cannot find"});
+    let offline = json!({"type":"boolean","description":"Queue the current stage on workers. They keep running if the controller disconnects."});
+    let retest = s(
+        json!({
+            "top":{"type":"integer","minimum":1,"description":"Top mean throughput inputs on the first device"},
+            "repeats":{"type":"integer","minimum":1,"maximum":1000}
+        }),
+        &["top", "repeats"],
+    );
+    let limit = json!({"type":"integer","minimum":1,"maximum":256});
     json!([
         {"name":"status","description":"This device, its fleet, runs, saved workflows and quota pools.",
          "inputSchema": s(json!({}), &[])},
@@ -44,13 +53,14 @@ fn tools() -> Value {
             "each_target":{"type":"boolean"},
             "targets":{"type":"array","items":target},
             "routes":routes,
-            "concurrency":{"type":"integer","minimum":1},
+            "offline":offline,"retest":retest,"concurrency":limit,"per_device":limit,
             "into":{"type":"string","description":"absolute results directory"}}),
             &["run","mission","params","targets","into"])},
         {"name":"start_workflow",
          "description":"Rerun a saved workflow as a new run in the background. Needs no model call.",
          "inputSchema": s(json!({
             "name":{"type":"string"},"run":{"type":"string"},
+            "offline":offline,"retest":retest,"concurrency":limit,"per_device":limit,
             "into":{"type":"string"},"repeats":{"type":"integer","minimum":1},
             "routes":routes}), &["name","run","into"])}
     ])
@@ -97,7 +107,7 @@ pub async fn serve(dev: &Device) -> Result<()> {
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                match call(dev, name, &args) {
+                match call(dev, name, &args).await {
                     Ok(v) => ok(
                         &id,
                         json!({"content":[{"type":"text","text":v.to_string()}],
@@ -150,14 +160,36 @@ fn settings(args: &Value) -> Result<matrix::Settings> {
         concurrency,
         priority: 0,
         routes,
-        per_device: None,
+        per_device: args
+            .get("per_device")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
+        offline: args
+            .get("offline")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or(false),
         no_mdns: false,
         into: absolute(args, "into")?.into(),
         poll: Duration::from_millis(250),
     })
 }
 
-fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
+async fn start(dev: &Device, spec: matrix::Spec, args: &Value, prefix: &str) -> Result<Value> {
+    let settings = settings(args)?;
+    let approval = if (settings.offline || spec.retest.is_some())
+        && !Runs::open(dev.home())?.exists(&spec.run)?
+    {
+        Some(sundancer_runtime::plan::preview(dev, spec.clone(), settings.clone()).await?)
+    } else {
+        None
+    };
+    controller::start(dev, &spec, settings, approval.as_ref(), prefix)
+}
+
+async fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
     let home = dev.home();
     match name {
         "status" => {
@@ -196,6 +228,11 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
         "start_matrix" => {
             let run = text(args, "run")?;
             let spec = matrix::Spec {
+                retest: args
+                    .get("retest")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?,
                 run: run.clone(),
                 mission: text(args, "mission")?,
                 params: args["params"]
@@ -248,12 +285,17 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
                     })
                     .collect::<Result<_>>()?,
             };
-            controller::start(dev, &spec, settings(args)?, None, "matrix")
+            start(dev, spec, args, "matrix").await
         }
         "start_workflow" => {
             let name = text(args, "name")?;
             let run = text(args, "run")?;
             let overrides = workflow::Overrides {
+                retest: args
+                    .get("retest")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?,
                 repeats: args
                     .get("repeats")
                     .cloned()
@@ -262,7 +304,7 @@ fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
                 ..Default::default()
             };
             let (spec, _) = workflow::instantiate(home, &name, &run, &overrides, false)?;
-            controller::start(dev, &spec, settings(args)?, None, "workflow")
+            start(dev, spec, args, "workflow").await
         }
         _ => bail!("unknown tool {name:?}"),
     }

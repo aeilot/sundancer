@@ -1,12 +1,21 @@
 # Your first Sundancer experiment
 
-Run the same experiment on a Mac and a Linux workstation. One terminal controls the work. The first run needs no GPU, SSH login or model subscription.
+Start on one computer or compare two. The built-in benchmark hashes three input sizes twice on each device. It needs no GPU, SSH login or model subscription.
+
+| Setup | First command in the terminal UI | Expected result |
+| --- | --- | --- |
+| One computer | `/node`, then `/start @local` | 6 verified samples |
+| Mac and Linux | `/pair` on the Mac, then follow the pairing steps | 12 verified samples and 3 comparisons |
+
+Each device keeps a separate identity and results directory. Before opening a 0.1.0 workspace, stop its workers and controllers and back up the complete home, including SQLite companion files. To try v1 without migrating old data, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
-Choose the archive for the operating system and CPU shown by `uname -sm`. Use `macos-arm64` for Apple Silicon, `linux-x86_64` for Intel or AMD Linux and `linux-arm64` for 64-bit Arm Linux. Check the archive against a trusted copy of `SHA256SUMS` before extraction. These local builds are intended for testing. They are not notarized.
+**From source**, build with `cargo build --locked -p sundancer-cli`. Stay in the repository root and use `./target/debug/sundancer` wherever this guide shows `./sundancer`.
 
-Open a terminal in the extracted directory on each computer. When running from a source checkout, first use `cargo build --locked -p sundancer-cli` and substitute `./target/debug/sundancer` for `./sundancer` below.
+**From an archive**, check `uname -sm`. Use `macos-arm64` for Apple Silicon, `linux-x86_64` for Intel or AMD Linux and `linux-arm64` for 64-bit Arm Linux. Verify the archive against a trusted copy of `SHA256SUMS` before extraction. Local Mac builds are unnotarized unless the distributor explicitly signed and notarized them. Open a terminal in the extracted directory.
+
+Use the same version on both devices. Run these commands in a shell, then enter the slash commands in the Sundancer interface.
 
 ```sh
 ./sundancer --version
@@ -14,7 +23,16 @@ Open a terminal in the extracted directory on each computer. When running from a
 ./sundancer
 ```
 
-Keep each device's ID handy. Use a separate home directory per device. The default is `~/.sundancer`. You can set `SUNDANCER_HOME` before startup to choose another workspace.
+Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Tab** for the device panel, **/** for commands and **Esc** to close a preview.
+
+**Native scripts run with the worker account's file and network permissions.** Check the caller, code and allowed arguments on each device before granting access.
+
+## Run on one computer
+
+1. Enter `/node` and wait for the worker to start. A previously started worker can be reused.
+2. Enter `/start @local`. Read the script to the end using Page Down or the arrow keys. Press **Y** to approve it. Check that the plan lists only the local device and six samples. Press **Y** again to start.
+3. When the run completes, enter `/report`. Look for `6 / 6 verified`. Use `/usage` to check for zero new model requests.
+4. For one more run within the grant, use `/save quick` and then `/run quick --offline`. If you only want a single device, skip to **Find results and stop a worker** below.
 
 ## Pair once
 
@@ -25,11 +43,40 @@ Keep each device's ID handy. Use a separate home directory per device. The defau
 
 Pairing starts the workers on demand. If they are stopped later, use `/node`. A running worker outlives its terminal. To use an existing Tailscale network, start the workers in separate terminals with `./sundancer node serve --bind 0.0.0.0:7400 --no-mdns` before pairing. Join with `/join --via HOST:7400 INVITATION` using the Mac's private address. On the Mac, use `/route @arch HOST:7400` with the workstation's address.
 
-## Approve one reviewed program
+## Try the built-in experiment
 
-Read `examples/throughput.sh` on both machines. It hashes a fixed number of MiB of zeros for roughly one second. It uses `shasum` and Perl on macOS and `sha256sum` and `/proc/uptime` on Linux. Timings include the hash utility, process startup and I/O. They do not isolate CPU performance.
+1. On the Mac, enter `/doctor`. Check that both workers are reachable and have `sh`. This check never launches an agent or a script.
+2. Enter `/start`. With more than two paired devices, specify `/start @local @arch`. Read the source, recipients and limits. Scroll to the end with Page Down or the arrow keys. Press **Y** to grant local execution and share a review request. Esc backs out.
+3. On Linux, enter `/review`. Check the caller ID, script, arguments and output, then approve at the end of the source. If several requests are waiting, use `/inbox` followed by `/review ID`. Use `/decline ID` to refuse.
+4. On the Mac, check the plan for 12 samples. Press **Y** to start. If you closed the terminal before this step, use `/sent` and `/launch ID` to reopen the same proposal.
+5. Wait for `All samples received` before disconnecting the Mac. Workers continue one sample at a time while awake. The Mac needs to be awake for its own work. The terminal can be closed with Ctrl+C twice. The controller collects results on reconnect. Use `/resume` if the controller itself stopped.
+6. Reopen Sundancer, check `/report` and look for 12 verified samples and three comparisons. `/save quick` and `/run quick --offline` allow one replay within the original 24-hour grant. `/usage` should show no new model requests.
 
-**Native scripts have the worker account's permissions.** Approve only code you trust. Check that the caller ID belongs to the Mac and both copies have the same script digest. The following limits allow six samples on each machine plus one replay.
+The script hashes zeros for roughly one second per sample. It uses `shasum` and Perl on macOS and `sha256sum` and `/proc/uptime` on Linux. Timings include the hash utility, process startup and I/O.
+
+## Find results and stop a worker
+
+`/runs` lists run IDs. Use `/watch ID` to switch to one, then `/report` to recheck the collected files. With the default home, find `report.md`, `report.json` and per-sample files under `~/.sundancer/results/RUN_ID/`. For a custom home, use `$SUNDANCER_HOME/results/RUN_ID/`.
+
+On each worker, `/grants here` lists grants. `/revoke ID` prevents new launches and downloads under a grant, leaving running processes alone. Collect the results you need before revoking.
+
+`/quit` closes the terminal. The worker stays available for more work. To stop a worker that `/node` or pairing started, wait for your runs to finish, use `./sundancer job list` in a shell with the same home, then `./sundancer job cancel JOB_ID` with the matching `node-` job ID. A foreground `node serve` process can be stopped with Ctrl+C in its own terminal.
+
+## Share your own experiment
+
+To measure ten input sizes five times per device and retest the two best inputs, run this on the Mac from the extracted directory.
+
+```text
+/send score @local @arch mib=1..10 x5 --script examples/throughput.sh --output benchmark.json --timeout 30 --top 2 --retest 3
+```
+
+Follow the same review steps as above. The first device ranks inputs by mean throughput. After all 100 initial samples verify, each device repeats the two winners three times, for 112 samples in all. Keep the controller available between stages. Reports separate both rounds. `/send` defaults to one full run. Use `--copies 2` to budget for one additional run.
+
+## Optional manual setup
+
+Use these steps when you want to grant an existing file on each machine yourself. Start with freshly paired workspaces, or revoke old grants for `compare` first. Choose unused run and workflow names if you already ran the examples above.
+
+Read `examples/throughput.sh` on both machines. Check that the caller ID belongs to the Mac and both copies have the same script digest. The following limits allow six samples on each machine plus one replay.
 
 On the Mac, enter this line in Sundancer.
 
@@ -43,7 +90,7 @@ On Linux, grant access to the Mac.
 /grant compare @mac --id cpu --script examples/throughput.sh --interpreter /bin/sh --arg 1..3 --output benchmark.json --max-runs 12 --timeout 30
 ```
 
-## Run from the Mac
+### Run from the Mac
 
 ```text
 /run compare mib=1..3 x2 @local @arch --each --expect benchmark.json --id first
@@ -87,4 +134,10 @@ python3 dev/m6/accelerator.py --paired --verify "$HOME/.sundancer/results/gpu/re
 
 ## Optional agents
 
-With a logged-in Codex or Claude Code CLI, `/draft sh @claude GOAL` can save a script for review. A plain-language goal proposes a matrix of approved programs. `/analyze @codex QUESTION` requests an analysis of the current run. These steps can consume subscription quota. The terminal asks before a model request. A remote CLI requires its own `agent allow` grant. Keep login credentials on their original machine.
+With a logged-in local Codex or Claude Code CLI, try `/design @codex @local @arch @mission-math Square 2 and 3 twice and write value.txt`. Review the script and proposed matrix before sharing. For a draft alone, use `/draft sh @claude GOAL`. A plain-language goal can also plan from existing grants.
+
+`/analyze @codex QUESTION` requests an analysis of the current run. `/history` reads saved exchanges. `/note TEXT` is local. To share the last question and summary, use `/followup @arch/claude QUESTION` and check the excerpt before confirming. These CLI calls can consume subscription quota. A remote CLI requires its own `agent allow` grant. Keep login credentials on their original machine.
+
+## More information
+
+See the [project documentation](https://github.com/aeilot/sundancer/tree/main/docs) for operating guides and the [security page](https://github.com/aeilot/sundancer/security) for private reports. The project is distributed under the MIT license. The full notice is in `LICENSE` at the root of the source tree and in each v1 archive.

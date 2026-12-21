@@ -4,9 +4,11 @@ Strata is the Rust library for reproducible experiment inputs. It stores scripts
 
 ## Create a snapshot
 
+Run from the repository root. Replace `/data/weights.bin` with a readable local file. The example records an external binding to illustrate data placement. The [throughput script](../../examples/throughput.sh) itself uses synthetic inputs.
+
 ```sh
 sundancer snapshot create --name baseline \
-  --file bench.sh=examples/accelerator.py \
+  --file bench.sh=examples/throughput.sh \
   --external data=/data/weights.bin --data-version data=v3
 sundancer snapshot show baseline
 sundancer snapshot verify baseline
@@ -38,7 +40,7 @@ sundancer snapshot verify baseline
 
 Use `--via HOST:PORT --no-mdns` when no route is cached and multicast is unavailable. Downloads resume from partial files and reuse verified cached objects. External locations are removed from the portable manifest. External bytes are never transferred by the snapshot service. Rebinding a different absolute path changes the device-local snapshot ID. Compare the portable `manifest` ID across devices.
 
-The source owner can stop new reads with `sundancer snapshot revoke "$SHARE"`. Existing copies remain on the receiver. A share grants no execution rights. The receiving user must review and approve the entry point separately with `grant add --snapshot baseline --run bench.sh`.
+The source owner can stop new reads with `sundancer snapshot revoke "$SHARE"`. Existing copies remain on the receiver. A share grants no execution rights. The receiving user must review the entry point and approve it separately. Use `--snapshot baseline --run bench.sh` with `--interpreter /bin/sh` in [the execution grant](../runtime/README.md#matrices-and-queues).
 
 ## Limits and integrity
 

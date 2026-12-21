@@ -1,21 +1,23 @@
 # 工程架构与模块边界
 
-Sundancer 采用单仓库、统一版本的 Rust Cargo Workspace，向用户交付一个 `sundancer` 二进制。Beacon、Strata、Pilot、Ignition 是内部模块名。四个库从一开始就可以单独测试，成熟后再考虑独立仓库、发布和品牌。当前 Cargo Workspace 包含 CLI、[Ignition](../crates/ignition/README.md)、Beacon、[Strata](../crates/strata/README.md)、[Pilot](../crates/pilot/README.md) 和 [Runtime](../crates/runtime/README.md)。Strata 不依赖其他 crate，Runtime 在启动 Attempt 前用它物化快照。CLI 的单次管理命令和本地 Worker 直接调用 Ignition；`node serve` 由 Runtime 处理经 Beacon 认证的远程请求，核对授权后交给 Ignition。下图对应实际 Cargo 依赖。
+Sundancer 使用一个 Cargo 工作空间，六个 crate 共享版本号，最终交付一个 `sundancer` 可执行文件。用户在发起端打开终端。协调一次实验的控制器、接收任务的节点服务、托管单个进程的 Supervisor 可以分别存续。运行同一份程序时，这些角色可以在同一台设备上，也可以分布在多台设备上。
+
+[English overview](concepts.md) · [终端操作](tui.md) · [通信协议](protocol.md) · [持久化结构](data-model.md)
 
 ## 六个 crate
 
-| 目录 | Cargo 包名 | 职责 |
+| 模块 | 主要职责 | 从哪里读代码 |
 | --- | --- | --- |
-| `crates/beacon` | `sundancer-beacon` | [网络](network.md)中的设备发现、身份验证、配对、连接和数据流 |
-| `crates/strata` | `sundancer-strata` | [虚拟文件系统](vfs.md)、快照、私有修改层、缓存和按需物化 |
-| `crates/pilot` | `sundancer-pilot` | [适配 Codex 和 Claude Code](pilot.md)，统一会话、事件、用量和额度观测 |
-| `crates/ignition` | `sundancer-ignition` | 本机进程托管、日志、退出状态、超时、取消和恢复核对 |
-| `crates/runtime` | `sundancer-runtime` | [Workflow](workflow.md) 展开、任务调度、授权、预算、持久化和跨模块协作 |
-| `crates/cli` | `sundancer-cli` | 构建 `sundancer`，提供命令行、交互界面和进程入口 |
+| [CLI](../crates/cli/README.md) | 终端、命令行、受信任的本机 MCP 入口和进程启动 | [交互状态](../crates/cli/src/live/mod.rs) · [脚本审阅](../crates/cli/src/live/share.rs) |
+| [Runtime](../crates/runtime/README.md) | 计划、授权、矩阵展开、执行端准入、可选共识、结果收集 | [矩阵控制器](../crates/runtime/src/matrix.rs) · [授权账本](../crates/runtime/src/ledger.rs) |
+| [Beacon](../crates/beacon/README.md) | 持久身份、名册、发现与 QUIC 连接 | [配对](../crates/beacon/src/fleet.rs) · [传输](../crates/beacon/src/transport.rs) |
+| [Ignition](../crates/ignition/README.md) | 本机作业、日志、超时、取消和崩溃恢复 | [进程托管](../crates/ignition/src/supervisor.rs) |
+| [Strata](../crates/strata/README.md) | 内容寻址、输入快照、数据绑定与物化 | [文件视图](../crates/strata/src/lib.rs) |
+| [Pilot](../crates/pilot/README.md) | Codex 和 Claude Code 的结构化调用、额度窗口与用量 | [额度账本](../crates/pilot/src/quota.rs) |
 
 ## 依赖方向
 
-箭头从使用方指向依赖。每个节点使用同一套程序，Leader 和 Worker 是运行时角色。
+箭头从调用方指向它依赖的 crate。下图只表示编译依赖，网络连接和进程关系见[一次运行的过程](concepts.md)。
 
 ```mermaid
 flowchart TD
@@ -28,38 +30,29 @@ flowchart TD
     Runtime --> Ignition
 ```
 
-- 四个可复用库不依赖 Runtime 或 CLI。领域类型和状态规则目前归 Runtime 管理，后续视复用情况再提取独立包。
-- 跨库适配放在 Runtime。例如 Strata 只需要按内容标识获取字节，Runtime 检查 Mission 权限后通过 Beacon 读取远程内容。Strata 无需了解 iroh。
-- Pilot 报告额度和会话状态，Runtime 的 [Quota Manager](quota.md) 汇总共享额度池，为调度与交接提供依据。Ignition 管理本机作业，Runtime 维护作业与 Task 执行尝试的对应关系，决定是否重试。
-- 每个可复用库配备自己的 README、最小示例和独立测试。跨节点、跨模块行为在仓库级集成测试中验证。首版不为各库分别部署服务。
+Beacon、Ignition、Strata 和 Pilot 可以独立测试。跨模块的授权与状态转换由 Runtime 协调。例如 Strata 按内容标识查找缺失文件，Runtime 检查快照分享的范围，再通过 Beacon 拉取对应字节。普通脚本执行、重试和收取结果无需启动模型。
 
 ## 一次双机实验
 
-1. 先准备并审阅脚本。Strata 可固定输入，按需把缺少的对象共享给 Arch。Mac 从已有授权生成计划，也可由 Pilot 提议参数，确认后才启动。
-2. Runtime 通过 Beacon 向 Arch 提交已授权的执行请求。Arch 核对请求与已有执行记录，借助 Strata 将脚本放入任务目录，复用本地数据。
-3. Arch 上的 Ignition 运行脚本并记录输出。等待期间无需保留 Claude Code 会话。Mac 断线不会触发新一轮执行。
-4. 恢复连接后，Runtime 核对原执行记录，通过 Beacon 按需收集结果。仅在需要分析时通过 Pilot 调用 Agent。
+1. **确认身份。** 发起端运行 `/pair`，加入端核对邀请。所有者确认对方 ID，Beacon 保存版本化名册。配对后尚无脚本、快照和模型权限。
+2. **审阅程序。** `/send` 从本机读取源文件。`/design` 可以在用户确认后请求模型提出脚本和参数。发起端核对目标和预算，各执行端独立批准程序、解释器和资源池。未批准的请求只保存为文本。
+3. **确认计划。** 控制器计算每端的样本和尝试次数。选优复测也计入总预算。用户确认后再启动运行。受信任的 CLI 或 MCP 客户端也可在已有授权范围内直接提交。
+4. **执行和接收。** 控制器在发送前保存 Attempt ID。接收端持久化任务，核对本机额度和资源池，在启动前再次检查授权。Ignition 的 Supervisor 直接等待原生子进程并记录退出证据。
+5. **校验结果。** 控制器取回允许的文件，按收据核对长度与摘要。开启复测时，[选优逻辑](../crates/runtime/src/refine.rs)先核对完整性，再把入选参数和第二轮任务一起保存。[报告](../crates/runtime/src/report.rs)分开统计两轮数据。
 
-## 持久化与共识归属 Runtime
+## 控制器、执行端与多数派
 
-Runtime 为每个 Mission 管理 [Raft 控制状态和本地事件日志](state.md)。Beacon 只传输协议消息。Ignition 在本机保存作业证据，Strata 管理文件内容。选举与重连均不调用模型。
+| 组件 | 管理的决定 | 中断后的行为 |
+| --- | --- | --- |
+| 原发起端的控制器 | 运行计划、分派、重试、复测与收集 | 同一工作空间中用 `/resume ID` 恢复 |
+| 执行端的节点服务 | 接收任务、检查授权、选择可用的资源池槽位 | 已接收的离线队列在节点运行时可以继续。节点重开后先核对已有作业 |
+| 作业 Supervisor | 单个本机进程的生命周期与日志 | 退出终端或节点服务不会主动取消该进程。若退出证据缺失，保留 `unknown` |
+| 可选的 Mission 投票组 | 提交必须经多数派同意的分派记录 | 缺少多数派时无法提交新分派。选出新 Leader 后，控制器和结果仍在原设备上 |
 
-## 两级调度归属 Runtime
+普通运行直接向 Worker 提交。启用投票组的 Mission 先经过[共识提交](state.md)，再由执行端接收。只有执行端确认的工作才能计入离线接收进度。调度上限与接收进度见[调度与优先级](scheduler.md)。
 
-[Scheduler](scheduler.md) 在 Mission Leader 侧选择 Agent 和执行节点，在 Worker 侧仲裁多个 Mission 对本机资源的请求。Pilot 提供观测，Ignition 执行已获准启动的作业。日常排序、准入和排队无需模型调用。
+## Native 执行边界
 
-## Experiment Matrix 归属 Runtime
+v1 仅实现 Native 执行。脚本使用本机账户的权限，任务目录和快照不能阻止脚本访问其他文件或网络。Docker Compose 用于开发验收。详情见[权限说明](permissions.md#native-执行边界)。
 
-Runtime 负责[实验矩阵](workflow.md#实验矩阵)的参数展开、跨设备分派、并发与预算控制、重试和结果汇总。Pilot 只在需要推理时接入 Agent。Ignition 接收已经确定的本机作业，负责进程生命周期和执行记录，无需理解参数组合、实验排名或跨节点策略。
-
-## Ignition 首版执行后端
-
-首版只实现 Native 后端。持久化 Supervisor 独立于 Worker 和 Agent 的生命周期，由同一个二进制启动，负责等待本机进程退出、保存日志和最终状态。原生进程以本机用户权限运行，任务目录不提供沙箱隔离。macOS 和 Linux 的系统级保护分别验证，见 [Native 执行边界](permissions.md#native-执行边界)。
-
-仅为后续 Docker 后端预留启动、查询状态、取消和获取日志的接口。首版用户无需安装 Docker。开发环境仍使用 Docker Compose 模拟多个节点。
-
-### M1 本机执行链路
-
-`sundancer worker` 由控制程序通过标准输入输出驱动，启动时核对未完成记录，不监听端口。`sundancer job` 提供同一套能力的单次管理命令。两者都能在提交后退出。Supervisor 在独立会话中持有作业锁，直接等待前台子进程。Worker 重启后按相同 ID 和执行指纹查找原记录。
-
-Supervisor 同时排空两路日志，用本地 FIFO 接收子进程退出和取消通知。无输出时低频核对取消标记和超时。资源与自报进度按查询采样，终态和最终观测一次落库。等待作业的 CLI 阻塞在作业锁上，监控全程无需 Agent 会话。没有已提交的终态且 Supervisor 锁已释放时，保留 `unknown`，不自动重启程序。主机重启后的应用级续跑另行讨论。
+`sundancer worker` 使用受信任的本机标准输入输出协议。`sundancer node serve` 接收配对和经授权的网络请求。两种接口的信任边界不同，请勿把本机直接执行接口暴露到网络。

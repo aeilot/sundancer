@@ -1,0 +1,130 @@
+name: Verify and package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Create a draft GitHub release for the selected version tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check links and first-run examples
+        run: python3 -B dev/check_docs.py
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
+      - name: Build Rust API documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo +stable doc --workspace --locked --no-deps
+      - run: cargo +stable test --workspace --locked
+      - run: cargo +stable build --locked -p sundancer-cli
+      - run: python3 -B dev/m6/terminal.py
+      - run: python3 -B dev/v1/terminal.py
+
+  package:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: native
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "$TARGET"
+          key="$(echo "$TARGET" | tr - _)"
+          echo "CC_$key=musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_$(echo "$key" | tr '[:lower:]' '[:upper:]')_LINKER=musl-gcc" >> "$GITHUB_ENV"
+      - run: python3 -B dev/package.py --target "$TARGET" --out kit
+      - name: Test an installation from the archive
+        run: |
+          python3 -B kit/install.py kit/*.tar.gz --prefix "$RUNNER_TEMP/test-install"
+          export SUNDANCER_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
+          "$SUNDANCER_BIN" --version
+          python3 -B dev/v1/terminal.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit-${{ matrix.target }}
+          path: kit/
+          if-no-files-found: error
+
+  assemble:
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kit-*
+          path: kits
+      - name: Check tag and contents, generate Homebrew formula and checksums
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          python3 -B dev/release.py --tag "v$version" --input kits --out release
+          cd release
+          sha256sum --check SHA256SUMS
+          ruby -c sundancer.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sundancer-release
+          path: release/
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && inputs.draft
+    needs: assemble
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sundancer-release
+          path: release
+      - name: Create draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "Sundancer $GITHUB_REF_NAME" \
+            --notes "Review required before publication. CI builds are not notarized. For Apple distribution, replace assets with the signed kit, regenerated formula and checksums."

@@ -131,6 +131,14 @@ pub async fn preview(dev: &Device, spec: Spec, settings: Settings) -> Result<Pla
         let worker = Worker::connect(dev, &t.device, &settings)
             .await
             .with_context(|| format!("cannot reach {}", &t.device[..8]))?;
+        if settings.offline {
+            let support = worker.call("node.capabilities", json!({})).await?;
+            ensure!(
+                support["offline_queue"] == true && support["endpoint"] == t.device,
+                "upgrade the worker on {} for offline queues",
+                &t.device[..8]
+            );
+        }
         let result = worker
             .call(
                 "grant.describe",
@@ -360,6 +368,7 @@ pub async fn propose(
     );
     ensure!(!p.expect.is_empty(), "name the result file in the goal");
     let spec = Spec {
+        retest: None,
         run: request.run,
         mission,
         params: p.params.into_iter().map(|p| (p.name, p.values)).collect(),

@@ -1,4 +1,4 @@
-# Sundancer MVP 验收手册
+# Sundancer v1 验收手册
 
 目标是从一个终端发起一次实验，比较两台设备的吞吐量，离开终端后仍能收齐可核对的结果。脚本执行、监控、重试、重连和报告不需要任何模型。实验脚本以当前用户身份运行，只批准你已审阅的程序。
 
@@ -12,7 +12,10 @@ cargo test --workspace --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 python3 dev/m6/terminal.py
+python3 dev/v1/terminal.py
 ```
+
+v1 终端用例先验证单机首跑和离线复跑各六个样本，再检查双机脚本拒绝、重开终端后继续审批、错误资源池确认、源码变更、阶段复测、恢复对话和私有笔记。两端的脚本真实执行，模型回复为固定样本。旧版升级使用 [0.1.0 和本版原生安装包](distribution.md#assemble-a-local-release-candidate)，在独立的临时目录验证拒绝错误校验值、复用原身份和授权、旧结果核对与模板复跑。
 
 ### Docker Compose 隔离网络
 
@@ -41,9 +44,12 @@ python3 dev/m6/partition.py
 
 ```sh
 python3 dev/m6/host.py --into target/host-comparison
+python3 dev/v1/portable.py --into target/v1-comparison
 ```
 
 关闭组播，配对后复用记录的地址。[同一份脚本](../examples/throughput.sh)只下载一次，第二次完全复用。撤销分享后，双方各自批准本地副本。预期每端 10 组输入，每组重复 5 次。核对 100 个原始文件、20 组统计及 10 个比值。`report.md` 和 `report.json` 会保留在新建目录。添加 `--repeats 1` 可缩短到 20 个样本。
+
+[v1 跨平台测试](../dev/v1/portable.py)从真实终端分享脚本，在 Linux 独立审阅。首轮 100 个样本均获执行端确认后终止后台控制器。两端各自完成 50 次，恢复后依据首台设备的实测吞吐量选出两组参数，在两端各复测三次。独立核对第一轮 10 个比值和复测的 2 个比值。总计 112 次执行，零模型请求。
 
 本机用了 `shasum`，Linux 用了 `sha256sum`，结果包括进程启动、工具实现、虚拟化和 I/O 开销。两端的输入字节相同，吞吐量不能单独归因于硬件。实际 CUDA 对照需按下文在 Arch 执行。
 

@@ -1,0 +1,39 @@
+# Security policy
+
+**[Report a vulnerability privately on GitHub](https://github.com/aeilot/sundancer/security)** using **Report a vulnerability**. Please keep exploit details out of public issues, pull requests, logs and screenshots. If you cannot reach the form, [check GitHub's reporting instructions](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability). You can also open a public issue that says only that the private reporting channel is unavailable.
+
+For a crash, setup problem or unexpected result without a security impact, use [Support](SUPPORT.md).
+
+## What to send privately
+
+- The affected commit or `sundancer --version`, operating systems, CPU architectures and which machine acted as controller.
+- What an attacker needs, such as local access, a fleet membership, a grant, or access to a particular file.
+- What you expected the permission check to prevent, what happened instead, and the smallest safe reproduction using disposable workspaces and synthetic data.
+- The scope of exposure and any workaround you have tested.
+
+Omit credentials even in private reports. Replace identifiers consistently with names such as `WORKER_A`. Never attach an entire Sundancer home. It can contain identity keys, a local control token, source code, history, job logs and private results.
+
+## Scope and coordination
+
+Include reports affecting current development builds, release candidates and older versions. Identify the oldest version you have actually tested. The project has no published long-term support schedule. An older version may need an upgrade to receive a fix.
+
+Use the private advisory thread to coordinate reproduction, mitigation, a fix and public disclosure. A regression test should demonstrate the affected boundary with a harmless input. Keep any public fix description free of live credentials and private data.
+
+## Trust boundaries
+
+| Boundary | Expected behavior |
+| --- | --- |
+| Device pairing | A fleet member can identify other members. Running a script, sharing a snapshot and using an agent each require separate permission. |
+| Script review | An incoming proposal is inert text. The worker chooses the interpreter and resource pool. A grant authorizes its named caller within the approved scope until expiry, revocation or budget exhaustion. |
+| Native execution | Scripts run with the worker account's filesystem and network access. Output filters restrict the files Sundancer returns. They do not isolate a process. |
+| Result collection | Receipts and digests let the controller check the bytes it received. A compromised worker can still return dishonest measurements. |
+| Agent access | The remote device authorizes planning and analysis separately. The selected CLI can send prompts, approved context and summaries to its provider. Review the excerpt before a follow-up. |
+| Recovery | A worker may continue previously accepted work offline. Membership changes can take time to reach it. Revocation blocks future starts under that grant and leaves running processes alone. |
+
+A script escaping its approved argument range, a stale identity inheriting a grant, or a remote peer receiving an unrelated file all warrant private reports. A trusted script reading a file that its OS account can access is inherent to native execution.
+
+## Operating safely
+
+Use a private network and a dedicated, least-privileged worker account. Verify device IDs over a channel you trust. Read scripts, including generated scripts, before approval. Keep invitations, the contents of `SUNDANCER_HOME` and backups private. The local CLI, worker protocol and MCP server are trusted interfaces. Grant access to them as carefully as you would grant access to the account.
+
+Review `/grants here` on each worker and revoke unused grants with `/revoke ID`. If an approved job itself must stop, identify it on the worker with `sundancer job list` and request cancellation with `sundancer job cancel JOB_ID`. See [incident and recovery steps](docs/troubleshooting.md#stop-a-job-or-revoke-access).

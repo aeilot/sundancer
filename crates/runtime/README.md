@@ -1,8 +1,10 @@
 # Runtime
 
-Runtime coordinates an experiment across paired devices. It expands a matrix, records each attempt before dispatch, checks grants, schedules work and collects verified results. [Beacon](../beacon/src/lib.rs) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) runs only when a decision needs a model.
+Runtime coordinates an experiment across paired devices. It expands a matrix, records each attempt before dispatch, checks grants, schedules work and collects verified results. [Beacon](../beacon/README.md) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell and terminal UI.
 
 ## Two-machine setup
+
+For a first run without an agent, see the [v1 walkthrough](../../docs/quick-start.md). `/start` includes the reviewed CPU script. The remaining steps here show explicit setup with an accelerator program.
 
 Use the same revision on both machines. The example uses a Mac as controller and worker, and an Arch workstation as the other worker. Use a private directory per device. Never copy an identity between machines.
 
@@ -103,6 +105,20 @@ sundancer quota show
 
 Throughput is measured in feed-forward positions per second. It includes synchronized GPU computation, with separate warm-up and reference checks. The script measures a small FP32 block. Its numbers do not predict end-to-end language model generation speed.
 
+## Review a script on a headless worker
+
+Run `sundancer doctor` to check both workers, or add `--device ID --no-mdns` for one known identity. This reports interpreter discovery and coarse hardware hints. Use the accelerator example to test an actual driver and Python environment.
+
+The controller can use `/send`, `/design` or `/start`. On the worker, inspect the request before granting the caller any execution rights.
+
+```sh
+sundancer review list
+sundancer review show "$ID" --interpreter /bin/sh --pool cpu
+sundancer review approve "$ID" --interpreter /bin/sh --pool cpu --confirmation "$CONFIRMATION"
+```
+
+Set `ID` from the list. Check the entire source, caller, arguments, budget and interpreter in `review show`. Only then use the displayed `confirmation` value. It binds the offer, identities, membership revision and local choices. A changed pool or interpreter requires a fresh review. `sundancer review decline "$ID"` refuses it. Approval alone launches no program. The authorized caller can submit matching tasks within the approved budget.
+
 ## Grants and direct tasks
 
 Each grant binds one caller, membership revision and mission to a pinned script or snapshot, positional argument rules, expiry, optional pool, timeout, output allowlist and attempt cap. The default lifetime is one day, with a maximum of 30 days. Use `--arg odd,even` for an exact choice or `--arg 1..5` for a canonical decimal integer. Signed or padded aliases such as `+3` and `05` are rejected.
@@ -126,6 +142,10 @@ cat results/squares-odd.csv
 `submit` returns after durable admission. A replay of the same attempt returns its current state, even after a lost reply or node restart. Changing its task, grant or arguments yields `CONFLICT`. Interrupting `wait` leaves the job running. Refresh a stale address with `remote --to ID --via HOST:PORT ping`. Revoking a grant denies later requests, including downloads. Already running processes continue until they exit or the worker user cancels them with `job cancel`.
 
 ## Matrices and queues
+
+`--offline` submits the entire current stage, up to 1024 samples per run including retests. Each worker enforces the smaller of `--per-device` and the global limit divided by target count, rounded down. Allow at least one slot per worker. Wait for `offline.ready` in `matrix status` before leaving a single-stage run. Pausing stops new submissions. Already received work keeps running, subject to local grants and pool slots.
+
+With `--expect benchmark.json --top 2 --retest 3`, a single worker or an `--each-target` comparison adds one stage. The first device ranks complete inputs by descending mean throughput, preserving matrix order on ties. All devices repeat those winners three times. Missing, inconsistent or altered initial evidence blocks selection. Reconnect the original controller between stages. A saved workflow keeps the rule. Replays recompute the winners and require fresh capacity. Set `--offline` on each run where you want it.
 
 - **Inputs.** Use `--snapshot baseline --run bench.sh` in place of `--script` for a private input view. Snapshots can be [shared without external data](../strata/README.md). Missing inputs or a mismatched pinned external checksum block launch.
 - **Expansion.** The first parameter varies slowest. A shared sweep assigns each task once across eligible devices. `--each-target` creates a complete lane per worker. The first target is the comparison baseline. `--concurrency` limits active attempts for the run, `--per-device` limits each worker.
@@ -172,7 +192,7 @@ python3 dev/package.py --target native --target x86_64-unknown-linux-musl \
 (cd target/trial && shasum -a 256 -c SHA256SUMS)
 ```
 
-Each archive contains the release binary, an [English guide](../../docs/quick-start.md), three examples and a GPU verifier. Python dependencies for the GPU example are separate. The script uses an explicit file list and remaps Rust source locations under the build user's home and checkout. It excludes state, credentials, experiment results and build logs. These are local trial packages. No signing identity, public upload or notarization is involved.
+Each archive contains the release binary, the [MIT license](../../LICENSE), an [English guide](../../docs/quick-start.md), three examples and a GPU verifier. Python dependencies for the GPU example are separate. The script uses an explicit file list and remaps Rust source locations under the build user's home and checkout. It excludes state, credentials, experiment results and build logs. Signing and notarization require explicit options. See [distribution](../../docs/distribution.md) for installation, upgrades and preparing a release.
 
 ## Development lab
 

@@ -17,6 +17,7 @@ pub struct Saved {
 /// Changes for one rerun. Nothing here is stored unless saved explicitly.
 #[derive(Debug, Default)]
 pub struct Overrides {
+    pub retest: Option<crate::refine::Rule>,
     pub repeats: Option<u32>,
     pub max_attempts: Option<u32>,
     /// Explicitly use a new, already approved grant on the same devices.
@@ -104,6 +105,9 @@ pub fn instantiate(
 ) -> Result<(Spec, i64)> {
     let saved = get(home, name)?;
     let mut spec = saved.spec;
+    if let Some(rule) = o.retest {
+        spec.retest = Some(rule);
+    }
     if let Some(r) = o.repeats {
         spec.repeats = r;
     }

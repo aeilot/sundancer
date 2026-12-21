@@ -15,7 +15,20 @@
 
 在已有 Tailscale 网络或禁用组播的 LAN 上，先输入 `/join --via 主机:端口 ` 并粘贴邀请。确认页显示目标地址和两端身份。加入设备组后，若已有地址失效，可在控制端使用 `/route @arch 主机:端口` 更新。核验身份成功后缓存新地址。终端启动的实验在下次重连时读取该地址，不需要重复配对。
 
+## 第一次实验
+
+只试本机时先用 `/node`，再用 `/start @local`。已配对两台设备时，控制端输入 `/doctor` 检查连通性和解释器，输入 `/start` 比较两端。设备更多时写明 `/start @local @arch`。程序内置脚本，无需复制文件或登录模型。
+
+1. 发起端核对目标、参数、次数和源码，用方向键或 Page Down 滚到末尾再按 Y。包含本机时，这一步也批准本机执行。远端只收到待审请求。
+2. 另一端用 `/review` 查看唯一的待审请求。多个请求先用 `/inbox`，再选 `/review ID`。可追加 `--interpreter /absolute/path` 和 `--pool gpu`。按 Esc 只关闭预览，用 `/decline ID` 明确拒绝。
+3. 通过后发起端还会展示完整计划。按 Y 启动，Esc 取消。等待时可按 Esc 停止查询。重开后用 `/sent` 和 `/launch ID` 找回同一份请求。已提交的运行用 `/watch ID` 或 `/resume ID`。
+4. 看到 `All samples received` 后，各端可在控制器断开时继续执行。控制器恢复后收取结果。首次比较共 12 个样本，每端有一次复跑额度。用 `/report`、`/save quick` 和 `/run quick --offline` 核验和复用。
+
 ## 从目标生成脚本
+
+输入 `/design @codex @local @arch @mission-math 分别计算 2 和 3 的平方，各重复两次，写入 value.txt`。本机 CLI 收到目标和选定设备的能力摘要，返回源码、位置参数、重复数和文件名。设备及授权范围由程序和用户决定。未指定设备时只选本机。授权与启动仍按上面的步骤分别确认。
+
+已有文件时可用 `/send score @local @arch mib=1..10 x5 --script examples/throughput.sh --output benchmark.json --timeout 30 --top 2 --retest 3`。这会预算 100 个首轮样本和 12 个复测样本。`--copies 2` 允许按相同额度再跑一次。省略时只为一轮完整实验申请次数。已有草稿时可用 `/send squares @local @arch n=1..3 --draft ID`。
 
 用 `/draft sh @claude 读取正整数 n，把平方写入 value.txt` 或 `/draft python @codex 生成实验数据` 申请一次本机模型调用。确认页列出候选 CLI，Esc 取消不消耗额度。选择一个 CLI 可限制为最多一次启动。使用 Auto 时允许在失败后换用另一个本机 CLI。模型只收到目标和脚本格式要求。返回的文件没有执行权限。
 
@@ -56,12 +69,16 @@
 | `/analyze @codex @arch/claude 比较各组吞吐量` | 先确认调用范围。跨设备分析需单独颁发 `agent allow` 授权 |
 | `/help`、`/quit` | 快捷帮助、离开终端 |
 
-同一个终端可以在多个 Mission 之间切换。暂停、查看和恢复作用于当前运行，或命令中显式给出的运行 ID。普通文字触发的计划只会选择已授权程序，并在执行前再次确认。远端规划只收到目标和单个 Mission 的程序目录，远端分析只收到问题和汇总。详见 [Pilot](pilot.md)。
+同一个终端可以切换 Mission。暂停、查看和恢复作用于当前运行，或命令中显式给出的运行 ID。普通目标优先使用已授权的程序目录。没有匹配的授权且只选择了本机 Agent 时，程序可以提议新脚本。异机规划使用一个 Mission 的程序目录。详见 [Pilot](pilot.md)。
+
+## 接着上次的实验
+
+重开终端会恢复选中的运行和本机 Agent 偏好。`/status` 和「现在跑到哪了？」直接读取进度。`/history` 或 `/history @mission-math` 列出近期决策与笔记。`/note 内容` 只写入本机。`/analyze` 分析本次结果，`/followup @arch/claude 上一轮的结论还能成立吗？` 另附当前运行最近一次成功分析或设计的问题和摘要，每段最多 1000 个字符。确认前请检查摘录是否含有敏感信息。远端仍需独立的分析授权。凭据、原生会话和私人笔记不会随交接传输。
 
 ## 键盘与布局
 
 - Tab 展开或收起 Mission Control。宽屏并排显示设备、实验和用量，窄屏切换整页，保留草稿。
-- 在空输入框键入 `/` 或按 Ctrl+K 打开命令。输入 `@` 检索设备、Agent 和 Mission。两个菜单均贴着输入框向上展开。方向键选择，Enter 或 Tab 接受，Esc 关闭。
+- 在空输入框键入 `/` 或按 Ctrl+K 打开命令。输入 `@` 检索设备、Agent 和 Mission。两个菜单均贴着输入框向上展开。方向键选择，Tab 补全，Esc 关闭。输入 `/start @local` 等完整命令后，按一次 Enter 即可提交。只输入了 `@loc` 时，Enter 会先补全设备名。
 - 设备为蓝色，Agent 为绿色，Mission 为橙色。补全后的引用在输入框内保持颜色。退格一次删除整个引用。普通文字按字符删除。Ctrl+U 清空输入或命令筛选。
 - Ctrl+C 第一次仅提示，两秒内再按一次退出。其他按键取消提示。`/quit` 直接退出。已提交的执行不依赖终端继续打开。
 

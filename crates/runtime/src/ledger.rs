@@ -136,13 +136,15 @@ impl Grant {
 pub enum Program {
     /// A single script, copied when approved.
     Script(PathBuf),
+    /// A reviewed source buffer. The caller cannot supply a destination path.
+    Source(String),
     /// An entry of a Strata snapshot; the whole snapshot is the input view.
     Snapshot { snapshot: String, run: String },
 }
 
 /// Locally reviewed, immutable authorization. Preparing reads the script or
 /// snapshot but never copies a file or grants the controller any access.
-pub struct GrantPreview(Grant);
+pub struct GrantPreview(Grant, Option<String>);
 
 impl GrantPreview {
     pub fn details(&self) -> &Grant {
@@ -176,6 +178,7 @@ pub struct Attempt {
     pub priority: i64,
     pub phase: String,
     pub inputs: Option<String>,
+    pub queue: Option<crate::OfflineQueue>,
 }
 
 impl Attempt {
@@ -195,6 +198,7 @@ impl Attempt {
             priority: row.get("priority")?,
             phase: row.get("phase")?,
             inputs: row.get("inputs")?,
+            queue: crate::OfflineQueue::read(row)?,
         })
     }
 }
@@ -305,12 +309,12 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 8 {
+        if version != 10 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (0..=8).contains(&version),
+                (0..=10).contains(&version),
                 "unsupported runtime database version {version}"
             );
             if version < 1 {
@@ -336,6 +340,12 @@ impl Ledger {
             }
             if version < 8 {
                 tx.execute_batch(include_str!("ledger_v8.sql"))?;
+            }
+            if version < 9 {
+                tx.execute_batch(include_str!("ledger_v9.sql"))?;
+            }
+            if version < 10 {
+                tx.execute_batch(include_str!("ledger_v10.sql"))?;
             }
             tx.commit()?;
         }
@@ -413,7 +423,13 @@ impl Ledger {
             }
             None => None,
         };
+        let mut text = None;
         let (script, digest, snapshot, run) = match new.program {
+            Program::Source(source) => {
+                let (digest, _) = digest_reader(source.as_bytes(), MAX_SCRIPT)?;
+                text = Some(source);
+                (format!("review/{id}"), digest, None, None)
+            }
             Program::Script(path) => {
                 let source = path.canonicalize().context("read script")?;
                 let (digest, _) = digest_reader(open_nofollow(&source)?, MAX_SCRIPT)?;
@@ -460,7 +476,7 @@ impl Ledger {
             run,
             pool,
         };
-        Ok(GrantPreview(grant))
+        Ok(GrantPreview(grant, text))
     }
 
     /// Bind the reviewed bytes and membership revision. Re-reading a changed
@@ -473,7 +489,11 @@ impl Ledger {
             "membership changed, review again"
         );
         if grant.snapshot.is_none() {
-            self.pin_script(Path::new(&grant.script), &grant.digest)?;
+            let source: Box<dyn Read> = match preview.1 {
+                Some(text) => Box::new(io::Cursor::new(text.into_bytes())),
+                None => Box::new(open_nofollow(Path::new(&grant.script))?),
+            };
+            self.pin_script(source, &grant.digest)?;
         }
         let inserted = self.db.execute(
             "INSERT OR IGNORE INTO grants(id,peer,member_rev,mission,interpreter,script,digest,
@@ -502,14 +522,11 @@ impl Ledger {
         Ok(grant)
     }
 
-    fn pin_script(&self, source: &Path, digest: &str) -> Result<()> {
+    fn pin_script(&self, source: impl Read, digest: &str) -> Result<()> {
         let copy = self.script_path(digest);
         let changed = "script changed since review, preview it again";
         if copy.try_exists()? {
-            ensure!(
-                digest_reader(open_nofollow(source)?, MAX_SCRIPT)?.0 == digest,
-                "{changed}"
-            );
+            ensure!(digest_reader(source, MAX_SCRIPT)?.0 == digest, "{changed}");
             ensure!(
                 digest_reader(open_nofollow(&copy)?, MAX_SCRIPT)?.0 == digest,
                 "stored script failed integrity check"
@@ -527,7 +544,7 @@ impl Ledger {
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)?;
         let result = (|| -> Result<()> {
-            io::copy(&mut open_nofollow(source)?.take(MAX_SCRIPT + 1), &mut out)?;
+            io::copy(&mut source.take(MAX_SCRIPT + 1), &mut out)?;
             out.sync_all()?;
             drop(out);
             fs::set_permissions(&tmp, fs::Permissions::from_mode(0o500))?;
@@ -660,17 +677,13 @@ impl Ledger {
 
     /// Persist the attempt before any process starts. Replaying the same
     /// attempt returns the stored record; a changed one is a conflict.
-    #[allow(clippy::too_many_arguments)]
-    pub fn accept(
-        &mut self,
-        peer: &str,
-        mission: &str,
-        attempt: &str,
-        task: &str,
-        grant_id: &str,
-        args: &[String],
-        priority: i64,
-    ) -> Result<Attempt> {
+    pub(crate) fn accept(&mut self, peer: &str, req: &crate::Submit) -> Result<Attempt> {
+        let mission = req.mission_id.as_str();
+        let attempt = req.attempt_id.as_str();
+        let task = req.task_id.as_str();
+        let grant_id = req.grant_id.as_str();
+        let args = req.args.as_slice();
+        let priority = req.priority;
         let job = Self::job_id(peer, mission, attempt);
         let tx = self.db.transaction_with_behavior(Immediate)?;
         let existing = tx
@@ -682,7 +695,11 @@ impl Ledger {
             .optional()?;
         let record = match existing {
             Some(found) => {
-                if found.task != task || found.grant_id != grant_id || found.args != args {
+                if found.task != task
+                    || found.grant_id != grant_id
+                    || found.args != args
+                    || found.queue != req.queue
+                {
                     bail!(Refusal("CONFLICT"));
                 }
                 // Priority only orders waiting work; it is not part of identity.
@@ -699,6 +716,16 @@ impl Ledger {
             None => {
                 // Charge a grant exactly once per new durable attempt, including
                 // retries. A duplicate after a lost acknowledgement is free.
+                if let Some(queue) = &req.queue {
+                    let existing: Option<usize> = tx.query_row(
+                        "SELECT queue_slots FROM attempts WHERE peer=?1 AND mission=?2 AND queue_run=?3 LIMIT 1",
+                        params![peer, mission, queue.run], |r| r.get(0)
+                    ).optional()?;
+                    ensure!(
+                        existing.is_none_or(|n| n == queue.slots),
+                        Refusal("CONFLICT")
+                    );
+                }
                 let grant = tx.query_row(
                     "SELECT * FROM grants WHERE id=?1",
                     [grant_id],
@@ -719,7 +746,8 @@ impl Ledger {
                 }
                 tx.execute(
                     "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,
-                     priority,queued_ms,phase) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued')",
+                     priority,queued_ms,phase,queue_run,queue_slots)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued',?10,?11)",
                     params![
                         peer,
                         mission,
@@ -729,7 +757,9 @@ impl Ledger {
                         serde_json::to_string(args)?,
                         job,
                         now_ms(),
-                        priority
+                        priority,
+                        req.queue.as_ref().map(|q| &q.run),
+                        req.queue.as_ref().map(|q| q.slots)
                     ],
                 )?;
                 Attempt {
@@ -744,6 +774,7 @@ impl Ledger {
                     priority,
                     phase: "queued".into(),
                     inputs: None,
+                    queue: req.queue.clone(),
                 }
             }
         };

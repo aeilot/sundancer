@@ -18,6 +18,8 @@ use sundancer_runtime::{
 #[derive(Parser)]
 #[command(name = "/run", disable_version_flag = true)]
 struct Run {
+    #[command(flatten)]
+    rule: net::Retest,
     /// An authorized mission, or a saved workflow name.
     name: String,
     /// Parameters, repeats (x5), and optional @device selections.
@@ -35,6 +37,8 @@ struct Run {
     #[arg(long, default_value_t = 1)]
     per_device: usize,
     #[arg(long)]
+    offline: bool,
+    #[arg(long)]
     into: Option<PathBuf>,
 }
 
@@ -42,16 +46,8 @@ fn identifier() -> String {
     format!("r{}", now_ms())
 }
 
-fn settings(dev: &Device, run: &str) -> Settings {
-    Settings {
-        concurrency: 4,
-        per_device: Some(1),
-        priority: 0,
-        routes: Default::default(),
-        no_mdns: false,
-        into: dev.home().join("results").join(run),
-        poll: Duration::from_millis(250),
-    }
+pub(super) fn settings(dev: &Device, run: &str) -> Settings {
+    Settings::for_run(dev, run)
 }
 
 async fn catalogue(
@@ -86,9 +82,6 @@ async fn catalogue(
             Err(e) => skipped.push(format!("@{alias} · {e}")),
         }
     }
-    if !selected.is_empty() {
-        ensure!(skipped.is_empty(), "{}", skipped.join(", "));
-    }
     Ok((list, skipped))
 }
 
@@ -112,6 +105,7 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
     let id = input.id.unwrap_or_else(identifier);
     let mut config = settings(dev, &id);
     config.per_device = Some(input.per_device);
+    config.offline = input.offline;
     if let Some(dir) = input.into {
         config.into = std::path::absolute(dir)?;
     }
@@ -123,6 +117,7 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
             "saved workflow keeps devices, mode and expected files"
         );
         let overrides = workflow::Overrides {
+            retest: input.rule.rule(),
             params,
             repeats,
             max_attempts: input.attempts,
@@ -132,6 +127,11 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
     } else {
         let name = name.strip_prefix("mission-").unwrap_or(name);
         let (mut options, skipped) = catalogue(dev, fleet, &selected, Some(name)).await?;
+        ensure!(
+            selected.is_empty() || skipped.is_empty(),
+            "{}",
+            skipped.join(", ")
+        );
         warnings.extend(skipped);
         if let Some(grant) = input.grant {
             options.retain(|c| c.program.grant == grant);
@@ -169,6 +169,7 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
             targets.sort_by_key(|t| selected.iter().position(|d| d == &t.device));
         }
         Spec {
+            retest: input.rule.rule(),
             run: id,
             mission: name.into(),
             params,
@@ -179,6 +180,9 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
             each_target: input.each,
         }
     };
+    if config.offline {
+        config.concurrency = spec.targets.len().saturating_mul(input.per_device);
+    }
     let plan = plan::preview(dev, spec, config).await?;
     Ok(Answer::Plan(Box::new(plan), warnings))
 }
@@ -243,6 +247,7 @@ fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
 
 pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<Answer> {
     match work {
+        Work::Share(action) => super::share::perform(dev, fleet, action).await,
         Work::Run(line) => run(dev, fleet, &line).await,
         Work::Start(plan) => {
             let result = controller::start(
@@ -357,11 +362,33 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 format!("Results   {}", root.display()),
                 String::new(),
             ];
+            if let Some(progress) = &report.summary.retest {
+                lines.push(format!(
+                    "Top {} on @{}   ·   {} repeats per winner",
+                    progress.rule.top,
+                    fleet.label(&progress.baseline),
+                    progress.rule.repeats
+                ));
+                for (rank, w) in progress.winners.iter().enumerate() {
+                    lines.push(format!(
+                        "  {}. {}   ·   {:.4} {}",
+                        rank + 1,
+                        w.args.join(", "),
+                        w.mean,
+                        w.unit
+                    ));
+                }
+                if let Some(issue) = &progress.issue {
+                    lines.push(issue.clone());
+                }
+            }
+            let tag = |stage| if stage == 2 { "Retest   " } else { "" };
             if !report.comparisons.is_empty() {
                 lines.push("Relative throughput   ·   complete matching groups".into());
                 for pair in &report.comparisons {
                     lines.push(format!(
-                        "{}   @{} / @{}   {:.3}×   n={} each",
+                        "{}{}   @{} / @{}   {:.3}×   n={} each",
+                        tag(pair.stage),
                         pair.args.join(", "),
                         fleet.label(&pair.device),
                         fleet.label(&pair.baseline),
@@ -374,7 +401,8 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
             for group in report.groups {
                 let s = group.series;
                 lines.push(format!(
-                    "{} · {} / {}  {}   {:.4} {}   n={}",
+                    "{}{} · {} / {}  {}   {:.4} {}   n={}",
+                    tag(s.stage),
                     fleet.label(&s.device),
                     s.hardware,
                     s.backend,
@@ -414,9 +442,9 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
             }
             Ok(Answer::Page("Local drafts".into(), lines))
         }
-        Work::Analyze(run, question, agents) => {
+        Work::Analyze(run, question, agents, prior) => {
             let results = Runs::open(dev.home())?.settings(&run)?.into;
-            let decision = analysis::analyze(
+            let decision = analysis::analyze_with(
                 dev.home(),
                 &dev.id().to_string(),
                 analysis::Request {
@@ -426,6 +454,7 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                     results: Some(results),
                     timeout: Duration::from_secs(300),
                 },
+                prior,
             )
             .await?;
             let answer = &decision["output"];
@@ -482,6 +511,14 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
             let mission = missions.next();
             ensure!(missions.next().is_none(), "select one mission per plan");
             let (grants, mut notes) = catalogue(dev, fleet, &selected, mission).await?;
+            if grants.is_empty() && agents.iter().all(|a| !a.contains('@')) {
+                return super::share::design_goal(dev, fleet, goal, agents).await;
+            }
+            ensure!(
+                selected.is_empty() || notes.is_empty(),
+                "{}. Use /design for a new script.",
+                notes.join(", ")
+            );
             let id = identifier();
             let config = settings(dev, &id);
             let request = analysis::Request {

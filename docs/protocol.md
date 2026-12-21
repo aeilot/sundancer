@@ -1,8 +1,10 @@
 # Protocol Specification · v1
 
-本文描述 Sundancer MVP 在 Beacon 上实际使用的帧与方法。两端请使用同一版本。协议没有跨版本兼容承诺。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络端只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
+本文描述 Sundancer v1 在 Beacon 上实际使用的帧与方法。两端请使用同一版本。协议没有跨版本兼容承诺。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
 
 ## 建立连接
+
+本机用 `sundancer node serve` 启动服务。程序先核对遗留进程、恢复共识组，绑定本机控制端口并原子替换 `runtime/control.json`，再向标准输出写入包含 `endpoint`、`addresses` 和 `mdns` 的一行 JSON。调用方读到这一行就可以向本机发送命令。该文件包含私有凭据，不要在日志里打印或发送给对端。
 
 1. 使用 iroh Minimal、私网直连和各端持久身份。通过 LAN 发现或现有 Tailscale 网络找到地址，再由 QUIC 握手确认 EndpointId。地址、昵称和远端提供的文本均不能证明身份。
 2. `sundancer/pair/1` 只处理 `pair.request`。加入方核对所有者身份，提交 `credential`。通用邀请先返回 `pending: true`，所有者核对并同意后，服务端原子消费邀请并返回签名名册。定向邀请提前绑定加入方 EndpointId。设备加入时不会得到任务、数据或 Agent 权限。
@@ -33,11 +35,15 @@
 
 已有 Raft 组的 Mission 不允许直接 `task.submit`。控制端通过本机私有通道提出 `mission.assign`，必要时转发给 Leader。多数派提交后由目标 Worker 本地应用并检查 grant。提交成功不等于执行端已接单。目标设备已知拒绝时会保留拒绝原因。
 
+`task.submit` 和 `mission.assign` 均支持可选的 `queue`，例如 `{"run":"first","slots":1}`。目标 Worker 按原发送者、Mission 和运行限制本机并行数。相同尝试 ID 不允许更换队列，同一队列不允许更改额度。`task.status` 回传队列信息，控制器核对任务、尝试、参数、授权和额度后再计算接单进度。普通请求可省略此字段。
+
 ## 方法与授权边界
 
 | 方法 | 关键输入 | 授权和结果 |
 | --- | --- | --- |
-| `node.capabilities` | 空对象 | 当前成员可读设备身份、Native 后端、沙箱状态、资源池槽位和采样时间 |
+| `node.capabilities` | 空对象 | 当前成员可读身份、版本、平台、并行度、资源池、解释器可用性和加速器提示。`script_review` 与 `offline_queue` 用于上线前检查。不会启动测试脚本 |
+| `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | 保存待审文本，返回 `id, state, digest`。重复提交返回当前决定，同 ID 更改申请内容会被拒绝 |
+| `review.status` | `id` | 仅原发送者及原成员版本可读。已批准状态会重新检查授权。网络没有批准接口 |
 | `grant.list`、`grant.describe` | 空对象或 `mission_id, grant_id` | 仅列出调用方有效的脚本权限，含参数、摘要、输出、剩余次数及到期时间，隐藏主机路径 |
 | `task.submit` | 见上例 | 仅限直接分派，不能创建或扩大 grant |
 | `task.status`、`task.cancel` | `mission_id, attempt_id` | 只操作属于请求方的 Attempt，检查授权和当前状态 |
@@ -50,6 +56,10 @@
 | `pilot.result` | `id` | 在授权有效期内读取原回执。状态为 `pending`、`finished` 或 `unknown`。不启动推理 |
 
 Raft 复用节点控制流。`raft.append`、`raft.vote`、`raft.prevote`、`raft.snapshot` 和 `raft.transfer` 携带 `mission` 和 openraft 的 serde 结构。`mission.propose` 使用 `mission` 与 `command`，其中 `by` 必须等于已认证的直接发送者。`mission.status` 只对参与该组的节点开放。当前版本使用固定投票组。
+
+`recipe` 仅允许 `language, source, params, repeats, outputs` 和可选 `retest`。源码为不超过 64 KiB、2048 行的 UTF-8 文本，拒绝终端控制符和隐藏方向字符。单份序列化请求上限 128 KiB。默认有效期 24 小时，每个发送者最多保留 64 份未过期的来信，含已处理的请求。解释器路径、资源池和接收端授予执行权的操作都留在接收端。
+
+分析交接时，`brief` 可按用户的明确选择附带 `previous_decision`，只包括同一次运行的 ID、上一个问题和回答摘要。分析组的 `stage` 区分初测和复测。普通分析不附带上一次对话。
 
 ## 事件游标
 

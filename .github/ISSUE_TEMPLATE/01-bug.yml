@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a reproducible problem with a run, worker, agent or result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a possible security issue, [report privately](https://github.com/aeilot/sundancer/security).
+        For a public report, use synthetic inputs and redact invitations, IDs, addresses, tokens and paths.
+  - type: input
+    id: version
+    attributes:
+      label: Sundancer version or commit
+      description: Run `sundancer --version`. Include a short Git revision for source builds.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Systems and roles
+      description: List the OS, CPU architecture, controller, workers and relevant network setup. Include the agent CLI version only if applicable.
+      placeholder: "Controller and worker on macOS arm64, second worker on Linux x86-64, private LAN."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest command sequence. Note disconnects, restarts and whether a run was resumed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include relevant counts or a short redacted error. Do not upload the workspace, full reports or raw agent logs.
+    validations:
+      required: true

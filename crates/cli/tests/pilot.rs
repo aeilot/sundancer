@@ -409,7 +409,13 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     let via = json!({ arch.id.clone(): arch.addr.clone() });
     let mcp_into = root.join("mcp");
     let start = json!({"name":"start_workflow","arguments":{"name":"squares","run":"via-mcp",
-        "into":mcp_into.to_str().unwrap(),"routes":via}});
+        "into":mcp_into.to_str().unwrap(),"routes":via,"offline":true,"per_device":1}});
+    let mut invalid = start.clone();
+    invalid["arguments"]["retest"] = json!({"top":1,"repeats":2});
+    let rejected = rpc(5, "tools/call", invalid);
+    assert_eq!(rejected["isError"], true);
+    assert!(rejected.to_string().contains("benchmark.json"));
+    assert!(!mcp_into.exists());
     let started = rpc(3, "tools/call", start.clone());
     assert_eq!(started["isError"], false, "{started}");
     // Asking again starts nothing new.
@@ -424,7 +430,7 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     // The run continues after the session closed.
     wait_for("the MCP-started run", || {
         let s = json(&ctl.home, &["matrix", "status", "via-mcp"]);
-        s["valid"] == 3
+        s["valid"] == 3 && s["offline"]["ready"] == true
     });
     assert_eq!(
         json(&ctl.home, &["job", "list", "--json"])

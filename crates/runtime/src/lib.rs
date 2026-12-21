@@ -8,12 +8,16 @@ pub mod client;
 mod consensus;
 pub mod control;
 pub mod delegation;
+pub mod design;
 pub mod draft;
 pub mod events;
+pub mod history;
 mod ledger;
 pub mod matrix;
 pub mod plan;
+pub mod refine;
 pub mod report;
+pub mod review;
 pub mod sharing;
 pub mod workflow;
 
@@ -66,6 +70,38 @@ const IDLE: Duration = Duration::from_secs(60);
 const ADMISSION_TICK: Duration = Duration::from_millis(250);
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// Concurrency reserved for a controller's run on this worker. Workers
+/// continue to apply local resource limits independently of this ceiling.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfflineQueue {
+    pub run: String,
+    pub slots: usize,
+}
+
+impl OfflineQueue {
+    fn valid(&self, task: &str, attempt: &str) -> bool {
+        valid_id(&self.run)
+            && self.run.len() <= 24
+            && (1..=256).contains(&self.slots)
+            && attempt
+                .strip_prefix(&format!("{}-{task}-a", self.run))
+                .and_then(|s| s.parse::<u32>().ok())
+                .is_some_and(|n| (1..=20).contains(&n))
+    }
+
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Self>> {
+        let run: Option<String> = row.get("queue_run")?;
+        run.map(|run| {
+            Ok(Self {
+                run,
+                slots: row.get("queue_slots")?,
+            })
+        })
+        .transpose()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submit {
@@ -77,6 +113,8 @@ pub struct Submit {
     /// Orders waiting work on the worker. Never widens a grant.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub priority: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<OfflineQueue>,
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -134,6 +172,9 @@ fn view(
         "state": state.unwrap_or("accepted"),
         "revision": 0,
     });
+    if let Some(queue) = &record.queue {
+        value["queue"] = json!(queue);
+    }
     if let Some(inputs) = record
         .inputs
         .as_deref()
@@ -192,10 +233,11 @@ impl Context {
             // Replicated missions must never bypass the quorum via task.submit.
             bail!(Refusal("DENIED"));
         }
+        let queued = req.queue.is_some();
         self.enqueue(peer, req)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
-        if !matches!(self.admit(), Ok(false)) {
+        if queued || !matches!(self.admit(), Ok(false)) {
             self.groups.ready.notify_one();
         }
         self.status(peer, attempt, false)
@@ -210,7 +252,11 @@ impl Context {
             &req.attempt_id,
             &req.grant_id,
         ])?;
-        if req.args.len() > 32
+        if req
+            .queue
+            .as_ref()
+            .is_some_and(|q| !q.valid(&req.task_id, &req.attempt_id))
+            || req.args.len() > 32
             || req
                 .args
                 .iter()
@@ -226,15 +272,7 @@ impl Context {
         if grant.snapshot.is_none() {
             ledger.argv(&grant, &req.args, None)?;
         }
-        ledger.accept(
-            peer,
-            &req.mission_id,
-            &req.attempt_id,
-            &req.task_id,
-            &req.grant_id,
-            &req.args,
-            req.priority,
-        )?;
+        ledger.accept(peer, &req)?;
         Ok(())
     }
 
@@ -248,6 +286,7 @@ impl Context {
         let ledger = Ledger::open(self.dev.home())?;
         let store = Store::open(self.dev.home())?;
         let mut busy: BTreeMap<String, usize> = BTreeMap::new();
+        let mut running = BTreeMap::new();
         for a in ledger.launched()? {
             match store.status(&a.job) {
                 Ok(job) if !job.active() => {
@@ -256,10 +295,26 @@ impl Context {
                 _ => {
                     let pool = ledger.grant_by_id(&a.grant_id)?.pool;
                     *busy.entry(pool).or_default() += 1;
+                    if let Some(queue) = a.queue {
+                        *running.entry((a.peer, a.mission, queue.run)).or_insert(0) += 1;
+                    }
                 }
             }
         }
         for q in ledger.queued()? {
+            let lane = q.queue.as_ref().map(|queue| {
+                (
+                    (q.peer.clone(), q.mission.clone(), queue.run.clone()),
+                    queue.slots,
+                )
+            });
+            if lane
+                .as_ref()
+                .is_some_and(|(key, cap)| running.get(key).is_some_and(|n| n >= cap))
+            {
+                waiting = true;
+                continue;
+            }
             let grant = match ledger.authorize(&self.dev, &q.peer, &q.mission, &q.grant_id) {
                 Ok(grant) => grant,
                 Err(e) if e.is::<Refusal>() => {
@@ -282,6 +337,9 @@ impl Context {
                 Ok(()) => {
                     ledger.set_phase(&q.job, "queued", "launched")?;
                     *busy.entry(grant.pool).or_default() += 1;
+                    if let Some((key, _)) = lane {
+                        *running.entry(key).or_insert(0) += 1;
+                    }
                 }
                 Err(e) if e.is::<Unavailable>() || e.is::<Refusal>() => {
                     let reason = if e.is::<Unavailable>() {
@@ -402,12 +460,9 @@ impl Context {
         match method {
             "node.capabilities" => {
                 params::<Empty>(value)?;
-                Ok(
-                    json!({"endpoint":self.dev.id().to_string(),"backend":"native",
-                    "sandbox":false,"slots":self.options.slots,
-                    "sampled_ms":sundancer_beacon::now_ms()}),
-                )
+                Ok(review::capabilities(&self.dev, &self.options))
             }
+            "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
             "pilot.offer" | "pilot.submit" | "pilot.result" => {
                 delegation::handle(&self.dev, peer, method, value)
             }
@@ -469,11 +524,14 @@ impl Context {
     }
 }
 
+/// Announce readiness only after recovery and publication of the new control
+/// ticket. Callers may send local commands as soon as they read the announcement.
 pub async fn serve(
     dev: Device,
     listener: Listener,
     launch: Launch,
     options: Options,
+    ready: impl FnOnce(&Device, &Listener) -> Result<()>,
 ) -> Result<()> {
     let home = dev.home().to_owned();
     // Settle jobs whose supervisor vanished while no node was serving.
@@ -488,6 +546,7 @@ pub async fn serve(
         admission: Mutex::new(()),
     });
     tokio::spawn(control::serve(control, token, ctx.clone()));
+    ready(&ctx.dev, &listener)?;
     let mut active = JoinSet::new();
     // Direct submissions run admission immediately. Raft wakes us *after*
     // commit. Only a non-empty queue needs fast polling for newly free slots.

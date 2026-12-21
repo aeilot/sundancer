@@ -2,6 +2,9 @@
 name = "sundancer-ignition"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Persistent native jobs, progress and process supervision for Sundancer"
 publish = false
 
 [dependencies]

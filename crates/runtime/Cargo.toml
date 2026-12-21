@@ -2,6 +2,9 @@
 name = "sundancer-runtime"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Experiment planning, authorization, scheduling and result verification for Sundancer"
 publish = false
 
 [dependencies]

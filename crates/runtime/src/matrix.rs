@@ -39,6 +39,8 @@ pub struct Spec {
     /// Benchmark each device independently instead of sharing the work.
     #[serde(default)]
     pub each_target: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retest: Option<crate::refine::Rule>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -56,12 +58,47 @@ pub struct Settings {
     pub priority: i64,
     pub routes: HashMap<String, String>,
     pub per_device: Option<usize>,
+    /// Hand the whole matrix to workers ahead of time. Each worker enforces
+    /// its portion of the parallel limit even if the controller disappears.
+    #[serde(default)]
+    pub offline: bool,
     pub no_mdns: bool,
     pub into: PathBuf,
     pub poll: Duration,
 }
 
 impl Settings {
+    /// User-facing defaults for a new experiment. The CLI may override
+    /// these explicitly, while a resumed controller uses its recorded settings.
+    pub fn for_run(dev: &Device, run: &str) -> Self {
+        Self {
+            concurrency: 4,
+            per_device: Some(1),
+            offline: false,
+            priority: 0,
+            routes: Default::default(),
+            no_mdns: false,
+            into: dev.home().join("results").join(run),
+            poll: Duration::from_millis(250),
+        }
+    }
+
+    pub fn worker_limit(&self, spec: &Spec) -> usize {
+        let total = if self.offline {
+            self.concurrency / spec.targets.len().max(1)
+        } else {
+            self.concurrency
+        };
+        self.per_device.unwrap_or(total).min(total)
+    }
+
+    fn queue(&self, spec: &Spec) -> Option<crate::OfflineQueue> {
+        self.offline.then(|| crate::OfflineQueue {
+            run: spec.run.clone(),
+            slots: self.worker_limit(spec),
+        })
+    }
+
     pub fn validate(&self, spec: &Spec) -> Result<()> {
         ensure!(
             (1..=256).contains(&self.concurrency),
@@ -72,6 +109,16 @@ impl Settings {
             "per-device concurrency must be positive"
         );
         ensure!(!self.poll.is_zero(), "poll interval must be positive");
+        if self.offline {
+            ensure!(
+                self.concurrency >= spec.targets.len(),
+                "offline queues need at least one slot per target"
+            );
+            ensure!(
+                spec.sample_count()? <= 1024,
+                "offline queues support up to 1024 samples per run"
+            );
+        }
         ensure!(
             self.routes
                 .keys()
@@ -109,6 +156,18 @@ pub struct Summary {
     pub retried: usize,
     pub devices: Vec<DeviceProgress>,
     pub problems: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offline: Option<QueueProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retest: Option<crate::refine::Progress>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct QueueProgress {
+    /// Worker-confirmed tasks, including those already collected. A Raft
+    /// commit or an unacknowledged submit alone is insufficient.
+    pub received: usize,
+    pub ready: bool,
 }
 
 impl Summary {
@@ -155,8 +214,12 @@ impl Spec {
             }
             row_bytes += values.iter().map(String::len).max().unwrap_or(0) + 24;
         }
+        if let Some(rule) = self.retest {
+            rule.validate(self, count)?;
+            count += rule.samples(self);
+        }
         ensure!(
-            count * row_bytes <= 64 * 1024 * 1024,
+            count <= 100_000 && count * row_bytes <= 64 * 1024 * 1024,
             "expanded arguments too large"
         );
         let mut names = HashSet::new();
@@ -177,7 +240,7 @@ impl Spec {
         Ok(())
     }
 
-    fn fanout(&self) -> usize {
+    pub(crate) fn fanout(&self) -> usize {
         if self.each_target {
             self.targets.len()
         } else {
@@ -192,7 +255,8 @@ impl Spec {
             .iter()
             .fold(self.repeats as usize * self.fanout(), |n, (_, v)| {
                 n * v.len()
-            }))
+            })
+            + self.retest.map_or(0, |rule| rule.samples(self)))
     }
 
     /// Every parameter combination and repeat, in a stable order. The first
@@ -262,14 +326,14 @@ impl Runs {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         // Serialize concurrent first opens, including upgrades from v1/v2.
-        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 4 {
+        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 6 {
             let tx = rusqlite::Transaction::new_unchecked(
                 &db,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (0..=4).contains(&version),
+                (0..=6).contains(&version),
                 "unsupported runs database version {version}"
             );
             if version < 1 {
@@ -283,6 +347,12 @@ impl Runs {
             }
             if version < 4 {
                 tx.execute_batch(include_str!("runs_v4.sql"))?;
+            }
+            if version < 5 {
+                tx.execute_batch(include_str!("runs_v5.sql"))?;
+            }
+            if version < 6 {
+                tx.execute_batch(include_str!("runs_v6.sql"))?;
             }
             tx.commit()?;
         }
@@ -331,9 +401,12 @@ impl Runs {
                 )?;
                 for (i, (task, args)) in spec.tasks().into_iter().enumerate() {
                     tx.execute(
-                        "INSERT INTO run_tasks VALUES (?1,?2,?3,?4,'pending',NULL)",
+                        "INSERT INTO run_tasks(run,task,position,args,state) VALUES (?1,?2,?3,?4,'pending')",
                         params![spec.run, task, i as i64, serde_json::to_string(&args)?],
                     )?;
+                }
+                if let Some(rule) = spec.retest {
+                    rule.reserve(tx, spec)?;
                 }
             }
         }
@@ -371,17 +444,22 @@ impl Runs {
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         Self::prepare_tasks(&tx, spec)?;
-        let saved: Option<(String, bool, Option<String>)> = tx
+        let saved: Option<(String, bool, Option<String>, String)> = tx
             .query_row(
-                "SELECT destination,replicated,approved FROM run_context WHERE run=?1",
+                "SELECT destination,replicated,approved,settings FROM run_context WHERE run=?1",
                 [&spec.run],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
         let approval = approved
             .map(|p| serde_json::to_string(&p.programs))
             .transpose()?;
-        if let Some((path, use_raft, old)) = saved {
+        if let Some((path, use_raft, old, prior)) = saved {
+            let prior: Settings = serde_json::from_str(&prior)?;
+            ensure!(
+                prior.queue(spec) == settings.queue(spec),
+                "cannot change an offline queue or its parallel limit on resume"
+            );
             ensure!(path == destination, "results for this run belong in {path}");
             ensure!(
                 use_raft == replicated,
@@ -402,6 +480,10 @@ impl Runs {
                 );
             }
         } else {
+            ensure!(
+                (!settings.offline && spec.retest.is_none()) || approved.is_some(),
+                "preview the grants and device capabilities before starting this run"
+            );
             for name in ["summary.json", "report.json", "report.md"] {
                 ensure!(
                     !settings.into.join(name).try_exists()?,
@@ -581,6 +663,7 @@ impl Runs {
             .db
             .query_row(
                 "SELECT task,args FROM run_tasks WHERE run=?1 AND state='pending'
+                 AND (stage=1 OR (args!='[]' AND EXISTS(SELECT 1 FROM selections WHERE run=?1 AND issue IS NULL)))
                  AND position % ?2 = ?3 ORDER BY position LIMIT 1",
                 params![run, lane.map_or(1, |(_, n)| n), lane.map_or(0, |(i, _)| i)],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -707,6 +790,21 @@ impl Runs {
             })?
             .collect::<rusqlite::Result<_>>()?;
         let get = |k: &str| counts.get(k).copied().unwrap_or(0);
+        let offline = if self.db.query_row(
+            "SELECT coalesce(json_extract(settings,'$.offline'),0) FROM run_context WHERE run=?1",
+            [run], |r| r.get::<_,bool>(0)
+        ).optional()?.unwrap_or(false) {
+            let received = self.db.query_row(
+                "SELECT count(*) FROM run_attempts WHERE run=?1
+                 AND state IN ('accepted','queued','starting','running','collecting','valid')",
+                [run], |r| r.get::<_,usize>(0)
+            )?;
+            Some(QueueProgress {received, ready: received == tasks})
+        } else { None };
+        let retest = spec
+            .retest
+            .map(|rule| rule.progress(self, &spec, tasks))
+            .transpose()?;
         Ok(Summary {
             run: run.into(),
             mission: spec.mission,
@@ -719,6 +817,8 @@ impl Runs {
             attempts,
             retried: retried as usize,
             problems,
+            offline,
+            retest,
         })
     }
 
@@ -758,7 +858,7 @@ impl Runs {
             "SELECT t.task, t.args, t.state, t.reason,
                 (SELECT json_group_array(json_object('attempt',a.attempt,'device',a.device,
                     'state',a.state,'exit_code',a.exit_code))
-                 FROM run_attempts a WHERE a.run=t.run AND a.task=t.task)
+                 FROM run_attempts a WHERE a.run=t.run AND a.task=t.task),t.stage
              FROM run_tasks t WHERE t.run=?1 ORDER BY t.position",
         )?;
         let rows: Vec<Value> = stmt
@@ -768,7 +868,8 @@ impl Runs {
                 Ok(json!({"task":r.get::<_,String>(0)?,
                     "args":serde_json::from_str::<Value>(&args).unwrap_or(Value::Null),
                     "state":r.get::<_,String>(2)?,"reason":r.get::<_,Option<String>>(3)?,
-                    "attempts":serde_json::from_str::<Value>(&attempts).unwrap_or(Value::Null)}))
+                    "attempts":serde_json::from_str::<Value>(&attempts).unwrap_or(Value::Null),
+                    "stage":r.get::<_,i64>(5)?}))
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(json!(rows))
@@ -949,6 +1050,7 @@ impl Runner<'_> {
                 json!({
                 "mission":req.mission_id,"task":req.task_id,"attempt":req.attempt_id,
                 "device":row.device,"grant":req.grant_id,"args":req.args,"priority":req.priority,
+                "queue":req.queue,
                 "wait_ms":2500}),
             )
             .await?;
@@ -987,7 +1089,16 @@ impl Runner<'_> {
             if artifact.name == "benchmark.json" && self.spec.expect.contains(&artifact.name) {
                 let bytes = crate::report::verified_bytes(&output, artifact, 65536)?;
                 let args: Vec<String> = serde_json::from_value(status["args"].clone())?;
-                crate::report::Measurement::check(&bytes, &row.task, &row.attempt, &args)?;
+                let measurement =
+                    crate::report::Measurement::check(&bytes, &row.task, &row.attempt, &args)?;
+                if self.spec.retest.is_some() {
+                    self.runs.check_measurement(
+                        &self.spec.run,
+                        &row.task,
+                        &row.device,
+                        &measurement,
+                    )?;
+                }
             }
         }
         Ok(Receipt {
@@ -1091,6 +1202,7 @@ impl Runner<'_> {
                     grant_id: grant.clone(),
                     args: args.clone(),
                     priority: self.settings.priority,
+                    queue: self.settings.queue(&self.spec),
                 },
             )
             .await
@@ -1115,6 +1227,7 @@ impl Runner<'_> {
                     || status["task_id"] != row.task
                     || status["grant_id"] != grant
                     || status["args"] != json!(args)
+                    || status["queue"] != json!(self.settings.queue(&self.spec))
                 {
                     self.refuse(row, "mismatched attempt")?;
                     return Ok(Outcome::Wait);
@@ -1165,45 +1278,53 @@ impl Runner<'_> {
         }
     }
 
-    fn pick_target(&self, load: &HashMap<String, usize>) -> Result<Option<(String, String, u32)>> {
+    fn reservations(&self) -> Result<HashMap<String, u32>> {
         // For shared runs a fast target may use up its allowance long
         // before the other targets. Include all in-flight reservations
         // and retries in the local estimate. Admission remains authoritative.
-        let mut depleted = HashSet::<String>::new();
-        if !self.spec.each_target && self.programs.values().any(|g| g.remaining_runs.is_some()) {
-            let mut totals = self
-                .runs
-                .db
-                .prepare("SELECT device,count(*) FROM run_attempts WHERE run=?1 GROUP BY device")?;
-            let used: HashMap<String, u32> = totals
-                .query_map([&self.spec.run], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (device, grant) in &self.programs {
-                if grant
-                    .remaining_runs
-                    .is_some_and(|n| used.get(device).copied().unwrap_or(0) >= n)
-                {
-                    depleted.insert(device.clone());
-                }
-            }
+        if self.spec.each_target || self.programs.values().all(|g| g.remaining_runs.is_none()) {
+            return Ok(HashMap::new());
         }
+        let mut totals = self
+            .runs
+            .db
+            .prepare("SELECT device,count(*) FROM run_attempts WHERE run=?1 GROUP BY device")?;
+        Ok(totals
+            .query_map([&self.spec.run], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn pick_target(
+        &self,
+        load: &HashMap<String, usize>,
+        used: &HashMap<String, u32>,
+    ) -> Result<Option<(String, String, u32)>> {
+        let depleted = |id: &str| {
+            !self.spec.each_target
+                && self
+                    .programs
+                    .get(id)
+                    .and_then(|g| g.remaining_runs)
+                    .is_some_and(|n| used.get(id).copied().unwrap_or(0) >= n)
+        };
+        let all_depleted = self.spec.targets.iter().all(|t| depleted(&t.device));
         let mut choices: Vec<_> = self
             .spec
             .targets
             .iter()
             .enumerate()
-            .filter(|(_, t)| {
-                depleted.len() == self.spec.targets.len() || !depleted.contains(&t.device)
-            })
+            .filter(|(_, t)| all_depleted || !depleted(&t.device))
             .filter(|(_, t)| {
                 self.down_until
                     .get(&t.device)
                     .is_none_or(|until| Instant::now() >= *until)
             })
             .filter(|(_, t)| {
-                self.settings
-                    .per_device
-                    .is_none_or(|cap| load.get(&t.device).copied().unwrap_or(0) < cap)
+                self.settings.offline
+                    || self
+                        .settings
+                        .per_device
+                        .is_none_or(|cap| load.get(&t.device).copied().unwrap_or(0) < cap)
             })
             .collect();
         choices.sort_by_key(|(_, t)| load.get(&t.device).copied().unwrap_or(0));
@@ -1225,19 +1346,34 @@ impl Runner<'_> {
     async fn run(&mut self) -> Result<Summary> {
         let run = self.spec.run.clone();
         loop {
+            // Monitor the head of each offline queue. Farther queued tasks
+            // have already been acknowledged and need no per-task stream yet.
+            let mut queued = HashMap::new();
             for row in self.runs.active(&run)? {
+                if self.settings.offline && row.state == "queued" {
+                    let position = queued.entry(row.device.clone()).or_insert(0usize);
+                    *position += 1;
+                    if *position > self.settings.worker_limit(&self.spec).clamp(2, 32)
+                        && !self.watches.contains_key(&row.attempt)
+                    {
+                        continue;
+                    }
+                }
                 self.step(&row).await?;
             }
             let mut active = self.runs.active(&run)?;
+            let mut load = HashMap::new();
+            for row in &active {
+                *load.entry(row.device.clone()).or_default() += 1;
+            }
+            let mut used = self.reservations()?;
             loop {
-                if active.len() >= self.settings.concurrency || self.runs.paused(&run)? {
+                if (!self.settings.offline && active.len() >= self.settings.concurrency)
+                    || self.runs.paused(&run)?
+                {
                     break;
                 }
-                let mut load: HashMap<String, usize> = HashMap::new();
-                for row in &active {
-                    *load.entry(row.device.clone()).or_default() += 1;
-                }
-                let Some((device, task, ordinal)) = self.pick_target(&load)? else {
+                let Some((device, task, ordinal)) = self.pick_target(&load, &used)? else {
                     break;
                 };
                 let attempt = self.runs.begin(&run, &task, ordinal, &device)?;
@@ -1249,10 +1385,27 @@ impl Runner<'_> {
                     state: "submitting".into(),
                 };
                 self.step(&row).await?;
-                active = self.runs.active(&run)?;
+                *used.entry(row.device.clone()).or_default() += 1;
+                // A rejected or immediately completed submission might
+                // have freed this slot already. Only the current task can
+                // change here. Avoid reloading the whole queue per sample.
+                let reserved: bool = self.runs.db.query_row(
+                    "SELECT state='active' FROM run_tasks WHERE run=?1 AND task=?2",
+                    params![run, row.task],
+                    |r| r.get(0),
+                )?;
+                if reserved {
+                    *load.entry(row.device.clone()).or_default() += 1;
+                    active.push(row);
+                }
             }
-            // The active list was refreshed after each admission. Skip the
-            // full matrix aggregation while a worker is still running.
+            // Skip full matrix aggregation while a worker is still running.
+            if active.is_empty()
+                && let Some(rule) = self.spec.retest
+                && rule.advance(&self.runs, &self.spec)?
+            {
+                continue;
+            }
             if active.is_empty() && !self.runs.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM run_tasks WHERE run=?1 AND state IN ('pending','active'))",
                 [&run], |r| r.get::<_,bool>(0),
@@ -1322,9 +1475,14 @@ fn controller_lock(home: &Path, run: &str) -> Result<fs::File> {
 pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary> {
     spec.validate()?;
     let mut runs = Runs::open(dev.home())?;
+    let approval = if (settings.offline || spec.retest.is_some()) && !runs.exists(&spec.run)? {
+        Some(plan::preview(dev, spec.clone(), settings.clone()).await?)
+    } else {
+        None
+    };
     let launch = launch_guard(dev.home(), &spec.run)?;
     let _lock = controller_lock(dev.home(), &spec.run)?;
-    let settings = runs.configure(dev, &spec, settings, None)?;
+    let settings = runs.configure(dev, &spec, settings, approval.as_ref())?;
     drop(launch);
     let replicated = plan::replicated(dev, &spec.mission)?;
     let approved: Option<String> = runs.db.query_row(
@@ -1356,9 +1514,67 @@ pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary
 mod tests {
     use super::*;
 
+    #[test]
+    fn v4_runs_keep_old_settings_and_gain_private_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        let root = home.join("runtime");
+        fs::create_dir_all(&root)?;
+        let path = root.join("runs.db");
+        {
+            let db = Connection::open(&path)?;
+            for ddl in [
+                include_str!("runs.sql"),
+                include_str!("runs_v2.sql"),
+                include_str!("runs_v3.sql"),
+                include_str!("runs_v4.sql"),
+            ] {
+                db.execute_batch(ddl)?;
+            }
+            let settings = json!({"concurrency":2,"priority":0,"routes":{},"per_device":1,
+                "no_mdns":true,"into":home.join("old"),"poll":{"secs":1,"nanos":0}});
+            db.execute(
+                "INSERT INTO runs VALUES ('bench',?1,10)",
+                [serde_json::to_string(&spec())?],
+            )?;
+            db.execute("INSERT INTO run_context(run,destination,settings,replicated) VALUES ('bench','old',?1,0)",
+                [settings.to_string()])?;
+            db.execute_batch(
+                "INSERT INTO run_tasks VALUES('bench','t1',0,'[]','valid',NULL);
+                INSERT INTO analyses VALUES('an-old',0,'bench','why?','codex',NULL,'completed',NULL,
+                '{\"summary\":\"the first measurement\",\"findings\":[],\"next_steps\":[]}',11);",
+            )?;
+        }
+        let runs = Runs::open(&home)?;
+        assert_eq!(runs.spec("bench")?, spec());
+        assert!(!runs.settings("bench")?.offline);
+        assert_eq!(runs.focus()?, (None, "auto".to_string()));
+        assert_eq!(
+            runs.db()
+                .query_row("SELECT stage FROM run_tasks", [], |r| r.get::<_, usize>(0))?,
+            1
+        );
+        runs.select_run("bench")?;
+        runs.select_agent("claude")?;
+        runs.note("bench", "local only")?;
+        assert!(runs.note("bench", "sd1.secret").is_err());
+        drop(runs);
+        let runs = Runs::open(&home)?;
+        assert_eq!(runs.focus()?, (Some("bench".into()), "claude".to_string()));
+        assert_eq!(runs.history("bench", false)?.len(), 3);
+        let excerpt = runs.excerpt("bench")?;
+        assert_eq!(excerpt.question, "why?");
+        assert_eq!(excerpt.summary, "the first measurement");
+        assert!(runs.excerpt("foreign").is_err());
+        runs.db().pragma_update(None, "user_version", 100)?;
+        assert!(Runs::open(&home).is_err());
+        Ok(())
+    }
+
     fn spec() -> Spec {
         Spec {
             run: "bench".into(),
+            retest: None,
             each_target: false,
             mission: "m1".into(),
             params: vec![

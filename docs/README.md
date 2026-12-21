@@ -1,53 +1,53 @@
 # Sundancer documentation
 
-Start with the [project README](../README.md), the [two-machine setup](../crates/runtime/README.md#two-machine-setup) or the [development lab](../crates/runtime/README.md#development-lab). The component guides are in English. The design notes and detailed acceptance procedure are in Simplified Chinese.
+[Project home](../README.md) · [中文文档](#中文文档) · [Changes](../CHANGELOG.md) · [Get help](../SUPPORT.md)
 
-Run `cargo run --locked` to open the real terminal. Press Tab for Mission Control. Use `cargo run --locked -- --demo` to explore a simulated session without starting workers or calling a model.
+New to Sundancer? [Run six measurements on one computer](quick-start.md#run-on-one-computer). The built-in example uses a shell script and works without an agent account. When you can see `6 / 6 verified`, [pair a second device](quick-start.md#pair-once) to compare the same inputs.
 
 ## Guides
 
-| Goal | Guide |
+| Goal | Read |
 | --- | --- |
-| Run a CPU comparison using a local trial archive | [Quick start](quick-start.md) |
-| Pair devices, grant a script and run a matrix | [Runtime](../crates/runtime/README.md) |
-| Supervise a process, publish progress or recover a job | [Ignition](../crates/ignition/README.md) |
-| Pin scripts and reuse a dataset on each workstation | [Strata](../crates/strata/README.md) |
-| Choose a CLI, inspect quota and authorize remote planning or analysis | [Pilot](../crates/pilot/README.md) |
-| Reproduce terminal behavior | [Terminal controls](tui.md) and [PTY test](../dev/m6/terminal.py) |
-| Check the current implementation against the MVP | [Roadmap](roadmap.md) and [acceptance guide](acceptance.md) |
-| Inspect wire and storage contracts | [Protocol](protocol.md) and [data model](data-model.md) |
+| Build from source or choose an archive | [Install and upgrade](distribution.md) |
+| Approve a script and compare two workers | [First experiment](quick-start.md#try-the-built-in-experiment) |
+| Run a sweep, select the best inputs and repeat | [Worked example with 112 measurements](experiments.md) |
+| Run a foreground worker or connect without multicast | [Two-machine setup](../crates/runtime/README.md#two-machine-setup) |
+| Approve a request on a headless machine | [Command-line review](../crates/runtime/README.md#review-a-script-on-a-headless-worker) |
+| Pin an input directory and reuse local data | [Snapshots](../crates/strata/README.md#create-a-snapshot) |
+| Add a planning or analysis call | [Agent decisions](../crates/pilot/README.md) |
+| Recover an interrupted run without starting over | [Troubleshooting](troubleshooting.md) |
 
-## Design notes
+## Reference
 
-| Area | Documents |
+The [system overview](concepts.md) explains which machine stores each record, when you can disconnect and what `verified` means. [Security](../SECURITY.md) describes trust boundaries and private reporting.
+
+| Component | Responsibilities |
 | --- | --- |
-| Six Rust crates and their dependencies | [Architecture](architecture.md) |
-| Workspaces, missions and repeatable experiments | [Missions](mission.md) and [workflows](workflow.md) |
-| Device identity, transport and trust | [Network](network.md) and [permissions](permissions.md) |
-| Agent selection, token accounting and reset-aware scheduling | [Pilot decisions](pilot.md) and [quota](quota.md) |
-| Execution, files and failure recovery | [Scheduling](scheduler.md), [virtual filesystem](vfs.md) and [state](state.md) |
+| [CLI](../crates/cli/README.md) | Terminal commands, shell interface, workspace selection and MCP |
+| [Runtime](../crates/runtime/README.md) | Grants, scheduling, optional consensus, workflows and reports |
+| [Beacon](../crates/beacon/README.md) | Device identities, pairing, discovery and direct connections |
+| [Ignition](../crates/ignition/README.md) | Native jobs, supervision, logs and application progress |
+| [Strata](../crates/strata/README.md) | File snapshots, content verification and external datasets |
+| [Pilot](../crates/pilot/README.md) | Codex and Claude Code adapters, quota windows, usage and handoff |
 
-These notes also describe longer-term designs. Use the roadmap to distinguish shipped behavior from proposed extensions.
+## 中文文档
 
-## How work is organized
+从[中文首页](../README.zh-CN.md)开始。查看 [v1 范围和实测记录](v1.md)了解当前可以使用的功能。[历史路线图](roadmap.md)记录 0.1.0 阶段的工作。设计文档里标注为后续设计的部分尚未交付。
 
-A fleet identifies trusted devices. Each local Sundancer home holds a workspace with multiple missions and runs. A Git repository is optional. Device membership, script execution, snapshot sharing and remote model calls have separate scopes.
+| 主题 | 文档 |
+| --- | --- |
+| 运行实验 | [终端操作](tui.md) · [工作空间与 Mission](mission.md) · [工作流与复测](workflow.md) |
+| 分工与授权 | [工程架构](architecture.md) · [网络与配对](network.md) · [权限边界](permissions.md) |
+| 调度与恢复 | [队列与优先级](scheduler.md) · [状态与共识](state.md) · [快照与文件](vfs.md) |
+| 模型调用 | [Agent 选择](pilot.md) · [额度与记账](quota.md) |
+| 工程参考 | [通信协议](protocol.md) · [数据模型与迁移](data-model.md) · [验收手册](acceptance.md) |
 
-A mission describes a unit of work. In this release, a workflow saves a version of a matrix and its inputs. The controller expands combinations and repeats into stable tasks. Each task may have several attempts, but only one verified result. The runtime can split work across workers or run the complete matrix on every target.
+## Contribute and verify
 
-The terminal stays on the controller. A master agent is an on-demand decision role. An explicitly created mission can elect a Raft leader independently of the selected agent. The leader commits assignments. Each worker checks its own grants and queues jobs by local resource pool. The controller collects evidence and builds the report.
+Read the [contribution guide](../CONTRIBUTING.md) for prerequisites, focused tests and pull requests. Run `python3 -B dev/check_docs.py` from the repository root to check local links and examples.
 
-## Cost and recovery
-
-Runtime handles waiting, progress updates, reconnection, retries, result verification and reporting without inference. A planner or analyst runs only on request. CLI credentials remain on the machine that owns them. Unknown usage stays unknown and shared subscription percentages are never summed.
-
-A running supervisor can outlive the terminal and the worker service. Losing a majority stops new replicated assignments. Work already admitted can continue. If exit evidence is missing, the runtime preserves the uncertain outcome for review.
-
-## Test entry points
-
-- [Native Mac and container comparison](../dev/m6/host.py) and [long-job verification](../dev/m6/endurance.py)
-- [Two-node CSV recovery](../dev/m2/demo.sh)
-- [100-sample comparison](../dev/m6/demo.sh) and [independent verification](../dev/m6/verify.py)
-- [Three-voter network partition](../dev/m6/partition.py)
-- [Metal and CUDA measurements](../examples/accelerator.py) and [accelerator verification](../dev/m6/accelerator.py)
-- [Integration tests](../crates/cli/tests) and [agent event fixtures](../crates/pilot/fixtures/README.md)
+- [First-run lab](../dev/m6/first_run.py) reads the manual setup commands from the guide shipped with each archive.
+- [Terminal acceptance](../dev/v1/terminal.py) exercises real approvals, refusal, recovery and replay with fixed model responses.
+- [Cross-system recovery](../dev/v1/portable.py) stops the controller after worker receipt, then independently verifies both measurement stages.
+- [Upgrade checks](../dev/v1/upgrade.py) exercise old data, identity, grants, atomic installation and replay.
+- [Network and hardware labs](../crates/runtime/README.md#development-lab) cover partitions, disconnects, and optional GPU workloads. See the [evidence and remaining checks](v1.md#100-本地验收) before drawing hardware conclusions.

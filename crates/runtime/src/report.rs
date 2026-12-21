@@ -31,6 +31,7 @@ pub struct Receipt {
 
 #[derive(Debug, Serialize)]
 pub struct Sample {
+    pub stage: u8,
     pub task: String,
     pub args: Vec<String>,
     pub attempt: Option<String>,
@@ -85,6 +86,7 @@ impl Measurement {
 
 #[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq, Serialize)]
 pub struct Series {
+    pub stage: u8,
     pub device: String,
     pub script: String,
     pub args: Vec<String>,
@@ -106,6 +108,7 @@ pub struct Group {
 
 #[derive(Debug, Serialize)]
 pub struct Comparison {
+    pub stage: u8,
     pub baseline: String,
     pub device: String,
     pub args: Vec<String>,
@@ -115,20 +118,36 @@ pub struct Comparison {
 
 /// Only a full pair can establish relative throughput. Missing values, a
 /// changed script, a different unit or input, or a zero baseline suppress it.
-fn compare(groups: &[Group], baseline: &str, repeats: usize) -> Vec<Comparison> {
+fn compare(
+    groups: &[Group],
+    baseline: &str,
+    repeats: usize,
+    retest: Option<crate::refine::Rule>,
+) -> Vec<Comparison> {
+    let required = |stage: u8| {
+        if stage == 1 {
+            repeats
+        } else {
+            retest.map_or(0, |r| r.repeats as usize)
+        }
+    };
     let mut reference = BTreeMap::new();
     for g in groups {
-        if g.series.device == baseline && g.samples.len() == repeats && g.mean > 0.0 {
-            reference.insert(&g.series.args, g);
+        if g.series.device == baseline
+            && g.samples.len() == required(g.series.stage)
+            && g.mean > 0.0
+        {
+            reference.insert((g.series.stage, &g.series.args), g);
         }
     }
     let mut result = Vec::new();
     for g in groups {
         let b = &g.series;
+        let repeats = required(b.stage);
         if b.device == baseline || g.samples.len() != repeats {
             continue;
         }
-        if let Some(a) = reference.get(&b.args)
+        if let Some(a) = reference.get(&(b.stage, &b.args))
             && a.series.unit == b.unit
             && a.series.input == b.input
             && a.series.script == b.script
@@ -136,6 +155,7 @@ fn compare(groups: &[Group], baseline: &str, repeats: usize) -> Vec<Comparison> 
             let ratio = g.mean / a.mean;
             if ratio.is_finite() {
                 result.push(Comparison {
+                    stage: b.stage,
                     baseline: baseline.into(),
                     device: b.device.clone(),
                     args: b.args.clone(),
@@ -184,17 +204,41 @@ impl Report {
             self.missing,
             self.summary.attempts
         );
+        if let Some(retest) = &self.summary.retest {
+            let _ = writeln!(
+                out,
+                "## Retest selection\n\nRanked by mean throughput on {}. Stage 1 covers the initial sweep. Stage 2 repeats the top {} combinations {} times on each target.\n",
+                &retest.baseline[..8],
+                retest.rule.top,
+                retest.rule.repeats
+            );
+            if let Some(issue) = &retest.issue {
+                let _ = writeln!(out, "{}\n", escaped(issue));
+            }
+            for (index, w) in retest.winners.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "{}. {} — {:.5} {}",
+                    index + 1,
+                    escaped(&w.args.join(", ")),
+                    w.mean,
+                    escaped(&w.unit)
+                );
+            }
+            out.push('\n');
+        }
         if !self.comparisons.is_empty() {
             out.push_str("## Relative throughput\n\nRatio = device mean / baseline mean. Only complete groups with matching script, input, parameters and unit are compared. A ratio above 1 means higher measured throughput.\n\n");
             let _ = writeln!(
                 out,
-                "| {} | Device | Baseline | Ratio | Samples per device |\n|---|---|---|---:|---:|",
+                "| Stage | {} | Device | Baseline | Ratio | Samples per device |\n|---|---|---|---|---:|---:|",
                 self.parameters.join(", ")
             );
             for pair in &self.comparisons {
                 let _ = writeln!(
                     out,
-                    "| {} | {} | {} | {:.4}× | {} |",
+                    "| {} | {} | {} | {} | {:.4}× | {} |",
+                    pair.stage,
                     escaped(&pair.args.join(", ")),
                     &pair.device[..8],
                     &pair.baseline[..8],
@@ -208,14 +252,15 @@ impl Report {
             out.push_str("## Measured throughput\n\nArithmetic means use verified samples only. Compare matching inputs, parameters and units. Hardware and backend names come from the benchmark. Different devices and runtimes can affect these results.\n\n");
             let _ = writeln!(
                 out,
-                "| Device | Hardware | Backend | Script SHA-256 | Input | {} | Mean | Min | Max | Unit | Samples |\n|---|---|---|---|---|---|---:|---:|---:|---|---|",
+                "| Stage | Device | Hardware | Backend | Script SHA-256 | Input | {} | Mean | Min | Max | Unit | Samples |\n|---|---|---|---|---|---|---|---:|---:|---:|---|---|",
                 self.parameters.join(", ")
             );
             for g in &self.groups {
                 let k = &g.series;
                 let _ = writeln!(
                     out,
-                    "| {} | {} | {} | {} | {} | {} | {:.5} | {:.5} | {:.5} | {} | {} |",
+                    "| {} | {} | {} | {} | {} | {} | {} | {:.5} | {:.5} | {:.5} | {} | {} |",
+                    k.stage,
                     &k.device[..8],
                     escaped(&k.hardware),
                     escaped(&k.backend),
@@ -341,7 +386,7 @@ impl Runs {
         let summary = self.summary(run)?;
         let mut samples = {
             let mut stmt = tx.prepare(
-                "SELECT t.task,t.args,t.state,t.reason,r.attempt,r.receipt FROM run_tasks t
+                "SELECT t.task,t.args,t.state,t.reason,r.attempt,r.receipt,t.stage FROM run_tasks t
                 LEFT JOIN run_receipts r USING(run,task) WHERE t.run=?1 ORDER BY position",
             )?;
             let mut rows = stmt.query([run])?;
@@ -351,6 +396,7 @@ impl Runs {
                 let reason: Option<String> = r.get(3)?;
                 let receipt: Option<String> = r.get(5)?;
                 samples.push(Sample {
+                    stage: r.get(6)?,
                     task: r.get(0)?,
                     args: serde_json::from_str(&r.get::<_, String>(1)?)?,
                     attempt: r.get(4)?,
@@ -381,6 +427,7 @@ impl Runs {
             verified += 1;
             if let (Some(m), Some(r)) = (&sample.benchmark, &sample.receipt) {
                 let key = Series {
+                    stage: sample.stage,
                     device: r.device.clone(),
                     script: r.program.digest.clone(),
                     args: sample.args.clone(),
@@ -407,7 +454,12 @@ impl Runs {
             }
         }
         let comparisons = if spec.each_target && spec.targets.len() > 1 {
-            compare(&groups, &spec.targets[0].device, spec.repeats as usize)
+            compare(
+                &groups,
+                &spec.targets[0].device,
+                spec.repeats as usize,
+                spec.retest,
+            )
         } else {
             Vec::new()
         };

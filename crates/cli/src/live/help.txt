@@ -1,10 +1,16 @@
 /node   Start the worker on this device
+/start   Try the built-in CPU experiment   ·   /doctor   Check devices
 /pair   Create a five-minute invitation, then /join on the other device
 /fleet   Check the full identity before /approve
 /name @device arch   Set a local nickname
 /route @arch HOST:PORT   Verify a new address. Pair with /join --via HOST:PORT INVITATION
 /draft sh @claude GOAL   Save a script to review, without running it
 /drafts   List local files   ·   /drafts ID   Review a saved script
+/design @codex @local @arch GOAL   Draft an experiment for approval
+/send squares @arch n=1..3 x2 --draft ID   Share reviewed code
+/send bench @local @arch n=1..3 --script bench.sh --output data.csv
+/inbox   Pending requests   ·   /review ID   Read the source   ·   /decline ID
+/sent   Recent deliveries   ·   /launch ID   Check approvals again
 On each worker, approve a reviewed script for its controller.
  /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 Use --draft ID with --interpreter instead of --script for local drafts.
@@ -13,11 +19,16 @@ Use --draft ID with --interpreter instead of --script for local drafts.
 
 /run compare mib=1..10 x5 --each --expect benchmark.json
 Add @local @arch to select devices. Omit --each to share the samples.
+Add --offline to queue all samples. Wait for every worker to acknowledge before disconnecting.
+Add --top 3 --retest 5 to repeat the fastest three combinations five times on each device.
 /save quick   Save this workflow   ·   /run quick x2   Replay it
 /run quick --grant NEW   Replay with an approved replacement grant
 /pause   Finish active work without scheduling more   ·   /resume
 /runs   Browse experiments   ·   /watch ID   Switch focus
 /report   Recheck files   ·   /analyze QUESTION   Ask Pilot
+/status   Recorded progress   ·   /history   Review this conversation
+/note TEXT   Keep a local note   ·   /history @mission-NAME   All runs
+/followup @arch/claude QUESTION   Review and share the last question and summary
 
 Plain text proposes a plan using Pilot after confirmation.
 Use @codex or @claude to pin the next decision. Auto can hand off once.

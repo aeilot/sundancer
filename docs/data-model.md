@@ -1,6 +1,6 @@
 # Data Model · 数据模型与持久化
 
-各设备维护自己的 SQLite 状态。下文列出 MVP 的实际落盘结构，并将后续扩展单列为目标表。网络映射见[通信协议](protocol.md)。
+各设备维护自己的 SQLite 状态。下文按版本列出实际落盘结构，并将后续扩展单列为目标表。网络映射见[通信协议](protocol.md)。
 
 ## 标识和所有权
 
@@ -8,7 +8,9 @@
 erDiagram
     WORKSPACE ||--o{ MISSION : contains
     WORKSPACE ||--o{ WORKFLOW : saves
-    MISSION ||--|{ TASK : owns
+    MISSION ||--o{ RUN : groups
+    WORKFLOW |o--o{ RUN : defines
+    RUN ||--|{ TASK : contains
     TASK ||--o{ ATTEMPT : retries
     ATTEMPT ||--o| JOB : launches
     JOB ||--|{ JOB_EVENT : records
@@ -17,9 +19,9 @@ erDiagram
     NODE ||--o{ GRANT : receives
 ```
 
-Workflow 是模板，复跑创建新 Mission。每个 Mission 指向同一 Mission 内唯一根 Task。父子关系表达分工，依赖表表达执行顺序，提交计划前拒绝循环和跨 Mission 边。矩阵的每组参数及重复序号对应稳定 Task。重试追加 Attempt，不覆盖历史。只有本机进程类型的 Attempt 需要 Job，Ignition 不依赖这些领域对象。
+图中是逻辑关系。一个 Mission 可以有多次 Run。直接启动的 Run 无需模板。保存为 Workflow 后，每次复跑都会在原 Mission 下创建新 Run，重新检查现有授权和剩余次数。恢复中断的 Run 则沿用原标识。操作示例见[继续还是复跑](mission.md#继续还是复跑)。
 
-以下领域对象描述目标设计。当前实现中一个 Mission 可包含多次运行，复跑生成独立的 Run，沿用已获授权的 Mission 与任务范围。MVP 只支持固定矩阵。下文按数据库版本记录实际表结构。
+每个矩阵样本对应稳定的 Task。启用选优复测时，第二阶段追加新的样本，首轮结果保留。一次 Task 可以有多次 Attempt。重连时按原 Attempt 对账，明确失败后重试才追加 Attempt。执行端用 Ignition 管理本机 Job，控制端核验收回的 Artifact。下文按数据库版本记录实际表结构。
 
 ## M1 作业库
 
@@ -61,8 +63,8 @@ M2 在同一目录新增两个库，均为 0600 且拒绝符号链接。未知�
 | --- | --- | --- |
 | `beacon.db` | identity、invitations、routes | 节点私钥与 Fleet 所有者签名的完整名册。邀请只存凭据的 SHA-256，消费与名册更新同一事务。路由只是寻址提示，不作为身份证明 |
 | `runtime/runtime.db` | grants | 执行端用户写入。绑定对端 EndpointId、其加入名册时的版本、Mission、脚本副本摘要、逐位置参数规则、超时和期限。撤销只写时间，不删除记录 |
-| | attempts | (对端, Mission, attempt_id) 主键，保存任务、grant、参数和派生的作业 ID。先持久化再启动作业，同键改换内容返回 CONFLICT |
-| | artifacts | 作业结束后登记的结果文件名、长度和摘要，与 attempts 的 `collected` 标记同事务写入 |
+| `runtime/runtime.db` | attempts | (对端, Mission, attempt_id) 主键，保存任务、grant、参数和派生的作业 ID。先持久化再启动作业，同键改换内容返回 CONFLICT |
+| `runtime/runtime.db` | artifacts | 作业结束后登记的结果文件名、长度和摘要，与 attempts 的 `collected` 标记同事务写入 |
 
 批准的脚本复制到 `runtime/scripts/<sha256>`，每个 Attempt 的工作目录和结果目录为 `runtime/attempts/<job>/out`。
 
@@ -97,6 +99,18 @@ M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` �
 
 本机设备别名保存在 `runtime/names.json`。快照清单对外分享时移除本机外部路径，接收方显式绑定本地数据。已启用外部文件校验的条目保存 SHA-256。不同机器的本地快照 ID 可以不同，可移植清单 ID 用于比对逻辑输入。
 
+## v1 升级
+
+| 数据库 | 新增记录 | 兼容方式 |
+| --- | --- | --- |
+| `runtime/runtime.db` v9 | `attempts.queue_run`、`queue_slots` 与按提交方和 Mission 的索引 | 旧尝试两列为空，保持原资源池规则 |
+| `runtime/runtime.db` v10 | `review_inbox` 保存对方的请求、成员版本、期限和决定，`review_outbox` 保存发起人已确认的请求和各端加入版本 | 过期请求不再可选，下次入箱或发出时清理。授权和执行历史独立保留 |
+| `runtime/runs.db` v5 | `workspace_focus` 保存当前运行和本机 Agent 偏好，`notes` 保存私人笔记 | 对话按运行关联 `analyses`，不会导入原生 CLI 会话 |
+| `runtime/runs.db` v6 | `run_tasks.stage`、`selections` 和 `retest_references` 保存复测任务、入选参数或受阻原因，以及每端入选组的测量条件 | 旧任务默认为首轮。选优和第二轮参数一次提交。模板只保存规则 |
+| `runtime/missions/*.db` v1 | `assignments` 增加可空的队列运行 ID 和并发额度 | 原分派与已处理标记保留。旧快照缺省队列为空 |
+
+`settings.offline` 缺省为假，`spec.retest` 缺省为空。新报告的样本、分组和比值都标明 `stage`。选优不改变旧样本或原始文件。旧版本程序不能继续写已升级的状态。备份与升级顺序见[安装说明](distribution.md)。
+
 ## Runtime 目标表
 
 以下是后续设计，不能将表名作为已发布的 SQLite 接口。
@@ -115,8 +129,8 @@ M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` �
 | events、cursors | (mission_id, source_id, seq) 唯一。每个消费者单独保存已提交游标 |
 | raft_state | 每个投票组独立维护任期、投票、日志、快照和应用位置。M4 存于 `runtime/missions/<mission>.db` |
 
-## 一致性与迁移
+## v1 一致性与迁移
 
-- 调度权、分派、授权和预算预留经过 [Raft 提交](state.md)。应用命令时同事务写入业务状态、事件与应用位置。作业日志与进度异步同步。
-- 接单后以稳定 Attempt 标识关联本机作业，超时重发查询原记录。重复结果只能产生一份有效样本。已提交的取消意图与 Worker 确认的终态分别保存。
+- 仅显式建组的 Mission 要求分派经过 [Raft 提交](state.md)。各执行端仍在本地核验授权、登记尝试和计数。作业日志与进度不写入共识日志。
+- 接单后以稳定 Attempt 标识关联本机作业，超时重发查询原记录。重复结果只能产生一份有效样本。发出取消请求后还要核对进程终态。
 - 本地数据库按组件记录模式版本，启动时拒绝不认识的更高版本。变更在事务内迁移，迁移失败不能清空用户记录。业务事件的清理不得破坏 Raft 恢复所需的数据。

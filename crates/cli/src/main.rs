@@ -3,6 +3,7 @@ mod jobs;
 mod live;
 mod mcp;
 mod net;
+mod reviews;
 use clap::Parser;
 mod ui;
 mod worker;

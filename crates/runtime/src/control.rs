@@ -125,6 +125,8 @@ struct Assign {
     args: Vec<String>,
     #[serde(default)]
     priority: i64,
+    #[serde(default)]
+    queue: Option<crate::OfflineQueue>,
     wait_ms: u64,
 }
 
@@ -157,6 +159,7 @@ async fn handle(groups: &Groups, method: &str, params: Value) -> Result<Value> {
                 args: a.args,
                 priority: a.priority,
                 by: groups.me_id(),
+                queue: a.queue,
             });
             groups
                 .propose(&a.mission, cmd, Duration::from_millis(a.wait_ms), true)

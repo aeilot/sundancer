@@ -98,12 +98,12 @@ impl Remote {
     ) -> Result<Outcome> {
         // Allow-list the data we send. Never forward raw files, task logs,
         // prior provider errors, local result paths or session identifiers.
-        let brief = if self.scope == Scope::Plan {
+        let mut brief = if self.scope == Scope::Plan {
             json!({"grants":context["grants"]})
         } else {
             let s = &context["summary"];
             let rows:Vec<_>=context["groups"].as_array().into_iter().flatten().map(|g|json!({
-            "device":g["device"],"args":g["args"],"backend":g["backend"],"hardware":g["hardware"],
+            "stage":g["stage"],"device":g["device"],"args":g["args"],"backend":g["backend"],"hardware":g["hardware"],
             "unit":g["unit"],"script":g["script"],"input":g["input"],"mean":g["mean"],
             "count":g["samples"].as_array().map(Vec::len),
         })).collect();
@@ -111,6 +111,11 @@ impl Remote {
             "pending":s["pending"],"blocked":s["blocked"],"verified":context["verified"],
             "missing":context["gaps"],"groups":rows,"groups_truncated":context["groups_truncated"]})
         };
+        if self.scope == Scope::Analysis
+            && let Some(excerpt) = context.get("previous_decision")
+        {
+            brief["previous_decision"] = excerpt.clone();
+        }
         ensure!(
             brief.to_string().len() <= MAX_BRIEF,
             "aggregate exceeds 48 KiB"

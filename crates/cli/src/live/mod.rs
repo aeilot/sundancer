@@ -3,6 +3,7 @@ mod actions;
 mod editor;
 mod grants;
 mod render;
+mod share;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, jobs};
 use anyhow::{Context, Result, bail, ensure};
@@ -118,12 +119,18 @@ impl Fleet {
 }
 
 enum Work {
+    Share(share::Action),
     Run(String),
     Start(Box<Plan>),
     Goal(String, Vec<String>),
     Draft(String, String, Vec<String>),
     Drafts(String),
-    Analyze(String, String, Vec<String>),
+    Analyze(
+        String,
+        String,
+        Vec<String>,
+        Option<sundancer_runtime::history::Excerpt>,
+    ),
     Serve,
     Invite(Option<EndpointId>),
     Join(String, Option<String>),
@@ -137,6 +144,8 @@ enum Work {
 }
 
 enum Answer {
+    Confirm(String, Vec<String>, Work),
+    Waiting(String, String),
     Message(String),
     Started(String, String),
     Grant(Box<sundancer_runtime::GrantPreview>),
@@ -154,8 +163,23 @@ enum Sheet {
     Plan(Box<Plan>, Vec<String>),
 }
 
+impl Sheet {
+    fn requires_full_review(&self) -> bool {
+        matches!(
+            self,
+            Self::Confirm(
+                _,
+                _,
+                Work::Share(share::Action::Deliver(_) | share::Action::Approve(_))
+            ) | Self::Confirm(_, _, Work::Analyze(_, _, _, Some(_)))
+        )
+    }
+}
+
 #[derive(Default)]
 struct Snapshot {
+    last: Option<sundancer_runtime::history::Excerpt>,
+    inbox: Vec<sundancer_runtime::review::Pending>,
     summary: Option<Summary>,
     recent: Vec<Value>,
     paused: bool,
@@ -178,12 +202,14 @@ struct Live {
     expanded: bool,
     sheet: Option<Sheet>,
     scroll: u16,
+    review_end_visible: bool,
     note: String,
     approving: Option<String>,
     error: bool,
     exit_at: Option<Instant>,
     task: Option<mpsc::Receiver<Result<Answer>>>,
     starting: bool,
+    waiting: Option<(String, Instant)>,
 }
 
 fn agent_label(name: &str) -> String {
@@ -270,23 +296,31 @@ fn usage(dev: &Device) -> Result<(Vec<String>, u64, u64)> {
 
 impl Live {
     fn new(dev: Device) -> Result<Self> {
+        let (current, preference) = Runs::open(dev.home())?.focus()?;
+        let agent = match preference.as_str() {
+            "codex" => 1,
+            "claude" => 2,
+            _ => 0,
+        };
         let mut app = Self {
             dev,
             fleet: Fleet::default(),
             editor: Editor::default(),
-            current: None,
+            current,
             snapshot: Snapshot::default(),
-            agent: 0,
+            agent,
             selected: 0,
             expanded: false,
             sheet: None,
             scroll: 0,
+            review_end_visible: false,
             note: String::new(),
             approving: None,
             error: false,
             exit_at: None,
             task: None,
             starting: false,
+            waiting: None,
         };
         app.refresh()?;
         Ok(app)
@@ -317,6 +351,7 @@ impl Live {
             }
         }
         let mut s = Snapshot {
+            inbox: sundancer_runtime::review::pending(&self.dev)?,
             resources,
             tokens,
             turns,
@@ -325,6 +360,7 @@ impl Live {
             ..Default::default()
         };
         if let Some(run) = &self.current {
+            s.last = runs.last_exchange(run)?;
             s.summary = Some(runs.summary(run)?);
             s.recent = runs.recent(run)?;
             s.paused = runs.paused(run)?;
@@ -422,6 +458,75 @@ impl Live {
         self.current.clone().context("no experiment yet, try /run")
     }
 
+    fn focus(&mut self, run: String) -> Result<()> {
+        Runs::open(self.dev.home())?.select_run(&run)?;
+        self.current = Some(run);
+        Ok(())
+    }
+
+    fn history(&mut self, args: &str) -> Result<()> {
+        let run = self.run_id(args)?;
+        let runs = Runs::open(self.dev.home())?;
+        let mission = args.starts_with("@mission-");
+        let items = runs.history(&run, mission)?;
+        let mut lines = vec!["Local history   ·   most recent first   ·   0 model calls".into()];
+        for item in items {
+            let name = item
+                .agent
+                .as_deref()
+                .map(agent_label)
+                .unwrap_or_else(|| "you".into());
+            lines.extend([
+                String::new(),
+                format!("{}   ·   {}   ·   {name}", item.run, item.kind),
+            ]);
+            if let Some(question) = item.question {
+                lines.push(question);
+            }
+            lines.push(item.text);
+        }
+        self.page("Conversation", lines);
+        Ok(())
+    }
+
+    fn progress(&mut self, args: &str) -> Result<()> {
+        let run = self.run_id(args)?;
+        let runs = Runs::open(self.dev.home())?;
+        let s = runs.summary(&run)?;
+        let mut lines = vec![
+            format!(
+                "{}   ·   {} / {} valid   ·   {} pending",
+                s.mission, s.valid, s.tasks, s.pending
+            ),
+            format!(
+                "{} attempts   ·   {} retried   ·   {} failed   ·   {} blocked",
+                s.attempts, s.retried, s.failed, s.blocked
+            ),
+        ];
+        if let Some(q) = s.offline {
+            lines.push(format!("{} / {} received by workers", q.received, s.tasks));
+        }
+        for d in s.devices {
+            lines.push(format!(
+                "@{}   {} valid   ·   {} active",
+                self.fleet.label(&d.device),
+                d.valid,
+                d.active
+            ));
+        }
+        for problem in s.problems.iter().take(10) {
+            lines.push(format!("{}   {}", problem["task"], problem["reason"]));
+        }
+        if s.pending > 0 && !matrix::controller_active(self.dev.home(), &run)? {
+            lines.push(format!(
+                "Controller stopped. Use /resume {run} to reconnect."
+            ));
+        }
+        lines.push("Last recorded progress   ·   0 model calls".into());
+        self.page(&format!("Progress   /   {run}"), lines);
+        Ok(())
+    }
+
     fn page(&mut self, title: &str, lines: Vec<String>) {
         self.sheet = Some(Sheet::Page(title.into(), lines));
         self.scroll = 0;
@@ -429,7 +534,9 @@ impl Live {
 
     fn dispatch(&mut self, work: Work) -> Result<()> {
         ensure!(self.task.is_none(), "finish the current request first");
+        let passive = matches!(&work, Work::Share(share::Action::Check(_, false)));
         let label = match &work {
+            Work::Share(action) => action.label(),
             Work::Goal(..) => "Planning with Pilot…",
             Work::Drafts(_) => "Opening local drafts…",
             Work::Draft(..) => "Drafting a local script for review…",
@@ -444,10 +551,19 @@ impl Live {
             Work::Report(_) => "Verifying result files…",
             Work::Start(_) => "Starting background controller…",
         };
-        self.note(label);
+        if !passive {
+            self.note(label);
+        }
         self.starting = matches!(
             work,
-            Work::Start(_) | Work::ApproveGrant(_) | Work::RevokeGrant(_)
+            Work::Start(_)
+                | Work::ApproveGrant(_)
+                | Work::RevokeGrant(_)
+                | Work::Share(
+                    share::Action::Approve(_)
+                        | share::Action::Deliver(_)
+                        | share::Action::Decline(_)
+                )
         );
         let dev = self.dev.clone();
         let fleet = self.fleet.clone();
@@ -466,8 +582,25 @@ impl Live {
 
     fn poll(&mut self) -> Result<bool> {
         let Some(rx) = &self.task else {
+            if self
+                .waiting
+                .as_ref()
+                .is_some_and(|(_, time)| Instant::now() >= *time)
+                && self.sheet.is_none()
+                && self.editor.text.is_empty()
+                && !self.editor.open()
+            {
+                let id = self.waiting.as_ref().expect("scheduled check").0.clone();
+                self.dispatch(Work::Share(share::Action::Check(id, false)))?;
+                return Ok(true);
+            }
             return Ok(false);
         };
+        // A passive check may complete while someone is typing. Never
+        // turn a character from their next command into plan approval.
+        if self.waiting.is_some() && (!self.editor.text.is_empty() || self.editor.open()) {
+            return Ok(false);
+        }
         let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return Ok(false),
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -476,12 +609,20 @@ impl Live {
             Ok(result) => result,
         };
         self.task = None;
+        self.waiting = None;
         self.starting = false;
         self.scroll = 0;
         self.note("");
         match result {
+            Ok(Answer::Confirm(title, lines, work)) => {
+                self.sheet = Some(Sheet::Confirm(title, lines, work))
+            }
+            Ok(Answer::Waiting(id, names)) => {
+                self.note(format!("Waiting for {names}   ·   use /review there. Esc to stop checking. Resume with /launch {id}"));
+                self.waiting = Some((id, Instant::now() + Duration::from_secs(2)));
+            }
             Ok(Answer::Started(run, job)) => {
-                self.current = Some(run);
+                self.focus(run)?;
                 self.note(format!(
                     "Controller {job} started. You can close this terminal."
                 ));
@@ -554,6 +695,15 @@ impl Live {
         Ok((names, question.join(" ")))
     }
 
+    fn stop_checking(&mut self) -> bool {
+        if self.waiting.take().is_none() {
+            return false;
+        }
+        // Only a read-only status check can be in flight while waiting.
+        self.task = None;
+        true
+    }
+
     fn submit(&mut self, input: String) -> Result<bool> {
         let (cmd, args) = input
             .split_once(char::is_whitespace)
@@ -564,7 +714,47 @@ impl Live {
             "use /join for a private invitation"
         );
         self.scroll = 0;
+        self.stop_checking();
+        let plain = input
+            .trim_end_matches(['?', '？', '.', '。'])
+            .trim()
+            .to_ascii_lowercase();
+        if matches!(
+            plain.as_str(),
+            "progress"
+                | "status"
+                | "how far along are we"
+                | "how is it going"
+                | "are we done"
+                | "what's the status"
+                | "show progress"
+                | "进度"
+                | "进度如何"
+                | "进度怎么样"
+                | "现在进度怎么样"
+                | "当前进度"
+                | "查看进度"
+                | "现在跑到哪里了"
+                | "现在跑到哪了"
+                | "跑到哪里了"
+                | "跑到哪了"
+                | "现在到哪一步了"
+                | "跑完了吗"
+                | "完成了吗"
+        ) {
+            self.progress("")?;
+            return Ok(false);
+        }
         match cmd {
+            "/status" => self.progress(args)?,
+            "/history" => self.history(args)?,
+            "/note" => {
+                let run = self.run_id("")?;
+                Runs::open(self.dev.home())?.note(&run, args)?;
+                self.note("Note saved locally. Use /history to read it.");
+            }
+            "/doctor" | "/start" | "/design" | "/send" | "/review" | "/inbox" | "/decline"
+            | "/sent" | "/launch" => self.share_command(cmd, args)?,
             "/quit" => return Ok(!self.starting),
             "/control" => self.expanded = !self.expanded,
             "/help" => self.page(
@@ -727,7 +917,7 @@ impl Live {
                 self.page("Experiments", lines);
             }
             "/watch" => {
-                self.current = Some(self.run_id(args)?);
+                self.focus(self.run_id(args)?)?;
                 self.note("");
             }
             "/pause" => {
@@ -738,7 +928,7 @@ impl Live {
             "/resume" => {
                 let run = self.run_id(args)?;
                 let response = controller::resume(&self.dev, &run)?;
-                self.current = Some(run);
+                self.focus(run)?;
                 self.note(match response["state"].as_str() {
                     Some("complete") => "All samples are complete.",
                     Some("needs_review") => "Nothing to resume. Check /report for missing samples.",
@@ -788,7 +978,7 @@ impl Live {
                     Work::Draft(language.into(), goal, agents),
                 ));
             }
-            "/analyze" => {
+            "/analyze" | "/followup" => {
                 ensure!(!args.is_empty(), "use /analyze QUESTION");
                 let id = self.run_id("")?;
                 let (agents, question) = self.agents(args)?;
@@ -805,15 +995,26 @@ impl Live {
                     lines.push("Local CLIs get the record and verified measurements or small result files.".into());
                 }
                 lines.push("Token cost unknown. Running jobs are unaffected.".into());
+                let prior = if cmd == "/followup" {
+                    let excerpt = Runs::open(self.dev.home())?.excerpt(&id)?;
+                    lines.extend([String::new(),
+                        "Also send this excerpt to the selected CLIs, including any remote candidates.".into(),
+                        "Review for sensitive data. Private notes are excluded.".into(),
+                        format!("Previous question   {}",excerpt.question),
+                        format!("Previous summary   {}",excerpt.summary)]);
+                    Some(excerpt)
+                } else {
+                    None
+                };
                 self.sheet = Some(Sheet::Confirm(
                     "Ask Pilot about this run?".into(),
                     lines,
-                    Work::Analyze(id, question, agents),
+                    Work::Analyze(id, question, agents, prior),
                 ));
             }
             _ if cmd.starts_with('/') => bail!("unknown command, see /help"),
             _ if cmd.starts_with("@mission-") && args.is_empty() => {
-                self.current = Some(self.run_id(cmd)?);
+                self.focus(self.run_id(cmd)?)?;
                 self.note("");
             }
             _ => {
@@ -832,6 +1033,8 @@ impl Live {
                 ];
                 if agents.iter().any(|agent| agent.contains('@')) {
                     details.push("Remote planning needs its own grant. Share only one mission's program choices and output names. No raw files.".into());
+                } else {
+                    details.push("When no programs are approved, draft a new script using the selected device capabilities. Review before sharing.".into());
                 }
                 self.sheet = Some(Sheet::Confirm(
                     "Ask Pilot for a plan?".into(),
@@ -860,6 +1063,10 @@ impl Live {
             return Ok(false);
         }
         self.exit_at = None;
+        if k.code == Esc && self.sheet.is_none() && !self.editor.open() && self.stop_checking() {
+            self.note("Stopped checking. Use /sent to resume. No job started.");
+            return Ok(false);
+        }
         if let Some(sheet) = self.sheet.take() {
             match (&sheet, k.code) {
                 (_, Esc) => {
@@ -871,11 +1078,14 @@ impl Live {
                     self.sheet = Some(sheet);
                 }
                 (Sheet::Agents, Enter) => {
+                    Runs::open(self.dev.home())?
+                        .select_agent(["auto", "codex", "claude"][self.selected])?;
                     self.agent = self.selected;
                     self.note(format!("Pilot   ·   {}", AGENTS[self.agent]));
                 }
                 (Sheet::Plan(..) | Sheet::Confirm(..), Char('y' | 'Y'))
                     if k.kind == KeyEventKind::Press
+                        && (!sheet.requires_full_review() || self.review_end_visible)
                         && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
                 {
                     let work = match sheet {
@@ -893,6 +1103,7 @@ impl Live {
                         PageDown => self.scroll.saturating_add(8),
                         PageUp => self.scroll.saturating_sub(8),
                         Home => 0,
+                        End => u16::MAX,
                         _ => self.scroll,
                     };
                     self.sheet = Some(sheet);
@@ -939,6 +1150,7 @@ pub fn run() -> Result<()> {
                     app.failed(e);
                 }
                 let active = app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
+                    || app.waiting.is_some()
                     || !app.snapshot.joining.is_empty()
                     || matches!(app.sheet, Some(Sheet::Fleet | Sheet::Invitation(_)));
                 refresh = now

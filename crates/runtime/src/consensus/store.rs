@@ -27,7 +27,6 @@ use std::{
 };
 
 const SCHEMA: &str = "
-PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS log(idx INTEGER PRIMARY KEY, entry TEXT NOT NULL) STRICT;
 -- Replicated: committed assignments of this Mission.
@@ -78,14 +77,33 @@ impl Store {
             fs::symlink_metadata(path)?.is_file(),
             "invalid mission database"
         );
-        let db = Connection::open_with_flags(
+        let mut db = Connection::open_with_flags(
             path,
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         db.busy_timeout(Duration::from_secs(5))?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        ensure!(
+            (0..=1).contains(&version),
+            "unsupported mission database version {version}"
+        );
         // Raft assumes a completed write survives power loss.
         db.pragma_update(None, "synchronous", "FULL")?;
-        db.execute_batch(SCHEMA).context("mission schema")?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        let tx = db.transaction_with_behavior(Immediate)?;
+        match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
+            0 => {
+                tx.execute_batch(SCHEMA).context("mission schema")?;
+                tx.execute_batch(
+                    "ALTER TABLE assignments ADD COLUMN queue_run TEXT;
+                 ALTER TABLE assignments ADD COLUMN queue_slots INTEGER;
+                 PRAGMA user_version=1;",
+                )?;
+            }
+            1 => {}
+            version => anyhow::bail!("unsupported mission database version {version}"),
+        }
+        tx.commit()?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
         })
@@ -115,15 +133,20 @@ impl Store {
 
     /// Committed assignments, oldest first.
     pub fn assignment(&self, attempt: &str) -> Result<Option<Assignment>> {
-        Ok(self.db().query_row(
-            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments WHERE attempt=?1",
-            [attempt], Assignment::from_row).optional()?)
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT * FROM assignments WHERE attempt=?1",
+                [attempt],
+                Assignment::from_row,
+            )
+            .optional()?)
     }
 
     pub fn assignments(&self) -> Result<Vec<Assignment>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+            "SELECT * FROM assignments
              ORDER BY log_index",
         )?;
         let rows = stmt.query_map([], Assignment::from_row)?;
@@ -134,7 +157,7 @@ impl Store {
     pub fn undispatched(&self, device: &str) -> Result<Vec<Assignment>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+            "SELECT * FROM assignments
              WHERE device=?1 AND attempt NOT IN (SELECT attempt FROM dispatched)
              ORDER BY log_index",
         )?;
@@ -164,7 +187,7 @@ impl Store {
     fn image(db: &Connection) -> io::Result<Vec<u8>> {
         let mut stmt = db
             .prepare(
-                "SELECT attempt,task,device,grant_id,args,priority,by_peer FROM assignments
+                "SELECT * FROM assignments
                  ORDER BY log_index",
             )
             .map_err(ioe)?;
@@ -179,15 +202,18 @@ impl Store {
 
 impl Assignment {
     fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
-        let args: String = r.get(4)?;
+        let args: String = r.get("args")?;
         Ok(Self {
-            attempt: r.get(0)?,
-            task: r.get(1)?,
-            device: r.get(2)?,
-            grant: r.get(3)?,
-            args: serde_json::from_str(&args).unwrap_or_default(),
-            priority: r.get(5)?,
-            by: r.get(6)?,
+            attempt: r.get("attempt")?,
+            task: r.get("task")?,
+            device: r.get("device")?,
+            grant: r.get("grant_id")?,
+            args: serde_json::from_str(&args).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, e.into())
+            })?,
+            priority: r.get("priority")?,
+            by: r.get("by_peer")?,
+            queue: crate::OfflineQueue::read(r)?,
         })
     }
 
@@ -196,7 +222,7 @@ impl Assignment {
     fn insert(&self, db: &Connection, index: u64) -> io::Result<bool> {
         let n = db
             .execute(
-                "INSERT OR IGNORE INTO assignments VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                "INSERT OR IGNORE INTO assignments VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![
                     self.attempt,
                     self.task,
@@ -205,7 +231,9 @@ impl Assignment {
                     serde_json::to_string(&self.args).map_err(ioe)?,
                     self.priority,
                     self.by,
-                    index as i64
+                    index as i64,
+                    self.queue.as_ref().map(|q| &q.run),
+                    self.queue.as_ref().map(|q| q.slots)
                 ],
             )
             .map_err(ioe)?;
@@ -487,6 +515,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn legacy_assignments_keep_dispatch_state_and_have_no_queue() -> Result<()> {
+        let dir = TempDir::new()?;
+        let path = dir.path().canonicalize()?.join("legacy.db");
+        let db = Connection::open(&path)?;
+        db.execute_batch(SCHEMA)?;
+        db.execute_batch(
+            "INSERT INTO assignments VALUES ('a','t1','device','g','[]',1,'ctl',1);
+             INSERT INTO assignments VALUES ('b','t2','device','g','[]',2,'ctl',2);
+             INSERT INTO dispatched VALUES ('a','launched',1);",
+        )?;
+        drop(db);
+        for _ in 0..2 {
+            let store = Store::open(&path)?;
+            let tasks = store.undispatched("device")?;
+            assert_eq!(tasks.len(), 1);
+            assert_eq!(tasks[0].attempt, "b");
+            assert!(tasks[0].queue.is_none());
+        }
+        let path = dir.path().canonicalize()?.join("future.db");
+        let db = Connection::open(&path)?;
+        db.pragma_update(None, "user_version", 42)?;
+        assert!(Store::open(&path).is_err());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r
+                .get::<_, usize>(0))?,
+            0
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_worker_sees_an_assignment_only_once_it_is_applied() {
         use crate::consensus::Peer;
@@ -504,6 +563,7 @@ mod tests {
             args: vec![],
             priority: 0,
             by: "ctl".into(),
+            queue: None,
         };
         let entry = Entry {
             log_id: LogId::new(
