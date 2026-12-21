@@ -44,7 +44,7 @@ def checked(archive, label):
 def formula(version, sums):
     base = f"https://github.com/aeilot/sundancer/releases/download/v{version}/sundancer-{version}"
     return f'''class Sundancer < Formula
-  desc "Run and verify experiments across your own computers"
+  desc "Distributed agent harness for machines you own"
   homepage "https://github.com/aeilot/sundancer"
   license "MIT"
   version "{version}"
@@ -81,7 +81,7 @@ end
 
 def assemble(src, out, tag):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError("Expected a version tag such as v1.0.0")
+        raise ValueError("Expected a version tag such as v1.1.0")
     version = tag[1:]
     archives = {}
     sums = {}

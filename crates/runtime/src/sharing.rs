@@ -18,7 +18,7 @@ use sundancer_beacon::{Device, Session, now_ms};
 
 pub fn share(dev: &Device, key: &str, peer: &str, ttl: u64) -> Result<Value> {
     let rev = dev.member(peer)?;
-    ensure!(peer != dev.id().to_string(), "choose another device");
+    // The local controller also needs an explicit, expiring share for MCP reads.
     ensure!(
         (1..=86400).contains(&ttl),
         "choose a lifetime of 1 to 86400 seconds"

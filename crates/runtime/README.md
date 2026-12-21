@@ -1,6 +1,12 @@
 # Runtime
 
-Runtime coordinates an experiment across paired devices. It expands a matrix, records each attempt before dispatch, checks grants, schedules work and collects verified results. [Beacon](../beacon/README.md) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell and terminal UI.
+Runtime coordinates approved tasks and workflows across devices. [Beacon](../beacon/README.md) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell, terminal UI and MCP server.
+
+## Direct tasks
+
+[Harness](src/harness.rs) connects to a single local or remote worker. Its direct ID `direct-TASK-1` maps to one durable attempt for the authenticated caller and mission. The worker records a new attempt and charges its grant in the same transaction. The task runs under the same admission checks and pool limits as matrix work. A replay cannot change the grant or arguments. Direct submission to a replicated mission is refused.
+
+`task.list` returns a page of the caller's direct tasks with live permissions. `task.status` supplies a receipt and, after execution, a file manifest. The client verifies each inline read in memory using the same transfer metadata as a disk download. A snapshot share is checked separately from a program grant, even on the local device. See [the walkthrough](../../docs/mcp.md) and [integration tests](../cli/tests/harness.rs).
 
 ## Two-machine setup
 
@@ -171,7 +177,7 @@ sundancer workflow run quick --id next --repeats 2 --into results-next
 
 This example requires enough remaining grant budget. When the original grant is spent, approve a replacement such as `gpu-v2` for the same mission on each saved device. Run `/run quick x2 --grant gpu-v2` to review it interactively or add `--grant gpu-v2` to `sundancer workflow run`. Selecting a grant never creates one. Workflows store versioned matrix specifications, including targets and grant references. They carry no process state, authorization, session or completion markers. Overrides affect only the current run unless saved with `--keep`.
 
-See [Pilot](../pilot/README.md) for agent selection, quota reads and handoff. The local `sundancer mcp` stdio entry offers `status`, `run_status`, `run_results`, `start_matrix` and `start_workflow`. Use it with a trusted client. Jobs outlive the calling session. The tools themselves never start a model.
+See [Pilot](../pilot/README.md) for agent selection, quota reads and handoff. For a trusted agent session, see the [MCP catalog](../../docs/mcp.md#tool-reference). Jobs outlive the calling session. The tools themselves never start a model.
 
 ## Results and protocol
 
@@ -192,7 +198,7 @@ python3 dev/package.py --target native --target x86_64-unknown-linux-musl \
 (cd target/trial && shasum -a 256 -c SHA256SUMS)
 ```
 
-Each archive contains the release binary, the [MIT license](../../LICENSE), an [English guide](../../docs/quick-start.md), three examples and a GPU verifier. Python dependencies for the GPU example are separate. The script uses an explicit file list and remaps Rust source locations under the build user's home and checkout. It excludes state, credentials, experiment results and build logs. Signing and notarization require explicit options. See [distribution](../../docs/distribution.md) for installation, upgrades and preparing a release.
+Each archive contains the release binary, the [MIT license](../../LICENSE), an [English guide](../../docs/quick-start.md), the [MCP demo](../../examples/agent.py), sample programs and a GPU verifier. Python dependencies for the GPU example are separate. The script uses an explicit file list and remaps Rust source locations under the build user's home and checkout. It excludes state, credentials, experiment results and build logs. Signing and notarization require explicit options. See [distribution](../../docs/distribution.md) for installation, upgrades and preparing a release.
 
 ## Development lab
 

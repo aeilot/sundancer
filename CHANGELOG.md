@@ -4,7 +4,25 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
-The workspace identifies this candidate as `1.0.0`. Changes below are relative to the [0.1.0 development baseline](https://github.com/aeilot/sundancer/tree/5ae598af8f6e3d796dd7fa20f164dc2730aa343d).
+The workspace identifies the [distributed agent harness](docs/mcp.md) as `1.1.0`. The changes below build on the [1.0 development baseline](https://github.com/aeilot/sundancer/tree/ab7fad993bac25d013034055256a628c71828562).
+
+### Added in 1.1
+
+- Nine MCP tools discover devices and grants, submit and recover individual tasks, request cancellation and read verified snapshot files or results. The original five workflow and status tools remain available.
+- `sundancer mcp --read-only` exposes ten inspection tools. `/mcp` shows local connection details.
+- `sundancer task` and the terminal's `/task`, `/tasks` and `/cancel` work with the same receipts as MCP. A task can outlive the submitting session.
+- A snapshot can be shared explicitly with the local controller. File tools exclude external bindings and limit inline reads to 128 KiB. Use `task fetch` for larger outputs.
+- An [agent example](examples/agent.py) uses two disposable workers. A [cross-system test](dev/v1/mcp.py) replays the documented MCP and CLI requests against Linux.
+
+### Changed in 1.1
+
+- The worker orders cancellation and admission together to avoid starting a queued task after reporting it cancelled.
+- The server returns its supported MCP protocol version and rejects malformed requests and unavailable tools before dispatch.
+- [Upgrading from 1.0](docs/distribution.md#upgrade-from-10) retains database schemas, device identity and existing grant budgets. Restart workers and MCP clients. A 1.0 worker does not implement `task.list`.
+
+## 1.0 development baseline
+
+Changes below are relative to the [0.1.0 development baseline](https://github.com/aeilot/sundancer/tree/5ae598af8f6e3d796dd7fa20f164dc2730aa343d).
 
 ### Added
 

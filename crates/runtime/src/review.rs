@@ -53,7 +53,7 @@ pub fn capabilities(dev: &Device, options: &Options) -> Value {
     };
     json!({
         "endpoint":dev.id().to_string(), "backend":"native","sandbox":false,
-        "slots":options.slots, "offline_queue":true, "script_review":true,
+        "slots":options.slots, "offline_queue":true, "script_review":true, "task_list":true,
         "version":env!("CARGO_PKG_VERSION"), "os":env::consts::OS, "arch":env::consts::ARCH,
         "parallelism":std::thread::available_parallelism().ok().map(usize::from),
         "accelerator_hint":accelerator, "sh":interpreter("sh").is_some(),

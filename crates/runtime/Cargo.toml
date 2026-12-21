@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Experiment planning, authorization, scheduling and result verification for Sundancer"
+description = "Authorized distributed tasks, file access, workflows and result verification for Sundancer"
 publish = false
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 sundancer-beacon = { path = "../beacon" }
 sundancer-ignition = { path = "../ignition" }
 sundancer-strata = { path = "../strata" }

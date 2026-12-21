@@ -9,6 +9,8 @@ erDiagram
     WORKSPACE ||--o{ MISSION : contains
     WORKSPACE ||--o{ WORKFLOW : saves
     MISSION ||--o{ RUN : groups
+    MISSION ||--o{ DIRECT_TASK : scopes
+    DIRECT_TASK ||--|| ATTEMPT : identifies
     WORKFLOW |o--o{ RUN : defines
     RUN ||--|{ TASK : contains
     TASK ||--o{ ATTEMPT : retries
@@ -20,6 +22,8 @@ erDiagram
 ```
 
 图中是逻辑关系。一个 Mission 可以有多次 Run。直接启动的 Run 无需模板。保存为 Workflow 后，每次复跑都会在原 Mission 下创建新 Run，重新检查现有授权和剩余次数。恢复中断的 Run 则沿用原标识。操作示例见[继续还是复跑](mission.md#继续还是复跑)。
+
+v1.1 中的 `DIRECT_TASK` 是执行端 `attempts` 表里的一类记录，没有新增数据表。其稳定 ID 采用 [`direct-TASK-1`](protocol.md#单任务映射)。同一调用方在同一 Worker 和 Mission 内重复提交相同任务时复用已有记录。任务无需 Run，工作端按授权和成员版本筛选可见记录。相对 v1.0，运行时账本仍为版本 10，矩阵库仍为版本 6。
 
 每个矩阵样本对应稳定的 Task。启用选优复测时，第二阶段追加新的样本，首轮结果保留。一次 Task 可以有多次 Attempt。重连时按原 Attempt 对账，明确失败后重试才追加 Attempt。执行端用 Ignition 管理本机 Job，控制端核验收回的 Artifact。下文按数据库版本记录实际表结构。
 

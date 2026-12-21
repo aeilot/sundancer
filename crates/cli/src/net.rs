@@ -38,6 +38,8 @@ pub enum Network {
         #[arg(long)]
         no_mdns: bool,
     },
+    /// Run or inspect a single granted task without a matrix or model.
+    Task(crate::tasks::Command),
     /// Contact a paired device using its full EndpointId.
     Remote(Remote),
     /// Pin inputs by content; record large data in place.
@@ -99,7 +101,11 @@ pub enum Network {
     #[command(subcommand)]
     Workflow(WorkflowCmd),
     /// Serve the Sundancer MCP tools on stdin/stdout for an existing agent session.
-    Mcp,
+    Mcp {
+        /// Expose discovery, status and reading only. Reject starts and cancellation.
+        #[arg(long)]
+        read_only: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -296,7 +302,7 @@ pub enum SnapshotCmd {
         #[arg(long)]
         exact: bool,
     },
-    /// Let one paired device read the files in a snapshot, excluding external data.
+    /// Let a controller (including this device) read copied files, excluding external data.
     Share {
         key: String,
         #[arg(long)]
@@ -790,7 +796,8 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             crate::reviews::doctor(&dev, device, no_mdns).await?
         }
         Network::Mission(cmd) => mission(&dev, cmd).await?,
-        Network::Mcp => return crate::mcp::serve(&dev).await,
+        Network::Task(cmd) => cmd.execute(&dev).await?,
+        Network::Mcp { read_only } => return crate::mcp::serve(&dev, read_only).await,
         Network::Agent(cmd) => {
             use sundancer_runtime::delegation;
             match cmd {

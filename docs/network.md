@@ -15,6 +15,12 @@ Beacon 使用 `swarm-discovery` 在本机符合条件的私有或链路本地 IP
 
 采用 Fleet 成员身份与 Mission 授权相结合的模型。设备加入一次，其他节点在验证成员记录后即可识别它。加入 Fleet 不授予读取 Workspace、启动任务、调用 Agent 或邀请其他设备的权限。
 
+### 从 Agent 连接执行端
+
+[MCP 客户端](mcp.zh-CN.md#连接客户端)通过标准输入输出与本机的 `sundancer mcp` 通信，无需在网络上开放 MCP 端口。该进程用控制端的设备身份连接 Worker。远程请求沿用 Beacon 的私网连接与成员校验。可以在工具参数中传入 `via`，或在同一工作空间运行 `sundancer task --device @arch --via HOST:PORT programs` 核对远程授权。
+
+关闭客户端会结束这次 MCP 会话。已接单的任务仍保存在执行端，重新连接时要用同一控制端身份和原任务 ID。文件分享与程序授权分别到期，详见[恢复与撤销](mcp.zh-CN.md#恢复与撤销)。
+
 ### 配对与执行分开确认
 
 1. **核对双方身份。** 所有者用 `/pair` 创建五分钟有效的邀请。加入方在终端界面粘贴邀请，核对所有者 ID 后按 Y 提交。所有者用 `/fleet` 核对完整的待加入设备 ID，再用 `/approve PREFIX` 批准。前缀至少八个字符且必须唯一。若已通过可信渠道取得对端完整 ID，也可用 `sundancer fleet invite --for ID` 预先批准该设备。见[配对操作](quick-start.md#pair-once)。

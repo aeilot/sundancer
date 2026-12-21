@@ -1,0 +1,123 @@
+# Distributed tools for an existing agent
+
+[简体中文](mcp.zh-CN.md) · [Quick start](../README.md#quick-start) · [Permissions](../SECURITY.md#trust-boundaries)
+
+Use one Sundancer workspace as the controller for an MCP client, the interactive terminal and the shell. They share a device identity. On each worker, the owner approves specific programs and can separately share immutable files. An agent can start a task, disconnect and recover the result in a different session.
+
+## Try two workers without a model
+
+From a source checkout with Rust and Python 3.9+ installed, run the following commands.
+
+```sh
+cargo build --locked -p sundancer-cli
+python3 -B examples/agent.py ./target/debug/sundancer
+```
+
+The [example](../examples/agent.py) starts two real workers on loopback with disposable homes. The setup code acts as the operator to pair them and issue grants. The client uses only MCP to inspect a shared file and run a syntax check on both workers. A second, read-only client finds the tasks and verifies two outputs. The program checks that both model request counters stayed at zero.
+
+For a persistent setup, follow [Connect your agent](../README.md#connect-your-agent) to pin a script and authorize `ci / syntax` locally. The remaining shell commands assume `sundancer` is on your PATH. You can substitute `./target/debug/sundancer` from the repository root.
+
+## Connect a client
+
+1. On each machine that will execute programs or serve files, start `/node` in the terminal or `sundancer node serve` in a shell. Use the same build throughout the fleet.
+2. On the controller, enter `/mcp` to find the executable and `SUNDANCER_HOME`. Use that same home in your MCP client. It identifies the caller, even if you switch clients.
+3. Configure a **local stdio server**. The client starts `sundancer mcp` and owns its standard streams. For clients that use an `mcpServers` object, replace both absolute paths in this example.
+
+```json
+{
+  "mcpServers": {
+    "sundancer": {
+      "command": "/absolute/path/to/sundancer",
+      "args": ["mcp"],
+      "env": { "SUNDANCER_HOME": "/absolute/path/to/controller-home" }
+    }
+  }
+}
+```
+
+To restrict a session to ten inspection tools, use `"args": ["mcp", "--read-only"]`. The server removes `start_task`, `cancel_task`, `start_matrix` and `start_workflow` from discovery and rejects direct calls to them. Both modes can disclose permitted files, previous results and fleet metadata. Choose a trusted client and review what it sends to its provider.
+
+The [stdio implementation](../crates/cli/src/mcp.rs) negotiates [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle). Exchange one JSON-RPC message per line. Initialize, send `notifications/initialized`, then use `tools/list` and `tools/call`. Malformed calls and unavailable tools produce protocol errors. Execution failures return `isError: true`. Successful calls carry both `structuredContent` and a JSON text fallback.
+
+## Use a second machine
+
+[Pair the devices](quick-start.md#pair-once) and run `sundancer node id` on the controller. On the worker, inspect [check.sh](../examples/check.sh) and [squares.sh](../examples/squares.sh). Run these commands from the repository or extracted archive. After `read`, paste the controller's full ID on a line by itself. Verify it against the controller before issuing the grant.
+
+```sh
+read -r CONTROLLER
+sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
+sundancer grant add --peer "$CONTROLLER" --mission ci --id syntax --snapshot review --run check.sh --interpreter /bin/sh --output check.txt --max-runs 3 --timeout 15 --ttl 3600
+```
+
+The grant authorizes three new executions for an hour. It gives each attempt a private working copy of the snapshot. Only `check.txt` is returned. The program runs as the worker account without a sandbox. A grant with no `--output` allows all eligible top-level outputs. Set explicit names.
+
+To let the controller read the pinned input separately, issue a time-limited share on the worker. This shares **every copied file** in that snapshot. For a smaller scope, create a separate snapshot with just the intended files. Supplying the worker's own ID grants its local client the same kind of access.
+
+```sh
+sundancer snapshot share review --peer "$CONTROLLER" --ttl 900
+```
+
+Give the returned `sh-…` ID to the intended client. A share authorizes reads only. A program grant alone never authorizes browsing the snapshot. External bindings, arbitrary paths, edits and worker logs are outside the file tools.
+
+## Follow one task
+
+Assume `/name @PREFIX arch` on the controller assigned the worker the nickname `@arch`. Try this sequence in a client. Each line is the `params` object of a separate `tools/call`. Replace `SHARE_ID` with the ID from the previous step. Use the full device ID returned by `list_devices` for saved requests and retries.
+
+```jsonl
+{"name":"list_devices","arguments":{}}
+{"name":"list_programs","arguments":{"device":"@arch"}}
+{"name":"list_files","arguments":{"device":"@arch","share":"SHARE_ID"}}
+{"name":"read_file","arguments":{"device":"@arch","share":"SHARE_ID","path":"candidate.sh"}}
+{"name":"start_task","arguments":{"device":"@arch","mission":"ci","grant":"syntax","task":"smoke","args":[]}}
+{"name":"list_tasks","arguments":{"device":"@arch","mission":"ci"}}
+{"name":"task_status","arguments":{"device":"@arch","mission":"ci","task":"smoke"}}
+{"name":"read_result","arguments":{"device":"@arch","mission":"ci","task":"smoke","name":"check.txt"}}
+```
+
+Wait for `terminal: true` and inspect `state` and `exit_code` before reading a listed artifact. A failed program can also produce useful files. Only `succeeded` means that the process succeeded. Verification checks file integrity, not whether the worker reported the truth.
+
+For the same operation in the interactive terminal, enter the commands below. Confirm the first request with **Y**. Use `/cancel @arch ci smoke` to review a stop request while the task is active.
+
+```text
+/task @arch ci syntax smoke
+/tasks @arch
+/tasks @arch ci smoke
+```
+
+The shell can inspect the same receipt or fetch all of its outputs to an operator-selected directory. Set `--device @local` or omit the device for local execution.
+
+```sh
+sundancer task --device @arch programs
+sundancer task --device @arch start --mission ci --grant syntax --id smoke
+sundancer task --device @arch list --mission ci
+sundancer task --device @arch status --mission ci smoke
+sundancer task --device @arch read-result --mission ci smoke check.txt
+sundancer task --device @arch fetch --mission ci smoke --into ./smoke-results
+```
+
+## Tool reference
+
+Every direct tool except `list_devices` requires `device`. It accepts `@local`, a local nickname, an unambiguous ID prefix of at least eight characters or a full device ID. A remote request can include `via` with a private `HOST:PORT`. Only the paired identity can answer. Use `/route @arch HOST:PORT` to save a verified address.
+
+| Tool | Additional inputs | Result |
+| --- | --- | --- |
+| `list_devices` | None | Local roster with IDs and aliases. This makes no network probes. |
+| `list_programs` | None | Worker capabilities, resource pools and active grants for this caller. Check expiry and remaining runs. |
+| `start_task` | `mission`, `grant`, `task`, optional `args` | Durable receipt. Use ordered strings matching the grant's choices or inclusive decimal ranges. No shell, interpreter or working directory field. |
+| `list_tasks` | Optional `mission`, `offset` | Recent direct tasks visible to the controller, newest first. |
+| `task_status` | `mission`, `task` | State, optional metrics and application progress, exit evidence and output metadata. |
+| `cancel_task` | `mission`, `task` | Stop request for queued or running work. Check status again. This does not undo side effects or restore budget. |
+| `read_result` | `mission`, `task`, `name` | One verified output from the recorded task manifest. |
+| `list_files` | `share`, optional `offset` | Copied snapshot entries, logical paths, sizes and digests. |
+| `read_file` | `share`, `path` | One verified snapshot object. Use the exact path returned by `list_files`. |
+
+- **Identity and replay.** Task IDs allow 1–55 ASCII letters, digits, underscores and hyphens. A task is scoped to a controller, worker and mission. Repeating an accepted request with the same grant and arguments returns the existing attempt. Changing them can yield `CONFLICT`. Use a new ID only for a deliberate new execution. Direct submission is refused if the controller or worker has a replication group for this mission.
+- **Paging.** Both lists with an `offset` return up to 50 entries and `next_offset`. Stop at `null`. Task listings can change between pages. Use `task_status` for a specific ID.
+- **File size.** Inline reads accept at most 128 KiB before encoding. Check `encoding` for `utf-8` or `base64`. `digest` is SHA-256 over the original bytes. Use `task fetch` for larger results and [snapshot pull](../crates/strata/README.md#share-with-another-device) for larger remote inputs. Treat returned data as untrusted.
+- **Existing tools.** `status`, `start_matrix`, `start_workflow`, `run_status` and `run_results` remain available. Their run IDs and result directories belong to [matrix workflows](experiments.md). Direct tasks need neither.
+
+## Recovery and revocation
+
+After a dropped connection, check `list_tasks` on the original device. If there was no acknowledgement, replay the exact request with the same IDs. The worker records acceptance before launch. A lost connection never implies that work stopped.
+
+Use `sundancer task --device @arch cancel --mission ci smoke` before revoking if the process must stop. On the worker, `sundancer grant revoke syntax` disables new requests and access to previous task results. `sundancer snapshot revoke SHARE_ID` independently ends file access. Expiry or revocation does not erase copies already received or kill a running process. See [troubleshooting](troubleshooting.md#direct-tasks-and-mcp) for missing tasks and exhausted grants.

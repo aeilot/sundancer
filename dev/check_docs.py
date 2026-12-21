@@ -1,5 +1,6 @@
 """Check the repository's local Markdown links and first-run examples offline."""
 from pathlib import Path
+import json
 import re
 import sys
 from urllib.parse import unquote, urlsplit
@@ -48,11 +49,30 @@ def check_examples(problems):
         text = (ROOT / name).read_text(encoding="utf-8")
         return re.findall(r"^```(?:sh|text)\n(.*?)^```$", text, re.M | re.S)
 
-    home = blocks("README.md")[:2]
-    if len(home) != 2 or home != blocks("README.zh-CN.md")[:2]:
-        problems.append("The shell and single-device examples differ between the two READMEs")
-    elif home[1].splitlines() != ["/node", "/start @local"]:
-        problems.append("The single-device example must start a local worker and run /start @local")
+    home = blocks("README.md")
+    if len(home) < 3 or home != blocks("README.zh-CN.md"):
+        problems.append("Keep the shell and terminal examples identical in both READMEs")
+    elif not home[0].endswith("python3 -B examples/agent.py ./target/debug/sundancer\n"):
+        problems.append("The first example must run the isolated MCP demo exercised by CI")
+    elif not (home[1].startswith("./target/debug/sundancer snapshot create ")
+              and home[2].startswith("/node\n/grant ci @local ") and home[2].endswith("/mcp\n")):
+        problems.append("Keep the persistent MCP example in sync with dev/v1/terminal.py")
+
+    def mcp_examples(name):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        samples = re.findall(r"^```(jsonl?|sh|text)\n(.*?)^```$", text, re.M | re.S)
+        for kind, body in samples:
+            if kind not in ("json", "jsonl"):
+                continue
+            for request in body.splitlines() if kind == "jsonl" else [body]:
+                try:
+                    json.loads(request)
+                except ValueError as error:
+                    problems.append(f"{name} invalid {kind} example, {error}")
+        return samples
+
+    if mcp_examples("docs/mcp.md") != mcp_examples("docs/mcp.zh-CN.md"):
+        problems.append("The English and Chinese MCP walkthroughs have different commands")
     # dev/m6/first_run.py runs these exact lines in two clean terminals.
     guide = blocks("docs/quick-start.md")
     source = "\n".join(guide).splitlines()

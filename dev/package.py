@@ -24,6 +24,8 @@ LABELS = {
 FILES = {
     "LICENSE": "LICENSE",
     "README.md": "docs/quick-start.md",
+    "examples/agent.py": "examples/agent.py",
+    "examples/check.sh": "examples/check.sh",
     "examples/squares.sh": "examples/squares.sh",
     "examples/throughput.sh": "examples/throughput.sh",
     "examples/accelerator.py": "examples/accelerator.py",

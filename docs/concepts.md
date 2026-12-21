@@ -1,6 +1,27 @@
-# How a Sundancer run works
+# How the distributed agent harness works
 
-A single `sundancer` executable can be the terminal you type into, the controller coordinating a run, or a worker executing approved code. These are separate processes. The same computer can be both controller and worker.
+One `sundancer` executable serves several roles. A trusted MCP client starts a local stdio server. The terminal and CLI are alternative entry points to the same controller identity. Each worker checks its own permissions, records accepted attempts and starts supervised jobs. A machine can be both controller and worker.
+
+## Direct tasks and shared files
+
+```mermaid
+flowchart LR
+    A["Existing agent"] -->|stdio| S["sundancer mcp"]
+    S --> H["Controller identity"]
+    T["Terminal or CLI"] --> H
+    H -->|Private control socket| L["Local worker"]
+    H -->|Authenticated QUIC| R["Paired worker"]
+    R -->|Program grant| J["Durable task and outputs"]
+    R -->|Snapshot share| F["Copied files"]
+```
+
+A [direct task](mcp.md#follow-one-task) has a user-chosen ID and a single durable attempt. The worker holds the receipt. There is no matrix controller to restart. Reconnect from the same workspace, select the original worker and look up the task by mission and ID. A fresh request with the same key and arguments recovers the existing attempt while its grant is valid.
+
+The owner can grant a program that runs against a snapshot without making the source files readable. Reading copied inputs requires an independent share. Result reads use the task receipt and its live program grant. Both kinds of reads verify length and SHA-256 before returning data.
+
+## Matrix workflows
+
+For a parameter sweep, a separate run controller expands a finite plan, assigns attempts and collects results. Direct tasks and matrix attempts share worker grants, pools and budgets.
 
 ```mermaid
 flowchart TB
@@ -24,12 +45,13 @@ flowchart TB
 | Mission | `score` | A named scope shared by related runs and grants. |
 | Workflow | `quick` | A versioned, reusable experiment definition. It holds references to grants and cannot renew them. |
 | Run | The ID shown by `/runs` | A single execution of a plan, with its own results and recorded decisions. |
-| Task | The second repeat of the 4 MiB input on one target | One required sample with a stable identity in a run. |
+| Direct task | `smoke` in mission `ci` | One invocation scoped to a controller and worker. Find it with `/tasks @DEVICE`. |
+| Matrix task | The second repeat of the 4 MiB input on one target | One required sample with a stable identity in a run. |
 | Attempt | First launch or an allowed retry | A particular try at a task. Reconnecting to it reuses its ID. |
 | Job | A supervised process on the worker | Local execution evidence, logs and exit state. |
 | Artifact | `benchmark.json` from one sample | A returned file with a recorded size and digest. |
 
-## Before any process starts
+## Before a matrix starts
 
 1. **Pair.** Beacon authenticates a device and checks the owner's membership record. A device alias is only a label.
 2. **Review.** The sender proposes script bytes, arguments, outputs and limits. A recipient may decline or approve them with a local interpreter and pool. Local approval also matters when the controller runs its own samples.
@@ -42,6 +64,7 @@ A worker can refuse an attempt after accepting a request. For example, a grant m
 
 | Event | What can continue | What to do next |
 | --- | --- | --- |
+| Close an MCP client | Direct tasks already accepted on workers | Reopen the same home, then use `list_tasks` and `task_status`. |
 | Close the terminal | Background controller, workers and supervised jobs | Reopen the same workspace and use `/runs` and `/watch ID`. |
 | Stop the controller | Active jobs and received offline queues on running workers | Use `/resume ID` on the original machine. Collection, retries and a new stage need a controller. |
 | Lose a network route | A worker can finish work it already holds | Restore connectivity and check `/doctor`. For a changed private address use `/route @NAME HOST:PORT`. |
@@ -59,6 +82,8 @@ The controller collects allowed files into its results directory and checks them
 Comparisons use complete groups. The [worked example](experiments.md) explains the baseline, ratios and retest selection. `/save` preserves the rule so that a new run ranks fresh observations. `/resume` preserves the decisions of the existing run.
 
 ## Optional model calls
+
+An external agent uses Sundancer as an MCP server. That client controls its own context and provider spend. Sundancer's usage ledger covers model calls made through Pilot.
 
 Pilot can make a planning, drafting or analysis request after approval. A remote CLI requires a separate grant for the relevant scope. Each CLI keeps its login on its own device. A follow-up may include the displayed question and summary. Read the excerpt before sharing it.
 

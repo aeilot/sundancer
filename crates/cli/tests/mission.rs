@@ -368,6 +368,26 @@ fn proposals_are_bound_to_the_sending_voter_and_cannot_bypass_commit() {
         ],
     );
     refused(&ctl.home, &strs(&raw), "DENIED");
+    refused(
+        &ctl.home,
+        &[
+            "task",
+            "--device",
+            &arch.id,
+            "--via",
+            &arch.addr,
+            "start",
+            "--mission",
+            "m4",
+            "--grant",
+            "g",
+            "--id",
+            "x",
+            "--",
+            "x",
+        ],
+        "replicated mission requires a committed assignment",
+    );
     let host = sundancer_beacon::Device::open(&arch.home).unwrap();
     let dial = sundancer_beacon::Dial {
         via: Some(ctl.addr.clone()),

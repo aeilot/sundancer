@@ -3,82 +3,88 @@
 </p>
 
 <p align="center">
-  <strong>在一个终端里，调度 Mac 和 Linux 设备一起跑实验。</strong>
+  <strong>Distributed Agent Harness · 让一个 Agent 调用你自己的多台设备。</strong>
 </p>
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
+  <a href="docs/mcp.zh-CN.md">MCP 工具</a> ·
   <a href="docs/README.md#中文文档">中文文档</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a> ·
-  <a href="LICENSE">MIT 许可</a> ·
   <a href="README.md">English</a>
 </p>
 
-Sundancer 是一个用 Rust 编写的终端应用。选好要运行的脚本和参数，在每台设备上核对执行范围，确认计划后就可以关闭终端。回来时，Sundancer 会核验原始文件，并把输入、脚本和单位相符的测量结果放在一起比较。
+在 Mac 上让 Agent 把一项检查交给 Linux 工作站，然后关掉对话窗口。任务会留在执行端继续运行。下次打开会话，可以找回任务、查看退出码并取回结果。Sundancer 会用执行端记录的 SHA-256 摘要校验收到的文件。
 
-每台设备只需一个可执行文件，通过私有网络直接通信。**调度、等待、恢复和生成报告都不调用模型。** 需要起草脚本或分析数据时，可以选择 Codex 或 Claude Code。
+**v1.1** 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
 
-![两台设备各完成 56 个样本，总计 112 个，没有重试和失败](docs/v1-terminal.svg)
-
-*这次[恢复测试](dev/v1/portable.py)中，Mac 和 Linux 容器接收了 100 个样本。控制器停止后，两端各自完成队列。控制器恢复后选出两组参数，追加了 12 个复测样本。*
+| 想做的事 | 使用的工具 |
+| --- | --- |
+| 选择执行设备 | `list_devices` 查看已配对的身份，`list_programs` 查询平台、已授权程序和剩余次数。 |
+| 后台运行一项任务 | `start_task` 接受授权 ID 和位置参数。用相同的任务 ID 和输入重试会返回原记录。 |
+| 关闭会话后继续查看 | `list_tasks` 和 `task_status` 找回进度、退出状态和输出清单。`cancel_task` 请求停止任务。 |
+| 查看文件 | `list_files` 和 `read_file` 读取明确分享的快照。`read_result` 取回校验过的任务输出。 |
+| 批量比较参数 | [实验矩阵和工作流](docs/workflow.md)支持重复采样、重试、离线队列和报告。 |
 
 ## 快速开始
 
-当前工作树是 **1.0.0 候选版本**。在 macOS 或 Linux 上准备好稳定版 Rust 和 C 编译工具链。如果已使用 0.1.0，请先[备份工作空间](docs/distribution.md#upgrade-a-010-workspace)。
+在 macOS 或 Linux 上用当前稳定版 Rust 和 C 工具链构建 **1.1.0**。[示例客户端](examples/agent.py)只依赖 Python 3.9 及以上版本的标准库，无需模型账号。
 
 ```sh
 git clone https://github.com/aeilot/sundancer.git
 cd sundancer
 cargo build --locked -p sundancer-cli
+python3 -B examples/agent.py ./target/debug/sundancer
+```
+
+示例在本机回环网络上配对两个临时 Worker，读取共享脚本，让两端分别运行一次 [Shell 语法检查](examples/check.sh)。它会关闭第一个 MCP 会话，换用只读会话取回结果。最后应看到 **`2 verified results, 0 model calls.`** 两个 Worker 都使用宿主机的操作系统，原有工作空间不受影响。
+
+## 接入自己的 Agent
+
+要让自己的 Agent 使用这项检查，先阅读 [check.sh](examples/check.sh) 和 [squares.sh](examples/squares.sh)。在仓库根目录固定这两个文件，再打开终端界面。
+
+```sh
+./target/debug/sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
 ./target/debug/sundancer
 ```
 
-想先熟悉界面，可以运行 `./target/debug/sundancer --demo` 查看模拟数据。要在本机跑真实实验，进入 Sundancer 后逐条输入下面的命令。
+逐条输入以下命令。查看授权详情，确认后按 **Y**。
 
 ```text
 /node
-/start @local
+/grant ci @local --id syntax --snapshot review --run check.sh --interpreter /bin/sh --output check.txt --timeout 15 --max-runs 3
+/mcp
 ```
 
-读完[内置脚本](examples/throughput.sh)，按 **Y** 授权，再确认包含 6 个样本的计划。脚本对三种大小的输入分别测量两次哈希吞吐量。完成后输入 `/report`，预期显示 **6 / 6 verified**。用 `/usage` 可以核对模型请求数。
+按 `/mcp` 显示的程序路径和工作空间[配置可信的 stdio 客户端](docs/mcp.zh-CN.md#连接客户端)。参数 `mcp` 开放全部工具，`mcp --read-only` 仅用于查询和读取。可以在客户端试试这条请求。
 
-原始文件、`report.md` 和 `report.json` 默认保存在 `~/.sundancer/results/运行ID/`。
+> 查看 @local 上我能运行的程序。使用 ci 下的 syntax 授权，启动名为 smoke 的任务。结束后读取 check.txt，告诉我退出码和检查结果。
+
+在终端界面输入 `/task @local ci syntax smoke`，确认后用 `/tasks @local ci smoke` 查看同一项任务。整个操作不需要模型。重复提交完全相同的请求不会多扣次数。
 
 > [!IMPORTANT]
-> 原生脚本使用执行端账户的文件和网络权限。批准前请核对源码、参数和输出范围。设备配对本身不会授予执行权。详见[权限说明](docs/permissions.md)。
+> 配对本身不授予执行权限。原生程序使用执行端账户的磁盘和网络权限。批准前请检查源码、参数与输出范围。只读客户端也可能收到私密数据。详见[权限说明](docs/permissions.md)。
 
 ## 加入第二台设备
 
-按[双机指南](docs/v1.md#先跑一次)在局域网或已有的 Tailscale 网络中配对。控制端输入 `/pair`，按 **C** 复制邀请。另一端粘贴邀请并核对拥有者 ID。收到请求后，控制端按 **R** 查看，核对另一端的完整设备 ID 后再批准。
+在局域网或已有的 Tailscale 网络中[配对设备](docs/tui.md#首次连接设备)。控制端输入 `/pair`，按 **C** 复制邀请。另一端粘贴邀请，核对拥有者 ID 后加入。控制端按 **R** 查看请求，核对另一端的完整设备 ID 后再批准。
 
-配对后输入 `/doctor` 和 `/start`，对端用 `/review` 审阅脚本。控制端确认计划后，每台设备各跑 6 个样本，最后得到 3 组对比。
+用 `/name @PREFIX arch` 给工作站起名。输入 `/doctor @arch` 和 `/grants` 查看连接和可用程序。在工作站上可以分别[授权程序和分享文件](docs/mcp.zh-CN.md#使用第二台设备)。控制端用 `/tasks @arch` 查看自己提交的单任务。
 
-| 操作 | 在终端输入 |
-| --- | --- |
-| 找回待审批的请求 | 发送端用 `/sent` 和 `/launch ID`，接收端用 `/inbox` |
-| 切换到已有实验 | `/runs`，再输入 `/watch ID` |
-| 恢复停止的控制器 | 回到原设备输入 `/resume ID` |
-| 保存并复跑 | `/save quick`，再输入 `/run quick --offline` |
-| 核对原始文件和比较结果 | `/report` |
+## 批量实验与按需推理
 
-**等到显示 `All samples received` 再断网。** 保持唤醒的执行端可以独立完成已接收的队列。取回文件、重试和选择下一阶段参数需要控制器。退出终端不会结束后台任务，设备休眠会暂停本机计算。
+输入 `/node` 和 `/start @local` 即可试用内置 CPU 实验。读完脚本、批准授权，再确认 6 个样本的计划。完成后输入 `/report`，预期显示 **6 / 6 verified**。还可以[比较两台设备](docs/v1.md#先跑一次)，或[选出表现最好的参数再次测量](docs/workflow.md#从实测结果选优复测)。
 
-要扩大实验规模，可以使用[分阶段复测](docs/workflow.md#从实测结果选优复测)。先按第一台设备的平均吞吐量给 10 组参数排名，再让两台设备复测前两组。两轮数据分别统计。
+![两个执行端各完成 56 个样本，包含第二阶段复测](docs/v1-terminal.svg)
 
-## 按需使用编程助手
+*在这次[恢复测试](dev/v1/portable.py)中，Mac 与 Linux 容器在控制器停止期间完成了 100 个样本。控制器重启后选出两组输入，追加了 12 个样本。*
 
-本机已配置 Codex 或 Claude Code 时，可以在 Sundancer 里输入一句目标。
-
-```text
-/design @codex @local @mission-math 计算 2 和 3 的平方，各重复两次，写到 value.txt
-```
-
-程序会先请求确认模型调用，生成源码后再分别确认授权和执行计划。运行结束后可用 `/analyze @claude` 加问题，请 Claude 分析结果，也可以让[另一台已授权设备上的助手](crates/pilot/README.md#hand-off-to-another-device)接着分析。登录凭据保留在各自设备上。
+调度、等待和结果校验都不会调用模型。MCP 客户端自行管理它的模型用量。你还可以让 [Pilot](docs/pilot.md) 在确认后调用已安装的 Codex 或 Claude Code CLI 起草脚本、规划实验或分析结果。
 
 ## 项目资源
 
-- [使用与验收记录](docs/v1.md) · [架构](docs/architecture.md) · [终端操作](docs/tui.md)
-- [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [获取帮助](SUPPORT.md)
-- [变更记录](CHANGELOG.md) · [安装和升级](docs/distribution.md) · [私密报告漏洞](SECURITY.md)
+- [文档索引](docs/README.md#中文文档) · [架构](docs/architecture.md) · [故障排查](docs/troubleshooting.md)
+- [安装和升级](docs/distribution.md) · [变更记录](CHANGELOG.md) · [获取帮助](SUPPORT.md)
+- [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密报告漏洞](SECURITY.md)
 
 Sundancer 采用 [MIT 许可证](LICENSE)。

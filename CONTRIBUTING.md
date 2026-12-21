@@ -9,6 +9,7 @@ A small reproduction, an improvement to a confusing command or a test of a failu
 | If you are changing | Start with |
 | --- | --- |
 | Terminal, CLI commands, MCP, controller launch | [CLI](crates/cli/README.md) and [integration tests](crates/cli/tests) |
+| Direct tasks, shared files or client access | [Tool catalog](crates/cli/src/mcp/catalog.rs), [runtime](crates/runtime/src/harness.rs) and [harness tests](crates/cli/tests/harness.rs) |
 | Discovery, pairing, roster and direct transport | [Beacon](crates/beacon/README.md) |
 | Local jobs, supervisors, progress and logs | [Ignition](crates/ignition/README.md) |
 | Grants, sweeps, queues, consensus, reports and recovery | [Runtime](crates/runtime/README.md) |
@@ -52,11 +53,12 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
 cargo test --workspace --locked
 cargo build --locked -p sundancer-cli
+python3 -B examples/agent.py ./target/debug/sundancer
 python3 -B dev/m6/terminal.py
 python3 -B dev/v1/terminal.py
 ```
 
-The terminal tests drive real processes through pseudo-terminals. Model responses come from fixtures. The [development lab](crates/runtime/README.md#development-lab) adds Docker network partitions, cross-system runs and optional hardware tests. Record which checks you ran, which you could not run and whether a result came from a fixture, container or physical machine.
+The terminal tests drive real processes through pseudo-terminals. Model responses come from fixtures. The MCP example uses two real loopback workers and no model. For a native controller and Linux worker, build the static Linux binary from the [development lab](crates/runtime/README.md#development-lab) and run `python3 -B dev/v1/mcp.py`. This optional Compose lab replays the [documented requests](docs/mcp.md#follow-one-task) and checks that CLI replay starts no second job. Record which checks used a fixture, container or physical machine.
 
 ## Preserve the execution contract
 

@@ -1,9 +1,11 @@
 mod controller;
+mod fleet;
 mod jobs;
 mod live;
 mod mcp;
 mod net;
 mod reviews;
+mod tasks;
 use clap::Parser;
 mod ui;
 mod worker;

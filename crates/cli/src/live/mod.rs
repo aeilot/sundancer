@@ -1,12 +1,13 @@
 //! Real terminal. Only an explicit planner/analysis action may invoke Pilot.
 mod actions;
 mod clipboard;
+mod direct;
 mod editor;
 mod grants;
 mod render;
 mod share;
 
-use crate::{EXIT_WINDOW, MentionKind, controller, jobs};
+use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::{
     event::{self, Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers},
@@ -15,8 +16,7 @@ use crossterm::{
 use editor::{Edit, Editor, OptionRow};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, VecDeque},
-    fs,
+    collections::VecDeque,
     io::{self, IsTerminal},
     sync::{Arc, mpsc},
     thread,
@@ -37,90 +37,8 @@ use tokio::sync::Notify;
 
 const AGENTS: [&str; 3] = ["Auto", "Codex", "Claude Code"];
 
-#[derive(Clone, Default)]
-struct Fleet {
-    local: String,
-    members: BTreeMap<String, String>,
-}
-
-impl Fleet {
-    fn read(dev: &Device) -> Result<Self> {
-        let path = dev.home().join("runtime/names.json");
-        let aliases: BTreeMap<String, String> = if path.try_exists()? {
-            serde_json::from_slice(&fs::read(path)?)?
-        } else {
-            BTreeMap::new()
-        };
-        let local = dev.id().to_string();
-        let members = dev
-            .roster()?
-            .members
-            .into_keys()
-            .map(|id| {
-                let name = aliases.get(&id).cloned().unwrap_or_else(|| {
-                    if id == local {
-                        "local".into()
-                    } else {
-                        id[..8].into()
-                    }
-                });
-                (id, name)
-            })
-            .collect();
-        Ok(Self { local, members })
-    }
-    fn label(&self, id: &str) -> String {
-        self.members
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| id.chars().take(8).collect())
-    }
-    fn resolve(&self, name: &str) -> Result<String> {
-        let name = name.trim_start_matches('@');
-        if name == "local" {
-            return Ok(self.local.clone());
-        }
-        let matches: Vec<_> = self
-            .members
-            .iter()
-            .filter(|(id, alias)| {
-                alias.as_str() == name || (name.len() >= 8 && id.starts_with(name))
-            })
-            .collect();
-        ensure!(
-            matches.len() == 1,
-            "unknown or ambiguous device @{name}, see /fleet"
-        );
-        Ok(matches[0].0.clone())
-    }
-    fn rename(&self, dev: &Device, args: &str) -> Result<()> {
-        let (key, name) = args.split_once(' ').context("use /name @device arch")?;
-        let id = self.resolve(key)?;
-        ensure!(
-            sundancer_runtime::valid_id(name)
-                && name.len() <= 22
-                && !matches!(name, "codex" | "claude" | "local")
-                && !name.starts_with("mission-")
-                && !self.members.values().any(|s| s == name)
-                && (name.len() < 8
-                    || !self
-                        .members
-                        .keys()
-                        .any(|other| other != &id && other.starts_with(name))),
-            "choose a unique short name"
-        );
-        let mut aliases = self.members.clone();
-        aliases.insert(id, name.to_owned());
-        let temp = dev
-            .home()
-            .join(format!("runtime/names-{}.tmp", std::process::id()));
-        fs::write(&temp, serde_json::to_vec(&aliases)?)?;
-        fs::rename(temp, dev.home().join("runtime/names.json"))?;
-        Ok(())
-    }
-}
-
 enum Work {
+    Direct(direct::Request),
     Share(share::Action),
     Run(String),
     Start(Box<Plan>),
@@ -581,6 +499,7 @@ impl Live {
         ensure!(self.task.is_none(), "finish the current request first");
         let passive = matches!(&work, Work::Share(share::Action::Check(_, false)));
         let label = match &work {
+            Work::Direct(_) => "Contacting task worker…",
             Work::Share(action) => action.label(),
             Work::Goal(..) => "Planning with Pilot…",
             Work::Drafts(_) => "Opening local drafts…",
@@ -606,17 +525,18 @@ impl Live {
         if !passive {
             self.note(label);
         }
-        self.starting = matches!(
-            work,
-            Work::Start(_)
-                | Work::ApproveGrant(_)
-                | Work::RevokeGrant(_)
-                | Work::Share(
-                    share::Action::Approve(_)
-                        | share::Action::Deliver(_)
-                        | share::Action::Decline(_)
-                )
-        );
+        self.starting = matches!(&work, Work::Direct(req) if req.committing())
+            || matches!(
+                work,
+                Work::Start(_)
+                    | Work::ApproveGrant(_)
+                    | Work::RevokeGrant(_)
+                    | Work::Share(
+                        share::Action::Approve(_)
+                            | share::Action::Deliver(_)
+                            | share::Action::Decline(_)
+                    )
+            );
         let dev = self.dev.clone();
         let fleet = self.fleet.clone();
         let (tx, rx) = mpsc::channel();
@@ -857,6 +777,22 @@ impl Live {
             return Ok(false);
         }
         match cmd {
+            "/task" | "/tasks" | "/cancel" => {
+                self.dispatch(Work::Direct(direct::Request::parse(&self.fleet, cmd, args)?))?
+            }
+            "/mcp" => self.page(
+                "Connect an MCP client",
+                vec![
+                    "Use this executable as a local stdio server in a trusted client.".into(),
+                    format!("Command  {}", std::env::current_exe()?.display()),
+                    "Arguments  mcp   or   mcp --read-only".into(),
+                    format!("SUNDANCER_HOME  {}", self.dev.home().display()),
+                    String::new(),
+                    "Ask the client to call list_devices, then list_programs.".into(),
+                    "Use /node on a worker, /grants to check access and /tasks @local to inspect work.".into(),
+                    "Full access can spend grant budget. Both modes can return shared data.".into(),
+                ],
+            ),
             "/status" => self.progress(args)?,
             "/history" => self.history(args)?,
             "/note" => {

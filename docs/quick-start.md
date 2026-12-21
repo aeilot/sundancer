@@ -1,13 +1,25 @@
-# Your first Sundancer experiment
+# Sundancer 1.1 · A distributed agent harness for machines you own
 
-Start on one computer or compare two. The built-in benchmark hashes three input sizes twice on each device. It needs no GPU, SSH login or model subscription.
+Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
-| Setup | First command in the terminal UI | Expected result |
+## Try the harness
+
+In a verified, extracted archive, use Python 3.9+ to try both workers on loopback. From a source build, substitute `./target/debug/sundancer` for `./sundancer`.
+
+```sh
+python3 -B examples/agent.py ./sundancer
+```
+
+The client reads a shared snapshot and asks each worker to check a script. It reconnects in read-only mode to retrieve both outputs. Expect `2 verified results, 0 model calls.` All identities and permissions for this demo are temporary.
+
+| Goal | First command in the terminal UI | Expected result |
 | --- | --- | --- |
+| Connect an agent | `/mcp` | Server command and workspace for your client |
+| Inspect a worker | `/node`, then `/grants` and `/tasks @local` | Programs and direct tasks visible to this device |
 | One computer | `/node`, then `/start @local` | 6 verified samples |
 | Mac and Linux | `/pair` on the Mac, then follow the pairing steps | 12 verified samples and 3 comparisons |
 
-Each device keeps a separate identity and results directory. Before opening a 0.1.0 workspace, stop its workers and controllers and back up the complete home, including SQLite companion files. To try v1 without migrating old data, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.1 without migrating old data, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -28,6 +40,28 @@ Keep each device's ID handy. The default workspace is `~/.sundancer`. Press **Ta
 When a preview says `Read to end`, use **↓**, **Page Down** or **End** to reach the last line before confirming. Edit commands with **←**, **→**, **Home**, **End** and **Delete**. On an empty line, **↑** restores the last failed command when the footer offers it. Invitations, notes and model prompts are excluded. Paste one command at a time. Line breaks separate arguments without submitting the command.
 
 **Native scripts run with the worker account's file and network permissions.** Check the caller, code and allowed arguments on each device before granting access.
+
+## Run a direct task
+
+Read `examples/check.sh` and `examples/squares.sh`. In a shell in the extracted directory, pin both files. The first script runs a syntax check on the second.
+
+```sh
+./sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
+./sundancer
+```
+
+In the UI, enter each command and confirm the grant and task separately.
+
+```text
+/node
+/grant ci @local --id syntax --snapshot review --run check.sh --interpreter /bin/sh --output check.txt --timeout 15 --max-runs 3
+/task @local ci syntax smoke
+/tasks @local ci smoke
+```
+
+Wait for `succeeded`. Run `./sundancer task read-result --mission ci smoke check.txt` from a shell in the same workspace. Repeating the same task recovers the receipt. To make a new attempt, choose another task ID.
+
+To use an existing agent, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. Ask the agent to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md) for remote grants and snapshot shares.
 
 ## Run on one computer
 

@@ -1,6 +1,6 @@
 # Sundancer CLI
 
-The `sundancer-cli` crate builds the `sundancer` executable. It hosts the terminal UI, shell commands, job supervisor and local protocol entry points. [Runtime](../runtime/README.md) owns the experiment and authorization rules.
+The `sundancer-cli` crate builds the `sundancer` executable. It hosts the terminal UI, shell commands, job supervisor and local protocol entry points. [Runtime](../runtime/README.md) owns direct tasks, workflows and authorization.
 
 ## Choose an entry point
 
@@ -12,6 +12,8 @@ The `sundancer-cli` crate builds the `sundancer` executable. It hosts the termin
 | `sundancer node serve` | Starts a foreground network worker. |
 | `sundancer worker` | Handles trusted local JSON Lines requests over standard input and output. |
 | `sundancer mcp` | Serves tools over standard input and output to an existing trusted MCP client. |
+| `sundancer mcp --read-only` | Omits and rejects task starts, cancellation and workflow launches. Authorized data remains readable. |
+| `sundancer task --device @arch programs` | Inspects a worker and its grants. Use `task --help` for start, status, cancel, download and file commands. |
 
 The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting each process that should share a workspace. Give every device its own home. A shell command in a different home may see an empty run list or a different device ID.
 
@@ -21,6 +23,9 @@ Press **/** for commands, **@** for devices, agents and missions, or **Tab** to 
 
 | Task | Commands |
 | --- | --- |
+| Connect an agent | `/mcp` displays the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |
+| Run one approved program | `/task @arch MISSION GRANT ID [ARG ...]` previews a direct submission. Confirm with **Y**. |
+| Monitor or cancel one task | `/tasks @arch`, `/tasks @arch MISSION ID` and `/cancel @arch MISSION ID`. Cancellation also requires confirmation. |
 | Check a worker | `/node` starts the local worker. `/doctor` checks the fleet. `/doctor @local` checks one device. |
 | Pair and name | `/pair`, `/join`, `/fleet`, `/approve PREFIX`, `/name @PREFIX arch`, `/route @arch HOST:PORT` |
 | Try a real script | `/start @local` or `/start @local @arch` |
@@ -48,7 +53,7 @@ Use `sundancer matrix resume RUN_ID` to resume work. A job ID belongs to a local
 
 ## Programmatic access
 
-The [MCP server](src/mcp.rs) exposes `status`, `run_status`, `run_results`, `start_matrix` and `start_workflow`. Starting work can consume grant budget and create persistent background jobs. Reading results can return file contents. Connect only a trusted client. The server does not invoke an agent to plan the request.
+The [MCP server](src/mcp.rs) shares its [direct task operations](src/tasks.rs) with the CLI. Its [catalog](src/mcp/catalog.rs) governs both discovery and dispatch. [Nine direct tools](../../docs/mcp.md#tool-reference) complement `status`, `run_status`, `run_results`, `start_matrix` and `start_workflow`. Starting work can consume grant budget and create persistent background jobs. Reading results can return file contents. Connect only a trusted client. Serving tools does not invoke Pilot.
 
 The [local worker protocol](../ignition/README.md#local-worker) can launch native commands directly. Keep its standard streams private. It is distinct from the [network worker](../beacon/README.md), which checks remote callers through the runtime.
 

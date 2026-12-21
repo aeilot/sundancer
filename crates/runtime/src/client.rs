@@ -23,15 +23,19 @@ pub(crate) enum Worker {
 
 impl Worker {
     pub(crate) async fn connect(dev: &Device, device: &str, settings: &Settings) -> Result<Self> {
-        dev.member(device)?;
-        if device == dev.id().to_string() {
-            return Ok(Self::Local(dev.clone()));
-        }
         let dial = Dial {
             via: settings.routes.get(device).cloned(),
             no_mdns: settings.no_mdns,
             ..Default::default()
         };
+        Self::dial(dev, device, dial).await
+    }
+
+    pub(crate) async fn dial(dev: &Device, device: &str, dial: Dial) -> Result<Self> {
+        dev.member(device)?;
+        if device == dev.id().to_string() {
+            return Ok(Self::Local(dev.clone()));
+        }
         Ok(Self::Remote(dial.node(dev, device.parse()?).await?))
     }
 
@@ -65,16 +69,7 @@ impl Worker {
         match self {
             Self::Remote(session) => fetch(session, mission, artifact, into).await,
             Self::Local(dev) => {
-                let ledger = Ledger::open(dev.home())?;
-                let (item, record, source) = ledger.artifact(&artifact.artifact_id)?;
-                ensure!(
-                    record.peer == dev.id().to_string()
-                        && record.mission == mission
-                        && &item == artifact,
-                    crate::Refusal("DENIED")
-                );
-                ledger.authorize(dev, &record.peer, mission, &record.grant_id)?;
-                let input = Ledger::open_artifact(&source)?;
+                let input = local_result(dev, mission, artifact)?;
                 let (target, part) = paths(into, artifact)?;
                 if verified_existing(&target, artifact)? {
                     return Ok(target);
@@ -88,11 +83,62 @@ impl Worker {
         }
     }
 
+    /// Inline reads never reuse a cached object or leave a partial file.
+    pub(crate) async fn read(
+        &self,
+        source: Source<'_>,
+        item: &Artifact,
+        limit: u64,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            item.size <= limit,
+            "file exceeds the {limit} byte inline limit"
+        );
+        let mut bytes = Vec::new();
+        match self {
+            Self::Remote(session) => receive(session, source, item, 0, &mut bytes).await?,
+            Self::Local(dev) => {
+                let input = match source {
+                    Source::Result(mission) => local_result(dev, mission, item)?,
+                    Source::Snapshot(share) => {
+                        let request = crate::sharing::Fetch {
+                            share_id: share.to_owned(),
+                            digest: item.digest.clone(),
+                            offset: 0,
+                        };
+                        let (meta, file, _, _) =
+                            crate::sharing::open(dev, &dev.id().to_string(), &request)?;
+                        ensure!(&meta == item, "snapshot metadata changed");
+                        file
+                    }
+                };
+                input.take(item.size + 1).read_to_end(&mut bytes)?;
+            }
+        }
+        ensure!(
+            bytes.len() as u64 == item.size
+                && format!("{:x}", Sha256::digest(&bytes)) == item.digest,
+            "file length or digest mismatch"
+        );
+        Ok(bytes)
+    }
+
     pub(crate) async fn close(&self) {
         if let Self::Remote(session) = self {
             session.close().await;
         }
     }
+}
+
+fn local_result(dev: &Device, mission: &str, artifact: &Artifact) -> Result<fs::File> {
+    let ledger = Ledger::open(dev.home())?;
+    let (item, record, source) = ledger.artifact(&artifact.artifact_id)?;
+    ensure!(
+        record.peer == dev.id().to_string() && record.mission == mission && &item == artifact,
+        crate::Refusal("DENIED")
+    );
+    ledger.authorize(dev, &record.peer, mission, &record.grant_id)?;
+    Ok(Ledger::open_artifact(&source)?)
 }
 use tokio::{io::AsyncReadExt, time::timeout};
 
@@ -275,6 +321,18 @@ pub(crate) async fn download(
         file.set_len(0)?;
         offset = 0;
     }
+    receive(session, source, artifact, offset, &mut file).await?;
+    publish(&part, &target, artifact, file)?;
+    Ok(target)
+}
+
+async fn receive(
+    session: &Session,
+    source: Source<'_>,
+    artifact: &Artifact,
+    offset: u64,
+    out: &mut impl Write,
+) -> Result<()> {
     let (method, request) = match source {
         Source::Result(mission) => (
             "artifact.fetch",
@@ -308,13 +366,12 @@ pub(crate) async fn download(
             .context(Interrupted)?
             .context(Interrupted)?;
         ensure!(n > 0, Interrupted);
-        file.write_all(&buf[..n])?;
+        out.write_all(&buf[..n])?;
         remaining -= n as u64;
     }
     timeout(CHUNK_IDLE, wire::expect_fin(&mut rx))
         .await
         .context(Interrupted)?
         .context(Interrupted)?;
-    publish(&part, &target, artifact, file)?;
-    Ok(target)
+    Ok(())
 }

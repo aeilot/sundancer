@@ -1,6 +1,6 @@
-# Protocol Specification · v1
+# Protocol Specification · Sundancer 1.1
 
-本文描述 Sundancer v1 在 Beacon 上实际使用的帧与方法。两端请使用同一版本。协议没有跨版本兼容承诺。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
+本文描述 Sundancer 1.1 在 Beacon 上使用的帧与方法，网络协议主版本仍为 1。两端请使用同一版本。协议没有跨版本兼容承诺。[MCP](mcp.zh-CN.md) 面向本机受信任的 Agent 客户端，使用 stdio。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
 
 ## 建立连接
 
@@ -41,11 +41,12 @@
 
 | 方法 | 关键输入 | 授权和结果 |
 | --- | --- | --- |
-| `node.capabilities` | 空对象 | 当前成员可读身份、版本、平台、并行度、资源池、解释器可用性和加速器提示。`script_review` 与 `offline_queue` 用于上线前检查。不会启动测试脚本 |
+| `node.capabilities` | 空对象 | 当前成员可读身份、版本、平台、并行度、资源池、解释器可用性和加速器提示。`script_review`、`offline_queue` 与 `task_list` 表明可用能力。不会启动测试脚本 |
 | `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | 保存待审文本，返回 `id, state, digest`。重复提交返回当前决定，同 ID 更改申请内容会被拒绝 |
 | `review.status` | `id` | 仅原发送者及原成员版本可读。已批准状态会重新检查授权。网络没有批准接口 |
 | `grant.list`、`grant.describe` | 空对象或 `mission_id, grant_id` | 仅列出调用方有效的脚本权限，含参数、摘要、输出、剩余次数及到期时间，隐藏主机路径 |
 | `task.submit` | 见上例 | 仅限直接分派，不能创建或扩大 grant |
+| `task.list` | 可选 `mission, offset` | 1.1 新增。按接单倒序返回调用方仍有权限查看的单任务，每页最多 50 项。返回 `tasks` 和可为空的 `next_offset` |
 | `task.status`、`task.cancel` | `mission_id, attempt_id` | 只操作属于请求方的 Attempt，检查授权和当前状态 |
 | `event.subscribe` | `mission_id, source_id, after_seq` | `source_id` 是该请求方的 Attempt ID。首次从 0 开始，重连提交本地游标 |
 | `artifact.fetch` | `mission_id, artifact_id, offset` | 仅限已登记的结果，检查授权、归属及长度 |
@@ -60,6 +61,12 @@ Raft 复用节点控制流。`raft.append`、`raft.vote`、`raft.prevote`、`raf
 `recipe` 仅允许 `language, source, params, repeats, outputs` 和可选 `retest`。源码为不超过 64 KiB、2048 行的 UTF-8 文本，拒绝终端控制符和隐藏方向字符。单份序列化请求上限 128 KiB。默认有效期 24 小时，每个发送者最多保留 64 份未过期的来信，含已处理的请求。解释器路径、资源池和接收端授予执行权的操作都留在接收端。
 
 分析交接时，`brief` 可按用户的明确选择附带 `previous_decision`，只包括同一次运行的 ID、上一个问题和回答摘要。分析组的 `stage` 区分初测和复测。普通分析不附带上一次对话。
+
+## 单任务映射
+
+`start_task` 把 `task` 映射为 `task_id`，生成稳定的 `attempt_id` 为 `direct-TASK-1`。任务 ID 限 1 至 55 个 ASCII 字母、数字、下划线或连字符，保留前后缀后总长度不超过 64 字节。控制端不接受 Agent 自行指定的 Attempt ID。工作端按已认证身份、Mission 和 Attempt 去重，变更参数或程序授权会被拒绝。
+
+`task.list` 在分页前过滤调用方、成员版本、授权有效期、撤销状态和上述 ID 形式。列表读取作业状态，不扫描结果目录。矩阵尝试的 ID 以 `-aN` 结尾，由 `run_status` 查询。结果校验仍使用 `task.status` 与 `artifact.fetch`。快照访问仍使用 `snapshot.manifest` 与 `snapshot.fetch`。`task_list` 缺失的旧节点应整体升级后再使用。
 
 ## 事件游标
 
@@ -89,5 +96,7 @@ Raft 复用节点控制流。`raft.append`、`raft.vote`、`raft.prevote`、`raf
 远端决策的 `params.id` 在启动前持久化。同 ID 改内容会被拒绝。丢失回包后只查回执，超过截止时间仍无持久结果时保留 `unknown`，不会自行再花一次额度。外部程序与模型服务没有全局严格一次执行保证。
 
 ## 互操作验收
+
+[MCP 集成测试](../crates/cli/tests/harness.rs)覆盖客户端调用、只读模式、授权和结果校验。[跨系统验收](../dev/v1/mcp.py)在新的只读会话中查询原单任务，再用 CLI 重放同一请求，检查执行端只启动一次。
 
 [Beacon](../crates/beacon/src/wire.rs) 覆盖解帧和异常长度。[任务测试](../crates/cli/tests/fleet.rs)、[事件与预算测试](../crates/cli/tests/experiment.rs)、[快照共享](../crates/cli/tests/snapshots.rs)、[跨机分析](../crates/cli/tests/agent.rs)和[共识分派](../crates/cli/tests/mission.rs)用真实进程和私网 QUIC 复验协议。

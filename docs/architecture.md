@@ -1,6 +1,6 @@
 # 工程架构与模块边界
 
-Sundancer 使用一个 Cargo 工作空间，六个 crate 共享版本号，最终交付一个 `sundancer` 可执行文件。用户在发起端打开终端。协调一次实验的控制器、接收任务的节点服务、托管单个进程的 Supervisor 可以分别存续。运行同一份程序时，这些角色可以在同一台设备上，也可以分布在多台设备上。
+Sundancer 是面向自有设备的 Distributed Agent Harness。六个 crate 共享一个 Cargo 工作空间和版本号，最终交付一个 `sundancer` 可执行文件。Agent 通过本地 MCP 服务使用设备，操作者也可以从终端和命令行操作相同的任务。接单的 Worker、托管进程的 Supervisor 和可选的矩阵控制器可以分别存续。
 
 [English overview](concepts.md) · [终端操作](tui.md) · [通信协议](protocol.md) · [持久化结构](data-model.md)
 
@@ -9,7 +9,7 @@ Sundancer 使用一个 Cargo 工作空间，六个 crate 共享版本号，最�
 | 模块 | 主要职责 | 从哪里读代码 |
 | --- | --- | --- |
 | [CLI](../crates/cli/README.md) | 终端、命令行、受信任的本机 MCP 入口和进程启动 | [交互状态](../crates/cli/src/live/mod.rs) · [脚本审阅](../crates/cli/src/live/share.rs) |
-| [Runtime](../crates/runtime/README.md) | 计划、授权、矩阵展开、执行端准入、可选共识、结果收集 | [矩阵控制器](../crates/runtime/src/matrix.rs) · [授权账本](../crates/runtime/src/ledger.rs) |
+| [Runtime](../crates/runtime/README.md) | 单任务、文件授权、矩阵展开、执行端准入、可选共识、结果收集 | [单任务接口](../crates/runtime/src/harness.rs) · [矩阵控制器](../crates/runtime/src/matrix.rs) · [授权账本](../crates/runtime/src/ledger.rs) |
 | [Beacon](../crates/beacon/README.md) | 持久身份、名册、发现与 QUIC 连接 | [配对](../crates/beacon/src/fleet.rs) · [传输](../crates/beacon/src/transport.rs) |
 | [Ignition](../crates/ignition/README.md) | 本机作业、日志、超时、取消和崩溃恢复 | [进程托管](../crates/ignition/src/supervisor.rs) |
 | [Strata](../crates/strata/README.md) | 内容寻址、输入快照、数据绑定与物化 | [文件视图](../crates/strata/src/lib.rs) |
@@ -31,6 +31,15 @@ flowchart TD
 ```
 
 Beacon、Ignition、Strata 和 Pilot 可以独立测试。跨模块的授权与状态转换由 Runtime 协调。例如 Strata 按内容标识查找缺失文件，Runtime 检查快照分享的范围，再通过 Beacon 拉取对应字节。普通脚本执行、重试和收取结果无需启动模型。
+
+## 从 Agent 到执行端
+
+1. Agent 客户端用 stdio 启动 `sundancer mcp`。服务读取控制端的设备身份。[工具目录](../crates/cli/src/mcp/catalog.rs)同时约束工具发现和实际调用。只读模式拒绝提交、取消和启动工作流。
+2. `list_devices` 只读本机名册。`list_programs` 连接指定 Worker，返回平台与对本控制端有效的程序授权。昵称在发起端解析成完整 ID。本机走私有控制通道，远端走 Beacon 身份认证连接。
+3. `start_task` 在工作端复用 `task.submit`，按设备、调用方、Mission 和任务 ID 识别一次执行。接单、预算核算和重放去重沿用原账本。单任务独立于矩阵控制器，已建立共识组的 Mission 仍须经多数派提交。
+4. MCP 服务退出后，重新打开相同工作空间，用 `list_tasks` 和 `task_status` 找回执行记录。`read_result` 仅取回该任务清单中登记的结果。`read_file` 另行核验快照分享权限，两种读取都先校验长度和摘要。
+
+已有 Agent 负责自己的会话上下文、决策与模型用量。Sundancer 负责执行、权限、状态和文件校验。需要通过本机 CLI 单独发起一次规划、草稿或分析时才进入 Pilot。参见[客户端接入与工具参考](mcp.zh-CN.md)。
 
 ## 一次双机实验
 

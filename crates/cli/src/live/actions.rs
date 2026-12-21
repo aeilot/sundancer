@@ -247,6 +247,7 @@ fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
 
 pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<Answer> {
     match work {
+        Work::Direct(req) => req.perform(dev, fleet).await,
         Work::Share(action) => super::share::perform(dev, fleet, action).await,
         Work::Run(line) => run(dev, fleet, &line).await,
         Work::Start(plan) => {

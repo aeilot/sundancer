@@ -3,82 +3,88 @@
 </p>
 
 <p align="center">
-  <strong>Run experiments across your Macs and Linux machines from one terminal.</strong>
+  <strong>A distributed agent harness for machines you own.</strong>
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/mcp.md">MCP tools</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="LICENSE">MIT license</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Sundancer is a Rust terminal application for running parameter sweeps on computers you own. Pick a script and a set of inputs, review what each machine will run, then close the terminal. When you return, Sundancer checks the output files and compares measurements from matching runs.
+Give an agent on your Mac a way to run an approved check on your Linux workstation. Close the agent session, come back later and ask for the result. Sundancer keeps the task on the worker and checks the returned file against its recorded SHA-256 digest.
 
-One binary runs on each machine. Workers communicate directly over your private network. **Scheduling, waiting, recovery and reporting make zero model calls.** You can optionally ask Codex or Claude Code to draft an experiment or interpret the results.
+**v1.1** connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
 
-![Sundancer shows 56 of 56 samples complete on each of two workers, with no retries or failed jobs](docs/v1-terminal.svg)
-
-*In this [recovery test](dev/v1/portable.py), a Mac and a Linux container finished 100 samples while the controller was stopped. On restart, the controller selected two inputs for 12 more measurements.*
+| What you need | How Sundancer handles it |
+| --- | --- |
+| Find a machine for a job | `list_devices` shows paired identities. `list_programs` checks a worker's platform, approved programs and remaining budget. |
+| Run a background task | `start_task` accepts a grant and positional arguments. A replay with the same task ID and inputs returns the original attempt. |
+| Reconnect after closing the client | `list_tasks` and `task_status` recover progress, exit state and outputs. `cancel_task` requests a stop. |
+| Inspect a file | `list_files` and `read_file` use an explicit snapshot share. `read_result` retrieves a verified task output. |
+| Compare many inputs | [Parameter sweeps and saved workflows](docs/experiments.md) handle repetition, retries, offline queues and reports. |
 
 ## Quick start
 
-This checkout contains the **1.0.0 release candidate**. Build from source with current stable Rust and a C toolchain on macOS or Linux. If you have a 0.1.0 workspace, [back it up before upgrading](docs/distribution.md#upgrade-a-010-workspace).
+Build **1.1.0** from source on macOS or Linux with current stable Rust and a C toolchain. The [demo client](examples/agent.py) uses Python 3.9+ and its standard library. It needs no agent account.
 
 ```sh
 git clone https://github.com/aeilot/sundancer.git
 cd sundancer
 cargo build --locked -p sundancer-cli
+python3 -B examples/agent.py ./target/debug/sundancer
+```
+
+The demo pairs two temporary workers on loopback, reads a shared script and runs a [shell syntax check](examples/check.sh) on both. It closes the MCP session and uses a new read-only session to recover the results. Look for **`2 verified results, 0 model calls.`** Both workers use the host OS. The demo leaves your regular workspace alone.
+
+## Connect your agent
+
+For a persistent local example, inspect [check.sh](examples/check.sh) and [squares.sh](examples/squares.sh). Pin both files and open the terminal from the repository root.
+
+```sh
+./target/debug/sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
 ./target/debug/sundancer
 ```
 
-To explore the interface with simulated data, run `./target/debug/sundancer --demo`. To run a real experiment on one machine, enter these commands in Sundancer, one at a time.
+Enter these commands one at a time. Review the grant before pressing **Y**.
 
 ```text
 /node
-/start @local
+/grant ci @local --id syntax --snapshot review --run check.sh --interpreter /bin/sh --output check.txt --timeout 15 --max-runs 3
+/mcp
 ```
 
-Read the [included shell script](examples/throughput.sh) to the end. Press **Y** to authorize it, then confirm the six-sample plan. Run `/report` when it finishes. You should see **6 / 6 verified**. Open `/usage` to check model requests.
+Use the executable and workspace shown by `/mcp` to [configure a trusted stdio client](docs/mcp.md#connect-a-client). Start the server with `mcp` for full access or `mcp --read-only` to inspect existing work. Try this request in your client.
 
-The script measures hashing throughput for three input sizes, twice each. The default results directory is `~/.sundancer/results/RUN_ID/`. It contains the original files, `report.md` and `report.json`.
+> Check which programs I can run on @local. Use the syntax grant in mission ci to start task smoke. When it finishes, read check.txt and tell me the exit code.
+
+You can follow the same task without a model. In the terminal UI, enter `/task @local ci syntax smoke`, confirm, then use `/tasks @local ci smoke`. Reusing the same request does not spend another run.
 
 > [!IMPORTANT]
-> Native scripts run with the worker account's file and network permissions. Review the exact source, arguments and output scope before approving. Pairing a device grants no execution rights. [Read the security model](SECURITY.md).
+> Pairing grants no execution rights. Native programs run with the worker account's file and network permissions. Review source, arguments and output scope before approving. Even a read-only client can receive private data. [Security model](SECURITY.md#trust-boundaries)
 
 ## Add a second machine
 
-[Pair the devices](docs/quick-start.md#pair-once) over a LAN or an existing Tailscale network. On the controller, enter `/pair` and press **C** to copy the invitation. Paste it on the other device and check the owner ID. Back on the controller, press **R** to review the request and verify the other device's full ID before approving.
+[Pair the devices](docs/quick-start.md#pair-once) on a LAN or an existing Tailscale network. Press **C** in `/pair` to copy the invitation. On the other device, verify the owner before joining. Back on the controller, press **R** and check the full device ID before accepting.
 
-Once paired, run `/doctor` and `/start`. The other machine reviews the script with `/review`. Confirm the plan on the controller to run six samples per device and compare three pairs of measurements.
+Give the worker a nickname with `/name @PREFIX arch`. Run `/doctor @arch` and `/grants`. The worker can [approve a program and share selected files](docs/mcp.md#use-a-second-machine) independently. Use `/tasks @arch` to see direct tasks submitted from this controller.
 
-| To do this | In the terminal |
-| --- | --- |
-| Reopen a pending review | `/sent` and `/launch ID` on the sender, `/inbox` on the worker |
-| Find a previous run | `/runs`, then `/watch ID` |
-| Recover a stopped controller | `/resume ID` on the original machine |
-| Save and repeat the experiment | `/save quick`, then `/run quick --offline` |
-| Check files and compare results | `/report` |
+## Experiments and optional model calls
 
-**Wait for `All samples received` before going offline.** Each awake worker can finish its accepted queue. Collection, retries and selection of the next stage need the controller. Closing the terminal leaves background jobs running. Sleeping a machine suspends its own work.
+For a built-in CPU experiment, enter `/node` and `/start @local`. Read the script, approve it and confirm the six-sample plan. Use `/report` to check for **6 / 6 verified**. [Compare two devices](docs/quick-start.md#try-the-built-in-experiment) or [repeat the best inputs](docs/experiments.md) when you need more samples.
 
-For a larger experiment, [run a two-stage sweep](docs/experiments.md). The first target ranks ten inputs by mean throughput. Both machines then repeat the best two inputs, keeping the new measurements separate from the original results.
+![Two workers finish 56 samples each, including the retest stage](docs/v1-terminal.svg)
 
-## Optional coding agents
+*In this [recovery test](dev/v1/portable.py), a Mac and a Linux container completed 100 samples while the controller was stopped. On restart the controller selected two inputs for 12 more measurements.*
 
-With a configured local Codex or Claude Code CLI, try the following in Sundancer.
-
-```text
-/design @codex @local @mission-math Square 2 and 3 twice and write value.txt
-```
-
-Sundancer asks before calling the model. You review the proposed source and the run plan separately. After execution, use `/analyze @claude What did the measurements show?` or [hand off to an authorized agent on another machine](crates/pilot/README.md#hand-off-to-another-device). Each CLI uses its own login and quota.
+Sundancer makes no model calls to schedule, wait for or verify work. Your MCP client controls its own model usage. Separately, [Pilot](crates/pilot/README.md) can ask an installed Codex or Claude Code CLI to draft a script, plan an experiment or analyze results with your approval.
 
 ## Project resources
 
-- [User guides and reference](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Support](SUPPORT.md)
-- [Architecture](docs/concepts.md) · [Contributing and tests](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)
-- [Changelog](CHANGELOG.md) · [Packaging and upgrades](docs/distribution.md) · [Security reporting](SECURITY.md)
+- [Guides and reference](docs/README.md) · [Architecture](docs/concepts.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Install and upgrade](docs/distribution.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md)
+- [Contributing and tests](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Private vulnerability reports](SECURITY.md)
 
 Sundancer is distributed under the [MIT license](LICENSE).

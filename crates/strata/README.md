@@ -1,6 +1,6 @@
 # Strata
 
-Strata is the Rust library for reproducible experiment inputs. It stores scripts and configuration by SHA-256, creates a private writable view for each attempt, and keeps external data in place. It has no network dependency. Runtime manages sharing and permissions.
+Strata pins files for direct tasks and repeatable experiments. It stores scripts and configuration by SHA-256, creates a private writable view for each attempt, and keeps external data in place. It has no network dependency. Runtime manages sharing and permissions. A controller can read selected copied objects through [MCP](../../docs/mcp.md#use-a-second-machine) with an explicit share.
 
 ## Create a snapshot
 

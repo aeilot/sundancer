@@ -1,4 +1,8 @@
 /node   Start the worker on this device
+/mcp   Connect your agent   ·   /grants   Inspect approved programs
+/task @arch MISSION GRANT ID [ARG ...]   Review one direct task
+/tasks @arch   List recent tasks   ·   /tasks @arch MISSION ID   Check progress and outputs
+/cancel @arch MISSION ID   Review a request to stop one direct task
 /start   Try the built-in CPU experiment   ·   /doctor   Check devices
 /pair   C copies the invitation. R reviews a request. Invitations expire in 5 minutes.
 /join   Paste an invitation. Esc stops waiting for approval.

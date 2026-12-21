@@ -11,6 +11,7 @@ pub mod delegation;
 pub mod design;
 pub mod draft;
 pub mod events;
+pub mod harness;
 pub mod history;
 mod ledger;
 pub mod matrix;
@@ -407,6 +408,9 @@ impl Context {
 
     fn status(&self, peer: &str, req: AttemptRef, cancel: bool) -> Result<Value> {
         ids(&[&req.mission_id, &req.attempt_id])?;
+        // Serialize cancellation with admission. Otherwise an admission pass
+        // can launch a job from its queue snapshot after we mark it cancelled.
+        let admission = cancel.then(|| self.admission.lock().unwrap_or_else(|e| e.into_inner()));
         let mut ledger = Ledger::open(self.dev.home())?;
         let mut record = match ledger.attempt(peer, &req.mission_id, &req.attempt_id) {
             Ok(record) => record,
@@ -432,6 +436,9 @@ impl Context {
         {
             record.phase = "cancelled".into();
         }
+        // A launched job cannot return to the queue. Do not hold up other
+        // pools while inspecting the job or hashing a completed task's files.
+        drop(admission);
         match record.phase.as_str() {
             "queued" | "cancelled" | "denied" | "blocked" => {
                 return Ok(view(&record, Some(&record.phase), None, None));
@@ -491,6 +498,7 @@ impl Context {
                     .collect::<Result<_>>()?;
                 Ok(json!(grants))
             }
+            "task.list" => harness::list(&self.dev, peer, value),
             "task.submit" => self.submit(peer, params(value)?),
             "task.status" => self.status(peer, params(value)?, false),
             "task.cancel" => self.status(peer, params(value)?, true),

@@ -1,6 +1,6 @@
 # 工作空间、Mission 和运行记录
 
-在同一台 Mac 上重复测量两台设备的吞吐量时，使用同一个 Mission。每次完整复跑都有新的 Run ID，之前的结果可以独立查看。只想恢复上一次中断的工作时，使用原 Run ID。
+可以把一项持续的工作命名为一个 Mission，例如 `ci`。在这个范围内，Agent 或用户可以用 `/task @arch ci syntax smoke` 对应的授权运行一次检查。用 `/tasks @arch ci smoke` 找回它。批量测量时可使用独立的 Run ID，并用原 Run ID 继续中断的实验。
 
 ## 名称与归属
 
@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | Workspace | 本机的 `~/.sundancer` | 设备身份、名称、授权、运行、用量及本地记录 |
 | Fleet | Mac、Linux 工作站 | [设备组名册](network.md#fleet-与授权)与成员身份。每个设备都有自己的工作空间 |
-| Mission | `compare` | 一项研究使用的稳定名称，关联脚本授权、Agent 授权、可选投票组及多次运行 |
+| Mission | `ci`、`compare` | 一组相关工作使用的稳定名称，关联脚本授权、Agent 授权、可选投票组及多次运行 |
+| Direct task | `smoke` | 一个调用方在指定 Worker 和 Mission 下的一次执行。重复同一请求可找回原尝试，见[分布式工具](mcp.zh-CN.md#跟进一项任务) |
 | Workflow | `quick` | 可复用的矩阵版本，包括目标、参数、重复次数、授权引用和可选的复测规则 |
 | Run | `first`、`replay` | 一次执行的计划、进度、选择和结果目录 |
 | Task | 在某台设备上对 4 MiB 输入做第二次测量 | 一个需要完成的样本及其记录 |

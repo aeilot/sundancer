@@ -1,6 +1,19 @@
-# Sundancer v1 验收手册
+# Sundancer v1.1 验收手册
 
-目标是从一个终端发起一次实验，比较两台设备的吞吐量，离开终端后仍能收齐可核对的结果。脚本执行、监控、重试、重连和报告不需要任何模型。实验脚本以当前用户身份运行，只批准你已审阅的程序。
+先验证一个 Agent 会话能否在多台设备上使用已授权的程序和文件，关闭后从另一会话核对结果。再验证实验工作流、故障恢复与可选模型调用。原生进程使用当前用户的权限，只批准你已审阅的程序。
+
+## v1.1 本地验证记录
+
+2026 年 12 月 21 日，使用本地构建的 `1.1.0` 完成下列检查。
+
+| 环境 | 结果 |
+| --- | --- |
+| macOS ARM64 与 Linux ARM64 容器 | 两端各通过 135 项 Rust 测试。macOS 另通过两套伪终端验收 |
+| 原生 Mac 控制端与 Linux Worker | ARM64 与模拟执行的 x86-64 二进制各跑一轮。重连、只读查询、CLI 重放和下载均通过，每轮仅启动一个作业 |
+| 本地 MCP 客户端 | SDK 识别默认 14 个工具和只读 10 个工具。双节点示例校验两份输出，模型调用为零 |
+| macOS 安装包升级 | 从 `0.1.0` 和 `1.0.0` 分别升级，保留身份、授权与三份旧结果。每次复跑各新增三份结果 |
+
+以上结果不覆盖独立 Arch 主机、真实模型服务、GPU 或跨网段环境。
 
 ## 在开发机上复现
 
@@ -11,11 +24,18 @@ cargo build --locked -p sundancer-cli
 cargo test --workspace --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+python3 -B dev/check_docs.py
+python3 -B examples/agent.py ./target/debug/sundancer
 python3 dev/m6/terminal.py
 python3 dev/v1/terminal.py
 ```
 
-v1 终端用例先验证单机首跑和离线复跑各六个样本，再检查双机脚本拒绝、重开终端后继续审批、错误资源池确认、源码变更、阶段复测、恢复对话和私有笔记。两端的脚本真实执行，模型回复为固定样本。旧版升级使用 [0.1.0 和本版原生安装包](distribution.md#assemble-a-local-release-candidate)，在独立的临时目录验证拒绝错误校验值、复用原身份和授权、旧结果核对与模板复跑。
+### 分布式工具
+
+- [双节点示例](../examples/agent.py)读取共享的 `candidate.sh`，提交两项检查，再用只读客户端读取两份校验过的输出。最后显示 `2 verified results, 0 model calls.`。两个节点使用同一操作系统。
+- [MCP 集成测试](../crates/cli/tests/harness.rs)检查默认和只读工具目录、请求重放、参数冲突、额度、撤销、跨调用方拒绝、目录穿越拒绝、脚本失败、二进制输出、大小上限、篡改和取消。执行端还测试列表分页前过滤过期和旧成员授权。
+- [终端测试](../dev/v1/terminal.py)从 README 读取快照与授权命令。核对退出预览后没有启动任务，确认后能从命令行找回结果，并验证排队和运行记录。随后测试单机实验、离线复跑、双机拒绝、重开终端、阶段复测和对话恢复。
+- 使用 [0.1.0 或 1.0.0 和本版的原生安装包](distribution.md#assemble-a-local-release-candidate)在临时目录验证错误校验值、设备身份、授权额度、旧结果和模板复跑。矩阵尝试不应出现在 `task list` 中。
 
 ### Docker Compose 隔离网络
 
@@ -39,6 +59,14 @@ python3 dev/m6/partition.py
 容器名称 `mac` 和 `arch` 表示实验角色。容器内均运行 Linux，在 CPU 上对固定字节的输入计算 SHA-256，吞吐量包括进程启动和管道开销。容器结果只用于验证协作流程。Compose 默认结束后清理，`KEEP=1 sh dev/m6/demo.sh` 可以保留双机实验供检查。
 
 ### macOS 原生进程与 Linux 容器
+
+[跨系统 MCP 验收](../dev/v1/mcp.py)从[工具指南](mcp.md#follow-one-task)读取任务、分享与下载命令。先设置 `SUNDANCER_BIN` 指向容器架构对应的 Linux 静态二进制绝对路径。控制端默认使用 `target/debug/sundancer`，可通过 `SUNDANCER_NATIVE_BIN` 指定安装后的版本。
+
+```sh
+python3 -B dev/v1/mcp.py
+```
+
+该用例要求 Linux 只启动一个作业。关闭第一个 MCP 会话，用第二个只读会话找回任务，再通过命令行重放并下载结果。两次取得的摘要必须一致。容器与模拟执行不代表 Arch 实机、GPU 或跨网段测试。
 
 在完成本机编译和前述 Linux 交叉编译后运行。此项使用[独立的 Compose 配置](../dev/m6/host.yaml)，只在 `127.0.0.1` 绑定一个随机 UDP 端口。容器和本机有独立的临时身份。通过真实 QUIC 交换快照，本机身份目录不挂入容器。这项测试不需要 GPU 或外网服务。
 

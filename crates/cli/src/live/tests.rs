@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::{BLUE, MINT, SUN};
 use ratatui::{Terminal, backend::TestBackend};
+use std::fs;
 use tempfile::tempdir;
 
 fn key(app: &mut Live, key: event::KeyCode) {
@@ -384,7 +385,12 @@ fn a_complete_device_at_the_end_of_a_command_takes_one_enter() -> Result<()> {
     app.editor
         .references
         .push(OptionRow::reference("arch", "Linux", MentionKind::Device));
-    for line in ["/start @local", "/start @local @arch", "/doctor @local"] {
+    for line in [
+        "/start @local",
+        "/start @local @arch",
+        "/doctor @local",
+        "/tasks @arch",
+    ] {
         type_text(&mut app, line);
         assert!(app.editor.target_ready());
         assert!(matches!(app.editor.key(Enter.into()), Edit::Submit(s) if s == line));
@@ -404,7 +410,7 @@ fn a_complete_device_at_the_end_of_a_command_takes_one_enter() -> Result<()> {
 fn exact_commands_and_device_names_beat_longer_prefixes() -> Result<()> {
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
-    for cmd in ["/grant", "/draft", "/run"] {
+    for cmd in ["/grant", "/draft", "/run", "/task", "/cancel"] {
         type_text(&mut app, cmd);
         key(&mut app, Enter);
         assert_eq!(app.editor.text, format!("{cmd} "));
@@ -527,6 +533,9 @@ fn references_match_the_command_and_argument_position() -> Result<()> {
         ("/start @", "local arch"),
         ("/start @local @", "arch"),
         ("/doctor @", "local arch"),
+        ("/task @", "local arch"),
+        ("/tasks @", "local arch"),
+        ("/cancel @", "local arch"),
         ("/grant demo @", "local arch"),
         ("/send demo @", "local arch"),
         ("/route @", "arch"),

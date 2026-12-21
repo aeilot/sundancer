@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start on the machine where the run began. Preserve its workspace, original run ID and results directory. A new run uses a new execution budget and can repeat work.
+Start in the original controller workspace. Preserve the worker ID, mission and direct task ID, or the matrix run ID and results directory. Choosing a new ID can repeat work and spend more budget.
 
 Enter commands starting with `/` inside Sundancer. In a shell, replace `sundancer` with `./target/debug/sundancer` in a source checkout or `./sundancer` in an extracted archive. Replace uppercase names such as `RUN_ID` with your own values.
 
@@ -9,6 +9,7 @@ Enter commands starting with `/` inside Sundancer. In a shell, replace `sundance
 | Symptom | First check | Next step |
 | --- | --- | --- |
 | Empty workspace or wrong identity | `sundancer node id` and the shell's `SUNDANCER_HOME` | Reopen the original home. The default is `~/.sundancer`. Do not copy a peer's identity. |
+| Missing MCP tools, direct task or result | `/mcp`, `/grants`, `/tasks @DEVICE` | [Check the client, worker and grant](#direct-tasks-and-mcp). |
 | Unknown `/start` or `review` | `sundancer --version` on both machines | Check which binary your shell selected. Stop old services before [upgrading](distribution.md#upgrade-a-010-workspace). |
 | Local worker unavailable | `/doctor` and `/jobs` | Start `/node` in the same home. Check job logs if it exits. |
 | Peer missing after a network change | `/fleet` and `/doctor` | [Verify an explicit route](#a-worker-is-unreachable). |
@@ -16,6 +17,20 @@ Enter commands starting with `/` inside Sundancer. In a shell, replace `sundance
 | Run stopped making progress | `/status` or `sundancer matrix status RUN_ID` | [Identify which process stopped](#a-run-stopped-making-progress). |
 | Files verified but no comparison | `/report` | [Check group membership and units](#verified-files-but-no-ratio). |
 | No usage reported | `/usage` or `sundancer quota show` | [Distinguish zero requests from unknown usage](#an-agent-has-unknown-usage). |
+
+## Direct tasks and MCP
+
+The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations. Run `sundancer task --device @arch programs` in the controller's home to isolate the client from the worker. Use the real device nickname.
+
+| Observation | What to check |
+| --- | --- |
+| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.1 exposes 14 tools or 10 with `--read-only`. |
+| No programs or `DENIED` | Check the caller's full identity, mission, positional arguments, grant expiry and revocation on the worker. A replicated Mission requires committed assignments. |
+| Lost connection while submitting | List tasks on the same worker. Retry with the original controller identity, worker ID, mission, grant, task ID and arguments. |
+| `CONFLICT` or `BUDGET_EXCEEDED` | Inspect the original receipt before choosing another task ID. Only the worker can issue another grant. |
+| A task is absent from `/runs` | Direct tasks appear in `/tasks @arch`. Revoked or expired grants hide previous tasks. The worker operator can still inspect local jobs. |
+| File not found or too large | Use the exact name from `task_status` or the logical path from `list_files`. A program grant cannot open a snapshot. Inline reads stop at 128 KiB. Use `task fetch` for larger outputs. |
+| Digest mismatch | Preserve the receipt and original bytes for inspection. The inline reader returns no content on verification failure. |
 
 ## A worker is unreachable
 

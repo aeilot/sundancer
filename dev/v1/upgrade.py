@@ -1,4 +1,4 @@
-"""Exercise a real 0.1.0 -> v1 migration using local archives in disposable homes."""
+"""Upgrade a 0.1.0 or 1.0.0 installation using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -69,7 +69,9 @@ def test(root, legacy, current):
         return json.loads(raw(*args))
 
     install(legacy)
-    assert raw("--version") == "sundancer 0.1.0"
+    old_version = raw("--version")
+    assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0"), old_version
+    original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
     identity = raw("node", "id")
     source = root / "source.sh"
@@ -85,15 +87,16 @@ def test(root, legacy, current):
         assert run("matrix", "report", "old")["verified"] == 3
     grants = run("grant", "list")
     assert len(grants) == 1
-    assert schemas(home) == (8, 4)
+    assert schemas(home) == original_schema
     previous = hashlib.sha256(exe.read_bytes()).digest()
     install(current, fails="--replace")
     install(current, "--replace", "--sha256", "0" * 64, fails="SHA-256 mismatch")
     assert hashlib.sha256(exe.read_bytes()).digest() == previous
     print("Preserved old installation after a refused overwrite and a corrupted checksum.")
     install(current, "--replace")
-    assert raw("--version").startswith("sundancer 1.")
-    assert schemas(home) == (8, 4), "installing a binary must not mutate the user's data"
+    new_version = raw("--version")
+    assert new_version.startswith("sundancer 1.") and new_version != old_version
+    assert schemas(home) == original_schema, "installing a binary must not mutate the user's data"
     assert raw("node", "id") == identity
     assert run("grant", "list") == grants
     assert run("matrix", "report", "old")["verified"] == 3
@@ -105,10 +108,14 @@ def test(root, legacy, current):
         for key in ["old", "new"]:
             report = run("matrix", "report", key)
             assert report["verified"] == report["summary"]["attempts"] == 3
+        if new_version != "sundancer 1.0.0":
+            assert run("task", "list")["tasks"] == [], "matrix attempts leaked into direct tasks"
+            program, = run("task", "programs")["programs"]
+            assert program["grant"] == "stable" and program["remaining_runs"] == 0
         assert run("quota", "show")["requests"]["attempts"] == 0
     for name in ["before", "after"]:
         assert sorted(int(p.read_text()) for p in (root / name).glob("*/n.txt")) == [1, 4, 9]
-    print("PASS  Real v0.1.0 upgrade, same identity and grant, 3 existing + 3 replayed results, "
+    print(f"PASS  {old_version} to {new_version}, same identity and grant, 3 existing + 3 replayed results, "
           "healthy databases, zero model calls.")
 
 

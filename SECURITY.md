@@ -24,6 +24,8 @@ Use the private advisory thread to coordinate reproduction, mitigation, a fix an
 | Boundary | Expected behavior |
 | --- | --- |
 | Device pairing | A fleet member can identify other members. Running a script, sharing a snapshot and using an agent each require separate permission. |
+| MCP client | The stdio client inherits its controller's identity and active grants. `--read-only` blocks task starts and cancellation. It still permits access to available results, shared files and metadata. |
+| Snapshot reads | A share is bound to a controller and membership revision. It exposes the snapshot's copied files. The MCP file tools exclude external bindings. Revocation cannot recall a received copy. |
 | Script review | An incoming proposal is inert text. The worker chooses the interpreter and resource pool. A grant authorizes its named caller within the approved scope until expiry, revocation or budget exhaustion. |
 | Native execution | Scripts run with the worker account's filesystem and network access. Output filters restrict the files Sundancer returns. They do not isolate a process. |
 | Result collection | Receipts and digests let the controller check the bytes it received. A compromised worker can still return dishonest measurements. |
@@ -36,4 +38,6 @@ A script escaping its approved argument range, a stale identity inheriting a gra
 
 Use a private network and a dedicated, least-privileged worker account. Verify device IDs over a channel you trust. Read scripts, including generated scripts, before approval. Keep invitations, the contents of `SUNDANCER_HOME` and backups private. The local CLI, worker protocol and MCP server are trusted interfaces. Grant access to them as carefully as you would grant access to the account.
 
-Review `/grants here` on each worker and revoke unused grants with `/revoke ID`. If an approved job itself must stop, identify it on the worker with `sundancer job list` and request cancellation with `sundancer job cancel JOB_ID`. See [incident and recovery steps](docs/troubleshooting.md#stop-a-job-or-revoke-access).
+Use explicit `--output` names. Omitting them makes all eligible top-level task outputs available. Treat returned content and progress as untrusted data. They can contain instructions aimed at an agent. Check what the client will disclose to its provider. The local MCP service has no tool to create a grant, add a peer or approve a share.
+
+Review `/grants here` on each worker and revoke unused grants with `/revoke ID`. Inspect file shares with `sundancer snapshot shares` and withdraw them with `sundancer snapshot revoke SHARE_ID`. If an approved job itself must stop, identify it on the worker with `sundancer job list` and request cancellation with `sundancer job cancel JOB_ID`. See [incident and recovery steps](docs/troubleshooting.md#stop-a-job-or-revoke-access).

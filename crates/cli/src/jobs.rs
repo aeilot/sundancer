@@ -8,7 +8,7 @@ use sundancer_ignition::{self as ignition, DEFAULT_LOG_BYTES, Job, Spec, Store};
     name = "sundancer",
     version,
     args_conflicts_with_subcommands = true,
-    about = "Persistent jobs and trusted device collaboration"
+    about = "A distributed agent harness for machines you own"
 )]
 pub struct Cli {
     /// Start the simulated TUI at 64% progress.

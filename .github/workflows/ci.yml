@@ -38,6 +38,8 @@ jobs:
         run: cargo +stable doc --workspace --locked --no-deps
       - run: cargo +stable test --workspace --locked
       - run: cargo +stable build --locked -p sundancer-cli
+      - name: Exercise MCP with two isolated workers
+        run: python3 -B examples/agent.py target/debug/sundancer
       - run: python3 -B dev/m6/terminal.py
       - run: python3 -B dev/v1/terminal.py
 
@@ -78,6 +80,7 @@ jobs:
           python3 -B kit/install.py kit/*.tar.gz --prefix "$RUNNER_TEMP/test-install"
           export SUNDANCER_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
           "$SUNDANCER_BIN" --version
+          python3 -B examples/agent.py "$SUNDANCER_BIN"
           python3 -B dev/v1/terminal.py
       - uses: actions/upload-artifact@v4
         with:

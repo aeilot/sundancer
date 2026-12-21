@@ -8,6 +8,10 @@ const MAX_INPUT: usize = 16384;
 
 const COMMANDS: &[(&str, &str, bool)] = &[
     ("run", "Plan an experiment or rerun a workflow", true),
+    ("task", "Review a direct task on one device", true),
+    ("tasks", "Inspect direct tasks and outputs", false),
+    ("cancel", "Review cancellation of a direct task", true),
+    ("mcp", "Connect an existing agent over stdio", false),
     (
         "start",
         "Review a first CPU experiment with no model calls",
@@ -138,6 +142,7 @@ impl Editor {
                 self.text.split_whitespace().next(),
                 Some(
                     "/start"
+                        | "/tasks"
                         | "/doctor"
                         | "/run"
                         | "/watch"
@@ -492,7 +497,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
         }
         "/send" => !first && device,
         "/route" => first && device && row.name != "local",
-        "/name" => first && device,
+        "/name" | "/task" | "/tasks" | "/cancel" => first && device,
         "/grant" => !first && words.next().is_none() && device,
         "/run" if !first => device,
         "/run" | "/watch" | "/history" | "/status" | "/pause" | "/resume" | "/report" => {
@@ -558,6 +563,7 @@ pub(super) fn retryable(line: &str) -> Option<String> {
                 | "/history"
                 | "/drafts"
                 | "/grants"
+                | "/tasks"
                 | "/revoke"
         ))
     .then(|| line.to_owned())

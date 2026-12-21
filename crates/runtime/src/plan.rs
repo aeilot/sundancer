@@ -66,6 +66,11 @@ impl From<&Grant> for ProgramInfo {
 }
 
 impl ProgramInfo {
+    /// Check a proposed invocation for a local preview. The worker is authoritative.
+    pub fn admits(&self, args: &[String]) -> bool {
+        ArgRule::admit_all(&self.args, args)
+    }
+
     pub(crate) fn read(ledger: &crate::Ledger, grant: &Grant) -> Result<Self> {
         let mut info = Self::from(grant);
         if let Some(cap) = grant.max_runs {

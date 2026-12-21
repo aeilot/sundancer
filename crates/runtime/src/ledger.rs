@@ -31,6 +31,10 @@ pub enum ArgRule {
 }
 
 impl ArgRule {
+    pub(crate) fn admit_all(rules: &[Self], args: &[String]) -> bool {
+        args.len() == rules.len() && rules.iter().zip(args).all(|(r, a)| r.admits(a))
+    }
+
     /// `a,b,c` lists exact values. `1..5` is an inclusive integer range.
     pub fn parse(text: &str) -> Result<Self> {
         if let Some((lo, hi)) = text.split_once("..")
@@ -128,7 +132,7 @@ impl Grant {
     }
 
     pub fn admits(&self, args: &[String]) -> bool {
-        args.len() == self.args.len() && self.args.iter().zip(args).all(|(r, a)| r.admits(a))
+        ArgRule::admit_all(&self.args, args)
     }
 }
 

@@ -240,14 +240,15 @@ fn conversation(a: &Live, width: u16) -> Vec<Row> {
             ));
         }
         lines.push(Line::default());
-        lines.push(Line::from(vec![
-            "/start ".fg(BLUE),
-            "   Compare devices with the included script".fg(DIM),
-        ]));
-        lines.push(dim("3 inputs, 2 repeats per device   ·   0 model calls"));
+        lines.push(Line::from("Distributed Agent Harness".fg(BLUE).bold()));
+        lines.push(text("/mcp      Connect an agent to this workspace"));
+        lines.push(text("/grants   Find approved programs on your devices"));
+        lines.push(text(
+            "/task     Run one program   ·   /tasks   Check progress",
+        ));
         lines.push(Line::default());
-        lines.push(text("/design   Draft an experiment from a goal"));
         lines.push(text("/send     Share an existing script for review"));
+        lines.push(text("/start    Compare devices with the included script"));
         lines.push(dim("Plain text asks Pilot for a plan after confirmation."));
     }
     if !s.pending.is_empty() {

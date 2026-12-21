@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "m6"))
 from terminal import BIN, Terminal, checked, node, pair_in_terminals
@@ -55,6 +57,77 @@ def take_to_end(ui):
         ui.send("\x1b[6~")
         ui.settle(0.05)
     raise AssertionError(ui.screen())
+
+
+def readme_example(env):
+    lines = Path("README.md").read_text(encoding="utf-8").splitlines()
+    snapshot, = [line for line in lines if line.startswith("./target/debug/sundancer snapshot create ")]
+    grant, = [line for line in lines if line.startswith("/grant ci @local ")]
+    checked(env, *shlex.split(snapshot)[1:])
+    with node(env), Terminal(env) as ui:
+        command(ui, "/node", "already serving")
+        command(ui, grant, "Allow a script on this device?")
+        ui.expect("check.txt")
+        ui.send("y")
+        ui.expect("Granted syntax to @local")
+        command(ui, "/mcp", "list_programs")
+        ui.close_sheet()
+        command(ui, "/task @local ci syntax smoke", "Start direct task?")
+        ui.send("y")
+        ui.expect("Direct tasks")
+        ui.close_sheet()
+        deadline = time.monotonic() + 15
+        while True:
+            status = json.loads(checked(env, "task", "status", "--mission", "ci", "smoke"))
+            if status["terminal"]:
+                assert status["state"] == "succeeded", status
+                break
+            assert time.monotonic() < deadline, status
+            time.sleep(0.1)
+        command(ui, "/tasks @local ci smoke", "check.txt")
+        ui.close_sheet()
+        ui.exit_twice()
+        result = json.loads(checked(env, "task", "read-result", "--mission", "ci", "smoke", "check.txt"))
+        assert result["content"].startswith("shell syntax OK")
+    print("README grant, task and verified result passed.")
+
+
+def direct_tasks(env, root):
+    script = root / "waiting.sh"
+    script.write_text("set -eu\nsleep 45\n")
+    peer = checked(env, "node", "id")
+    checked(env, "grant", "add", "--peer", peer, "--mission", "ci", "--id", "hold",
+            "--script", script, "--interpreter", "/bin/sh", "--timeout", "50", "--max-runs", "1")
+    with node(env), Terminal(env) as ui:
+        ui.expect("Distributed Agent Harness")
+        command(ui, "/mcp", "mcp --read-only")
+        ui.close_sheet()
+        command(ui, "/task @local ci hold smoke", "Start direct task?")
+        ui.expect("without a sandbox")
+        ui.close_sheet()
+        assert json.loads(checked(env, "task", "list"))["tasks"] == []
+        command(ui, "/task @local ci hold smoke", "Start direct task?")
+        ui.send("y")
+        ui.expect("Stop with /cancel @local ci smoke")
+        ui.close_sheet()
+        command(ui, "/tasks @local", "ci / smoke")
+        ui.close_sheet()
+        command(ui, "/cancel @local ci smoke", "Cancel direct task?")
+        ui.send("y")
+        ui.expect("Direct tasks")
+        ui.close_sheet()
+        deadline = time.monotonic() + 15
+        while True:
+            status = json.loads(checked(env, "task", "status", "--mission", "ci", "smoke"))
+            if status["terminal"]:
+                assert status["state"] == "cancelled", status
+                break
+            assert time.monotonic() < deadline, status
+            time.sleep(0.1)
+        command(ui, "/tasks @local ci smoke", "cancelled")
+        ui.close_sheet()
+        ui.exit_twice()
+    assert launches(env) == 0
 
 
 def solo(env):
@@ -435,6 +508,8 @@ def test(root):
     mac = dict(env, SUNDANCER_HOME=str(root / "mac"))
     arch = dict(env, SUNDANCER_HOME=str(root / "arch"))
     command_editing(dict(env, SUNDANCER_HOME=str(root / "editing")), root)
+    readme_example(dict(env, SUNDANCER_HOME=str(root / "readme")))
+    direct_tasks(dict(env, SUNDANCER_HOME=str(root / "direct")), root)
     pairing_controls(env, root)
     solo(dict(env, SUNDANCER_HOME=str(root / "solo")))
     peer = checked(arch, "node", "id")
