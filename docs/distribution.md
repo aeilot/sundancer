@@ -2,6 +2,24 @@
 
 The Mac build targets Apple Silicon. The Linux kits are static musl binaries for x86-64 and ARM64. Each device runs its own binary and keeps a separate workspace. Choose one installation method per device. Check `command -v sundancer` and `sundancer --version` after installing, especially if you previously used `~/.local/bin`.
 
+## npm and Cargo
+
+Use [npm](https://www.npmjs.com/package/sundancer) for a prebuilt binary. The package includes all three native executables and selects one at launch. Installation does not run a project script or download additional binaries.
+
+```sh
+npm install -g sundancer
+sundancer --version
+```
+
+With current stable Rust and a C toolchain, use [Cargo](https://crates.io/crates/sundancer-cli) to build locally. The crate is named `sundancer-cli` and installs the command `sundancer`.
+
+```sh
+cargo install --locked sundancer-cli
+sundancer --version
+```
+
+To install a specific release, use `npm install -g sundancer@1.2.0` or `cargo install --locked --version 1.2.0 sundancer-cli`. Stop your workers and controllers before [upgrading](#upgrade-from-11).
+
 ## Homebrew
 
 The [project tap](https://github.com/aeilot/homebrew-tap) installs a checksummed archive from [GitHub Releases](https://github.com/aeilot/sundancer/releases). It supports Apple Silicon and Linux on x86-64 or ARM64.
@@ -38,7 +56,9 @@ Arch users who prefer to build a local package can download and review `PKGBUILD
 
 ## npm and Python tools
 
-The files below are [GitHub Release assets](https://github.com/aeilot/sundancer/releases/tag/v1.2.0). Download the file you need and verify its SHA-256 against `PACKAGES.sha256`. Both routes install the same native executable. They do not require a running server, an extra model client or a post-install download.
+For an isolated installation from [PyPI](https://pypi.org/project/sundancer/), run `uv tool install sundancer`. Check `sundancer --version` and use `uv tool upgrade sundancer` for updates.
+
+For an offline installation, download the file you need from [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) and verify its SHA-256 against `PACKAGES.sha256`. Both routes install the same native executable. They do not require a running server, an extra model client or a post-install download.
 
 - **npm** ships all three binaries together. Run `npm install --global --ignore-scripts ./sundancer-1.2.0.tgz`. Its launcher selects the current platform and replaces itself with Sundancer.
 - **uv** installs one wheel with `uv tool install --no-index ./FILENAME.whl`. Substitute the filename below. To replace a previous version installed with uv, add `--force`.
@@ -115,7 +135,7 @@ The assembly step requires exactly one archive per target, each beside its manif
 
 ### Package manager assets
 
-The [distribution script](../dev/distribute.py) takes the six files from the tagged CI artifact. It validates the archives against the checkout, then builds the Debian, RPM, Arch, npm and wheel packages from those executables. It also fills in the checksums for the Arch recipe. Use [nFPM](https://github.com/goreleaser/nfpm) 2.49.2, npm and [wheel](https://wheel.readthedocs.io/en/stable/reference/wheel_pack.html) 0.48.0 on the path.
+Run the [distribution script](../dev/distribute.py) from a clean checkout of the exact tag that produced the six CI files. It validates the archives and formula against that checkout, then builds the Debian, RPM, Arch, npm and wheel packages from those executables. It also fills in the checksums for the Arch recipe. Use [nFPM](https://github.com/goreleaser/nfpm) 2.49.2, npm and [wheel](https://wheel.readthedocs.io/en/stable/reference/wheel_pack.html) 0.48.0 on the path.
 
 ```sh
 python3 -B dev/distribute.py --input target/release-1.2.0 --tag v1.2.0 --out target/packages-1.2.0

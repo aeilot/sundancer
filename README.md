@@ -28,15 +28,25 @@ Give an agent on your Mac a way to run an approved check on your Linux workstati
 
 ## Quick start
 
-Install with `brew install aeilot/tap/sundancer` on Apple Silicon or Linux. [Download v1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) or see [packages and upgrades](docs/distribution.md) for more options.
+Install Sundancer on each machine. Choose one method per device.
 
-Build **1.2.0** from source on macOS or Linux with current stable Rust and a C toolchain. The [demo client](examples/agent.py) uses Python 3.9+ and its standard library. It needs no agent account.
+| Install with | Command | Requirements |
+| --- | --- | --- |
+| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
+| [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
+
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+
+Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
+
+### Try two workers on one machine
+
+The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.2.0 https://github.com/aeilot/sundancer.git
 cd sundancer
-cargo build --locked -p sundancer-cli
-python3 -B examples/agent.py ./target/debug/sundancer
+python3 -B examples/agent.py "$(command -v sundancer)"
 ```
 
 The demo pairs two temporary workers on loopback, reads a shared script and runs a [shell syntax check](examples/check.sh) on both. It closes the MCP session and uses a new read-only session to recover the results. Look for **`2 verified results, 0 model calls.`** Both workers use the host OS. The demo leaves your regular workspace alone.
@@ -46,8 +56,8 @@ The demo pairs two temporary workers on loopback, reads a shared script and runs
 For a persistent local example, inspect [check.sh](examples/check.sh) and [squares.sh](examples/squares.sh). Pin both files and open the terminal from the repository root.
 
 ```sh
-./target/debug/sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
-./target/debug/sundancer
+sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
+sundancer
 ```
 
 Enter these commands one at a time. Review the grant before pressing **Y**.

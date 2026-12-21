@@ -8,7 +8,7 @@ Sundancer is a distributed agent harness for machines you own. [Try two workers 
 
 | Goal | Read |
 | --- | --- |
-| Choose a package or build from source | [Homebrew](distribution.md#homebrew) · [Linux](distribution.md#linux-packages) · [npm and uv](distribution.md#npm-and-python-tools) · [Cargo](distribution.md#build-from-source) · [Upgrade](distribution.md#upgrade-from-11) |
+| Install Sundancer | [npm and Cargo](distribution.md#npm-and-cargo) · [Homebrew](distribution.md#homebrew) · [uv](distribution.md#npm-and-python-tools) · [Linux packages](distribution.md#linux-packages) · [Build from source](distribution.md#build-from-source) · [Upgrade](distribution.md#upgrade-from-11) |
 | Read an agent answer and watch a task | [Terminal conversations](quick-start.md#read-a-conversation) |
 | Use a second machine from an agent session | [Check LAN discovery](quick-start.md#check-lan-discovery) · [Pair](quick-start.md#pair-once) · [Grant a program and share files](mcp.md#use-a-second-machine) |
 | Recover a task after disconnecting | [Task receipts and downloads](mcp.md#follow-one-task) |

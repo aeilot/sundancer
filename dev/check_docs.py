@@ -50,11 +50,17 @@ def check_examples(problems):
         return re.findall(r"^```(?:sh|text)\n(.*?)^```$", text, re.M | re.S)
 
     home = blocks("README.md")
+    installs = ["npm install -g sundancer", "cargo install --locked sundancer-cli",
+                "brew install aeilot/tap/sundancer", "uv tool install sundancer"]
+    for name in ("README.md", "README.zh-CN.md"):
+        readme = (ROOT / name).read_text(encoding="utf-8")
+        if any(f"`{cmd}`" not in readme for cmd in installs):
+            problems.append(f"Keep the four installation commands in {name} in sync")
     if len(home) < 3 or home != blocks("README.zh-CN.md"):
         problems.append("Keep the shell and terminal examples identical in both READMEs")
-    elif not home[0].endswith("python3 -B examples/agent.py ./target/debug/sundancer\n"):
+    elif not home[0].endswith('python3 -B examples/agent.py "$(command -v sundancer)"\n'):
         problems.append("The first example must run the isolated MCP demo exercised by CI")
-    elif not (home[1].startswith("./target/debug/sundancer snapshot create ")
+    elif not (home[1].startswith("sundancer snapshot create ")
               and home[2].startswith("/node\n/grant ci @local ") and home[2].endswith("/mcp\n")):
         problems.append("Keep the persistent MCP example in sync with dev/v1/terminal.py")
 

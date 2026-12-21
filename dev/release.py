@@ -46,15 +46,8 @@ def formula(version, sums):
     return f'''class Sundancer < Formula
   desc "Distributed agent harness for machines you own"
   homepage "https://github.com/aeilot/sundancer"
-  platform = if OS.mac?
-    "macos-arm64"
-  elsif Hardware::CPU.arm?
-    "linux-arm64"
-  else
-    "linux-x86_64"
-  end
+  platform = on_linux {{ on_arch_conditional(arm: "linux-arm64", intel: "linux-x86_64") }} || "macos-arm64"
   url "{base}-#{{platform}}.tar.gz"
-  version "{version}"
   sha256({{
     "macos-arm64"  => "{sums["macos-arm64"]}",
     "linux-arm64"  => "{sums["linux-arm64"]}",

@@ -28,15 +28,25 @@
 
 ## 快速开始
 
-在 Apple Silicon Mac 或 Linux 上可运行 `brew install aeilot/tap/sundancer`。也可[下载 v1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) 或查看[安装包与升级说明](docs/distribution.md)。
+每台设备都要安装 Sundancer。任选一种方式即可。
 
-在 macOS 或 Linux 上用当前稳定版 Rust 和 C 工具链构建 **1.2.0**。[示例客户端](examples/agent.py)只依赖 Python 3.9 及以上版本的标准库，无需模型账号。
+| 安装方式 | 命令 | 适用环境 |
+| --- | --- | --- |
+| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
+| [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
+
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+
+先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
+
+### 在一台机器上试用两个 Worker
+
+[示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.2.0 https://github.com/aeilot/sundancer.git
 cd sundancer
-cargo build --locked -p sundancer-cli
-python3 -B examples/agent.py ./target/debug/sundancer
+python3 -B examples/agent.py "$(command -v sundancer)"
 ```
 
 示例在本机回环网络上配对两个临时 Worker，读取共享脚本，让两端分别运行一次 [Shell 语法检查](examples/check.sh)。它会关闭第一个 MCP 会话，换用只读会话取回结果。最后应看到 **`2 verified results, 0 model calls.`** 两个 Worker 都使用宿主机的操作系统，原有工作空间不受影响。
@@ -46,8 +56,8 @@ python3 -B examples/agent.py ./target/debug/sundancer
 要让自己的 Agent 使用这项检查，先阅读 [check.sh](examples/check.sh) 和 [squares.sh](examples/squares.sh)。在仓库根目录固定这两个文件，再打开终端界面。
 
 ```sh
-./target/debug/sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
-./target/debug/sundancer
+sundancer snapshot create --name review --file check.sh=examples/check.sh --file candidate.sh=examples/squares.sh
+sundancer
 ```
 
 逐条输入以下命令。查看授权详情，确认后按 **Y**。

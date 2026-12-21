@@ -62,7 +62,7 @@ def take_to_end(ui):
 
 def readme_example(env):
     lines = Path("README.md").read_text(encoding="utf-8").splitlines()
-    snapshot, = [line for line in lines if line.startswith("./target/debug/sundancer snapshot create ")]
+    snapshot, = [line for line in lines if line.startswith("sundancer snapshot create ")]
     grant, = [line for line in lines if line.startswith("/grant ci @local ")]
     checked(env, *shlex.split(snapshot)[1:])
     with node(env), Terminal(env) as ui:
