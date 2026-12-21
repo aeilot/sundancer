@@ -4,7 +4,11 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
-- The terminal now finds local Codex and Claude Code executables at startup. Open `/setup` to check sign-in status, review an installation or login, and select a default agent. Each command needs a separate confirmation.
+## [1.3.0](https://github.com/aeilot/sundancer/releases/tag/v1.3.0)
+
+- The welcome screen shows whether Sundancer found Codex and Claude Code on the local machine. Startup checks executable paths without running the tools.
+- Open [`/setup`](docs/quick-start.md#set-up-local-agents) or press **S** in `/agents` to check versions and sign-in status. Review installation and login separately, rescan with **R** and choose a default agent. Custom CLI overrides stay under your control.
+- [Upgrade from 1.2](docs/distribution.md#upgrade-from-12) with your existing package manager. No database or network protocol changes are required.
 
 ## [1.2.0](https://github.com/aeilot/sundancer/releases/tag/v1.2.0)
 

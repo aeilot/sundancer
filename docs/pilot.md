@@ -4,8 +4,9 @@
 
 ## 已交付的入口
 
+- 在 [`/setup`](tui.md#设置本机-agent) 中检查本机 Codex 和 Claude Code 的安装与登录状态，或选择默认 Agent。安装和登录需要分别确认。检查不调用模型，额度记录请看 [`/usage`](quota.md)。
 - `/design @codex @local @arch 目标` 请求本机 CLI 提出一份可移植的脚本和参数矩阵。发送设备别名、平台及解释器等能力摘要。模型不能指定设备、工作目录、解释器路径、授权或重试策略。需要用户确认授权和启动。没有匹配程序而且只选择了本机 Agent 时，普通目标也可走此流程。
-- v1.2 将成功分析的结论、发现与建议保留在[主屏对话](tui.md#对话与任务)。`/history` 可读取本机记录与私人笔记，Shell 中用 `sundancer history ID --full` 查看分析明细。回看不会重新调用模型。
+- 终端将成功分析的结论、发现与建议保留在[主屏对话](tui.md#对话与任务)。`/history` 可读取本机记录与私人笔记，Shell 中用 `sundancer history ID --full` 查看分析明细。回看不会重新调用模型。
 - `/followup` 将显示的上一轮问题和摘要附到本次分析。只有显式选择的异机分析者能收到该摘录。每段最多 1000 个字符。私人笔记、完整发现列表、下一步建议和 CLI 会话不会自动加入摘录。普通 `/analyze` 不传摘录。
 - 在 `sundancer` 中输入目标，确认是否允许模型读取目标与已授权的程序目录。规划默认使用本机 Codex 或 Claude Code。显式输入 `@arch/claude @mission-ffn` 和目标，可选其他设备上的规划者。模型只能选择目录中的程序并填写矩阵字段。Runtime 再做范围校验，独立展示启动计划。
 - 在 Arch 上用 `sundancer agent allow --peer "$MAC" --mission ffn --agent claude --scope plan --calls 1` 授予一次规划调用。`analysis` 为默认用途，规划另行计次。模型只看到目标和该 Mission 的程序昵称、平台、参数范围与输出名，不能看到原始结果。参数内容可能敏感，需先核实可以分享。

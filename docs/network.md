@@ -9,7 +9,7 @@
 | LAN | [通过私网接口发现 mDNS 服务](../crates/beacon/src/transport.rs)，组播不可用时可在邀请中携带局域网地址 | 设备之间允许 UDP 通信 |
 | Tailscale | 已有的 Tailscale IP，或通过系统解析 [MagicDNS 设备名](https://tailscale.com/docs/features/magicdns) | 两端已有可达的 Tailscale 网络，访问规则允许对应端口 |
 
-## v1.2.0 的局域网发现
+## v1.3.0 的局域网发现
 
 Worker 默认通过 mDNS 在局域网发布设备 ID 和候选地址。Beacon 使用 `swarm-discovery` 在符合条件的私有或链路本地 IPv4 接口上发布和浏览 `sundancer-v1`。同一隔离 LAN 中即使没有默认路由也能发现节点。
 
@@ -74,7 +74,7 @@ Fleet 所有者签发版本化成员名册。移除成员后，已收到撤销�
 
 ## 后续设计 · 免传邀请的局域网配对
 
-**待 Mac 与 Arch 实机复验后实施。v1.2.0 尚未提供此功能。**
+**待 Mac 与 Arch 实机复验后实施。v1.3.0 尚未提供此功能。**
 
 打开配对界面后自动列出附近设备。用户选中目标，两端分别核对并确认身份，即可完成配对。正常流程无需复制邀请、输入 IP 或手填设备 ID。
 

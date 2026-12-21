@@ -16,7 +16,7 @@
 
 在 Mac 上让 Agent 把一项检查交给 Linux 工作站，然后关掉对话窗口。任务会留在执行端继续运行。下次打开会话，可以找回任务、查看退出码并取回结果。Sundancer 会用执行端记录的 SHA-256 摘要校验收到的文件。
 
-**v1.2** 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
+Sundancer 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
 
 | 想做的事 | 使用的工具 |
 | --- | --- |
@@ -35,16 +35,18 @@
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.3.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
+
+**v1.3 新增** · 输入 [`/setup`](docs/tui.md#设置本机-agent) 检查本机 Codex 和 Claude Code 的安装与登录状态。安装和登录分开确认，完成后可以选择默认 Agent。启动时只查找可执行文件。
 
 ### 在一台机器上试用两个 Worker
 
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.2.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.3.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -93,7 +95,7 @@ sundancer
 
 调度、等待和结果校验都不会调用模型。MCP 客户端自行管理它的模型用量。你还可以让 [Pilot](docs/pilot.md) 在确认后调用已安装的 Codex 或 Claude Code CLI 起草脚本、规划实验或分析结果。
 
-在 v1.2 中，[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/runs` 找回对话，用 `/theme` 选择[深色](docs/chat.png)、[浅色](docs/chat-light.png)或单色。
+[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/runs` 找回对话，用 `/theme` 选择[深色](docs/chat.png)、[浅色](docs/chat-light.png)或单色。
 
 ## 项目资源
 

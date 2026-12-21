@@ -21,9 +21,9 @@ The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting eac
 
 Press **/** for commands, **@** for devices, agents and missions, or **Tab** to toggle Mission Control. While completing text, Tab selects the highlighted suggestion. **Esc** closes a preview. Use `/help` for examples and `/quit` or Ctrl+C twice to leave.
 
-Sundancer 1.2 keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. With a run selected, **Shift+Tab** changes the prompt between planning, analysis and a follow-up with a reviewed excerpt.
+Sundancer keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. With a run selected, **Shift+Tab** changes the prompt between planning, analysis and a follow-up with a reviewed excerpt.
 
-### Set up local agents (unreleased)
+### Set up local agents
 
 On startup the terminal looks for `codex` and `claude` in absolute directories on `PATH`. The welcome screen shows what it found. You can pair devices, run approved tasks and inspect results without installing either tool.
 

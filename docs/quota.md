@@ -6,9 +6,9 @@
 
 ## 如何判断额度状态
 
-`/usage` 中 Agent 名称旁的 `unknown` 表示当前工作空间还没有有效的额度记录。v1.2 的侧栏将同一状态写为 `no quota data`。首次打开、切换 `SUNDANCER_HOME` 或已知窗口全部到期时都可能出现。仅凭这个状态无法判断 CLI 是否已安装、是否登录或额度是否耗尽。
+`/usage` 中 Agent 名称旁的 `unknown` 表示当前工作空间还没有有效的额度记录。侧栏将同一状态写为 `no quota data`。首次打开、切换 `SUNDANCER_HOME` 或已知窗口全部到期时都可能出现。用 [`/setup`](tui.md#设置本机-agent) 单独检查本机 CLI 是否已安装、是否已登录。登录成功后仍可能没有额度记录。
 
-在运行规划的设备上输入 `/refresh`，等查询完成后再看 `/usage`。v1.2 只查询本机 Codex 的额度，整个过程不发起模型请求。Mac 和 Arch 各自保存观测记录。
+在运行规划的设备上输入 `/refresh`，等查询完成后再看 `/usage`。当前版本只查询本机 Codex 的额度，整个过程不发起模型请求。Mac 和 Arch 各自保存观测记录。
 
 Claude Code 的额度来自正常调用返回的限额事件或接入的状态栏数据。即使已有 Token 用量，额度仍可能显示 `unknown`。
 

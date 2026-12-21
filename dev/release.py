@@ -74,7 +74,7 @@ end
 
 def assemble(src, out, tag):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError("Expected a version tag such as v1.2.0")
+        raise ValueError("Expected a version tag such as v1.3.0")
     version = tag[1:]
     archives = {}
     sums = {}

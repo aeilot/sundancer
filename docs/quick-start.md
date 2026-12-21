@@ -1,6 +1,8 @@
-# Sundancer 1.2 · A distributed agent harness for machines you own
+# Sundancer 1.3 · A distributed agent harness for machines you own
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
+
+**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.3.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
 
 ## Try the harness
 
@@ -14,12 +16,13 @@ The client reads a shared snapshot and asks each worker to check a script. It re
 
 | Goal | First command in the terminal UI | Expected result |
 | --- | --- | --- |
-| Connect an agent | `/mcp` | Server command and workspace for your client |
+| Set up Codex or Claude Code | `/setup` | Local CLI versions, sign-in status and a choice of default agent |
+| Connect an MCP client | `/mcp` | Server command and workspace for your client |
 | Inspect a worker | `/node`, then `/grants` and `/tasks @local` | Programs and direct tasks visible to this device |
 | One computer | `/node`, then `/start @local` | 6 verified samples |
 | Mac and Linux | `/pair` on the Mac, then follow the pairing steps | 12 verified samples and 3 comparisons |
 
-Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.2 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.3 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -41,9 +44,20 @@ When a preview says `Read to end`, use **↓**, **Page Down** or **End** to reac
 
 **Native scripts run with the worker account's file and network permissions.** Check the caller, code and allowed arguments on each device before granting access.
 
+## Set up local agents
+
+Codex and Claude Code are optional. You can pair machines, run approved programs and read results without either CLI. Startup looks for executables on your local `PATH`. It makes no model requests.
+
+1. Enter `/setup`, or press **S** in `/agents`, to check versions and sign-in status. Choose a row with **↑↓**.
+2. If a tool is missing, press **Enter** to review the installation command and executable path. Sundancer uses a Homebrew cask on macOS when available, otherwise global npm. If neither is available, install the CLI yourself and reopen Sundancer from a shell that can find it.
+3. Press **Y** to approve the displayed action or **Esc** to go back. Sign-in requires a separate review. Enter credentials only in the agent's own login flow.
+4. Press **R** to rescan. On a signed-in row, press **Enter** to save the default agent. Select **Auto** in `/agents` to undo that choice.
+
+Custom commands set with `SUNDANCER_CODEX_BIN` or `SUNDANCER_CLAUDE_BIN` are left for you to manage. A signed-in CLI may still show `no quota data`. Check `/usage` for limits the CLI has reported.
+
 ## Read a conversation
 
-Open Sundancer 1.2 with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
+Open Sundancer 1.3 with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
 
 Use `/theme` to choose dark, light or monochrome for this session. Set `SUNDANCER_THEME` to `dark`, `light` or `mono` before launch to pick a default. An explicit theme overrides automatic detection. Otherwise a nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Without a light background hint from `COLORFGBG`, the default color theme is dark.
 
@@ -100,7 +114,7 @@ This optional check works before or after pairing. Enter `/node` on the Mac and 
 
 Look for the Mac's ID in `endpoint` and at least one address in `addresses`. An empty array (`[]`) means the scan found no other advertising devices in that interval. Check that the Mac worker has mDNS enabled and the LAN allows multicast. Pairing can still work using an address in the invitation.
 
-Discovery finds candidate addresses. In v1.2, joining a fleet still requires a private invitation. Run `./sundancer` to reopen the UI.
+Discovery finds candidate addresses. In v1.3, joining a fleet still requires a private invitation. Run `./sundancer` to reopen the UI.
 
 ## Pair once
 

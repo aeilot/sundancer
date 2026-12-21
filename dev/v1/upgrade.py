@@ -1,4 +1,4 @@
-"""Upgrade a 0.1.0, 1.0.0 or 1.1.0 installation using local archives in disposable homes."""
+"""Upgrade a 0.1.0, 1.0.0, 1.1.0 or 1.2.0 installation using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -70,7 +70,8 @@ def test(root, legacy, current):
 
     install(legacy)
     old_version = raw("--version")
-    assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0"), old_version
+    assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0",
+                           "sundancer 1.2.0"), old_version
     previous_history = None
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
@@ -86,8 +87,8 @@ def test(root, legacy, current):
             "--no-mdns", "--max-attempts", "1")
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
-        if old_version == "sundancer 1.1.0":
-            # Store one real 1.1 analysis with an offline reply. Disable the
+        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0"):
+            # Store one real analysis with an offline reply. Disable the
             # fixture before upgrading so a replay cannot hide a missing answer.
             fixture = root / "reply"
             fixture.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n"

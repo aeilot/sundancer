@@ -1,6 +1,6 @@
-# Protocol Specification · Sundancer 1.2
+# Protocol Specification · Sundancer 1.3
 
-本文描述 Sundancer 1.2 在 Beacon 上使用的帧与方法，网络协议主版本仍为 1。两端请使用同一版本。协议没有跨版本兼容承诺。[MCP](mcp.zh-CN.md) 面向本机受信任的 Agent 客户端，使用 stdio。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
+本文描述 Sundancer 1.3 在 Beacon 上使用的帧与方法，网络协议主版本仍为 1。两端请使用同一版本。协议没有跨版本兼容承诺。[MCP](mcp.zh-CN.md) 面向本机受信任的 Agent 客户端，使用 stdio。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
 
 ## 建立连接
 

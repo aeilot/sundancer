@@ -10,6 +10,7 @@ Enter commands starting with `/` inside Sundancer. In a shell, replace `sundance
 | --- | --- | --- |
 | Empty workspace or wrong identity | `sundancer node id` and the shell's `SUNDANCER_HOME` | Reopen the original home. The default is `~/.sundancer`. Do not copy a peer's identity. |
 | Missing MCP tools, direct task or result | `/mcp`, `/grants`, `/tasks @DEVICE` | [Check the client, worker and grant](#direct-tasks-and-mcp). |
+| Missing Codex or Claude Code | [`/setup`](quick-start.md#set-up-local-agents) on the device running the agent | Check the selected executable and press **R** to rescan. If the installer changed `PATH`, reopen Sundancer from a new shell. |
 | Unknown `/start` or `review` | `sundancer --version` on both machines | Check which binary your shell selected. Stop old services before [upgrading](distribution.md#upgrade-a-010-workspace). |
 | Local worker unavailable | `/doctor` and `/jobs` | Start `/node` in the same home. Check job logs if it exits. |
 | Peer missing after a network change | `/fleet` and `/doctor` | [Verify an explicit route](#a-worker-is-unreachable). |
@@ -24,7 +25,7 @@ The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations
 
 | Observation | What to check |
 | --- | --- |
-| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.2 exposes 14 tools or 10 with `--read-only`. |
+| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.3 exposes 14 tools or 10 with `--read-only`. |
 | No programs or `DENIED` | Check the caller's full identity, mission, positional arguments, grant expiry and revocation on the worker. A replicated Mission requires committed assignments. |
 | Lost connection while submitting | List tasks on the same worker. Retry with the original controller identity, worker ID, mission, grant, task ID and arguments. |
 | `CONFLICT` or `BUDGET_EXCEEDED` | Inspect the original receipt before choosing another task ID. Only the worker can issue another grant. |
@@ -61,6 +62,8 @@ A single-device run produces no cross-device ratio. For two devices, check `repo
 Recheck the original files with `sundancer matrix report RUN_ID`. Adding `--write` refreshes the report files in the results directory. Preserve the existing evidence before replacing a file or starting another run. See [report interpretation](experiments.md#read-the-report).
 
 ## An agent has unknown usage
+
+Open `/setup` to check installation and sign-in. A CLI can be signed in before it reports any quota windows. The status check sends no prompt to a model.
 
 Check `requests.attempts`, `reported`, `unreported` and `unresolved` in `sundancer quota show`. A missing usage event does not mean the request was free. Check the CLI login and the grant for the requested planning or analysis scope on the device that owns the CLI. For an uncertain remote call, inspect `sundancer agent result --help` before submitting a second request. [Pilot](../crates/pilot/README.md#quota-and-accounting) explains shared pools and reset windows.
 

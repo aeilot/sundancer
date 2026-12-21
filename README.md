@@ -16,7 +16,7 @@
 
 Give an agent on your Mac a way to run an approved check on your Linux workstation. Close the agent session, come back later and ask for the result. Sundancer keeps the task on the worker and checks the returned file against its recorded SHA-256 digest.
 
-**v1.2** connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
+Sundancer connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
 
 | What you need | How Sundancer handles it |
 | --- | --- |
@@ -35,16 +35,18 @@ Install Sundancer on each machine. Choose one method per device.
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.2.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.3.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
+
+**New in v1.3** · Enter [`/setup`](docs/quick-start.md#set-up-local-agents) to check whether Codex and Claude Code are installed and signed in. Review each installation or sign-in separately, then choose a default agent. Startup only looks for executables on your machine.
 
 ### Try two workers on one machine
 
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.2.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.3.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -93,7 +95,7 @@ For a built-in CPU experiment, enter `/node` and `/start @local`. Read the scrip
 
 Sundancer makes no model calls to schedule, wait for or verify work. Your MCP client controls its own model usage. Separately, [Pilot](crates/pilot/README.md) can ask an installed Codex or Claude Code CLI to draft a script, plan an experiment or analyze results with your approval.
 
-In v1.2, [read an answer alongside device and task status](docs/quick-start.md#read-a-conversation). Use `/runs` to reopen a conversation and `/theme` to choose [dark](docs/chat.png), [light](docs/chat-light.png) or monochrome.
+[Read an answer alongside device and task status](docs/quick-start.md#read-a-conversation). Use `/runs` to reopen a conversation and `/theme` to choose [dark](docs/chat.png), [light](docs/chat-light.png) or monochrome.
 
 ## Project resources
 

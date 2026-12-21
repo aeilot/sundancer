@@ -2,9 +2,9 @@
 
 运行 `sundancer` 打开真实工作空间。终端与 MCP 客户端可以使用相同的 `SUNDANCER_HOME`，共享设备身份、授权和任务记录。`/task` 用于运行一个程序，`/run` 用于批量实验。两条命令都无需模型。默认输入模式为 `New plan`，发送目标前会先确认是否调用 Pilot。
 
-## 设置本机 Agent（开发版）
+## 设置本机 Agent
 
-此功能在 v1.2.0 标签之后加入。启动时，欢迎页会显示是否在本机 `PATH` 中找到了 Codex 和 Claude Code。此时只查看可执行文件，不启动任何模型工具。配对、运行已授权的任务和读取结果都可以跳过设置。
+从 **v1.3.0** 开始，启动时欢迎页会显示是否在本机 `PATH` 中找到了 Codex 和 Claude Code。此时只查看可执行文件，不启动任何模型工具。配对、运行已授权的任务和读取结果都可以跳过设置。
 
 1. 输入 `/setup`，或在 `/agents` 中按 **S**。Sundancer 会检查标准 CLI 的版本和登录状态，不发送测试问题，不显示邮箱或账号信息。
 2. 用 **↑↓** 选择工具。缺少工具时，按 **Enter** 查看安装命令和可执行文件路径。Mac 优先使用 Homebrew，其他情况使用 npm 全局安装。两者都没有时，可按官方说明自行安装 [Codex](https://developers.openai.com/codex/cli/) 或 [Claude Code](https://code.claude.com/docs/en/setup)。
@@ -77,7 +77,7 @@
 
 ## 首次连接设备
 
-v1.2.0 会自动查找局域网地址。要查看附近节点，可在 Shell 中执行[局域网检查](acceptance.md#配对前的局域网检查)。`/fleet` 显示成员和配对请求，首次入组仍需一次性邀请。
+Sundancer 会自动查找局域网地址。要查看附近节点，可在 Shell 中执行[局域网检查](acceptance.md#配对前的局域网检查)。`/fleet` 显示成员和配对请求，首次入组仍需一次性邀请。
 
 1. 在两台设备上分别启动 `sundancer`。在准备发起任务的一端输入 `/pair`。首次配对会按需启动本机 Worker。单独启动 Worker 可用 `/node`。
 2. 在配对窗口按 **C** 复制。看到 `Copied to clipboard` 后，通过可信渠道把邀请发给另一端。对方在空输入框粘贴邀请，看到 `/join` 和遮罩后按 **Enter**。核对拥有者的完整设备 ID 后按 **Y**。邀请有效期五分钟，只能使用一次。
@@ -168,7 +168,7 @@ v1.2.0 会自动查找局域网地址。要查看附近节点，可在 Shell 中
 | `/report` | 根据收据重新核验文件，查看完整组的相对吞吐量、均值和缺口 |
 | `/save quick`、`/workflows` | 保存当前矩阵、列出本机模板 |
 | `/run quick x2 --grant gpu-v2` | 覆盖本次重复次数并选择各执行端已有的新授权，保留模板 |
-| `/setup`（开发版） | 检查本机 CLI，分别确认安装和登录 |
+| `/setup` | 检查本机 CLI，分别确认安装和登录 |
 | `/agents` | 选择 Auto、Codex 或 Claude Code。默认仅考虑本机 CLI |
 | `/usage`、`/refresh` | 查看已记录的 Token 与额度，显式读取 Codex 的最新窗口 |
 | `@codex @arch/claude @mission-ffn 比较两个批次并收集 benchmark.json` | 根据额度从候选中选择规划者。异机规划需要 `agent allow --scope plan`，返回矩阵后再次确认 |

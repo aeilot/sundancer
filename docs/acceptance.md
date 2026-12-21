@@ -1,6 +1,16 @@
-# Sundancer v1.2 验收手册
+# Sundancer v1.3 验收手册
 
 先验证一个 Agent 会话能否在多台设备上使用已授权的程序和文件，关闭后从另一会话核对结果。再验证实验工作流、故障恢复与可选模型调用。原生进程使用当前用户的权限，只批准你已审阅的程序。
+
+## v1.3 本地验证记录
+
+2026 年 12 月 21 日，在 Apple Silicon Mac 上用临时工作空间检查了 `1.3.0` 候选版本。未调用真实模型，也未改动用户的 Agent 安装。
+
+| 检查 | 结果 |
+| --- | --- |
+| 工作空间 | 144 项 Rust 测试通过。双节点 MCP 客户端在重连后核验两份输出，模型请求为零 |
+| [本机 Agent 设置](#本机-agent-设置) | 用模拟 CLI 验证了启动时只查找文件、安装与登录分开确认、窄屏审阅、中断登录、重新登录和重启后恢复默认 Agent |
+| 升级 | 从 `0.1.0`、`1.0.0`、`1.1.0` 和 `1.2.0` 分别升级。每次保留设备身份、原授权与三份旧结果，复跑再核验三份结果。`1.1.0` 和 `1.2.0` 的已保存分析均可完整读回 |
 
 ## v1.2 本地验证记录
 
@@ -40,6 +50,14 @@ python3 -B examples/agent.py ./target/debug/sundancer
 python3 dev/m6/terminal.py
 python3 dev/v1/terminal.py
 ```
+
+### 本机 Agent 设置
+
+上面的 `dev/v1/terminal.py` 在临时目录中模拟 npm、Codex 和 Claude Code。终端和键盘输入使用真实进程与伪终端。无需安装 Agent，也无需登录。
+
+- 启动后检查欢迎页的 `Found` 和 `Missing`。此时没有执行任何模拟 CLI。打开 [`/setup`](tui.md#设置本机-agent) 后才检查版本和登录状态。
+- 把安装预览缩到 40 × 14，在未看完整条命令时按 **Y**，确认没有发生安装。按 **Esc** 返回，再完整审阅并确认。
+- 确认安装后还须单独批准登录。在登录过程中按 **Ctrl+C** 应回到设置页。重新确认并完成登录后，选中默认 Agent。重启后在 `/agents` 核对选择，检查模型调用次数仍为零。
 
 ### 对话界面回归
 
@@ -155,7 +173,7 @@ python3 dev/m6/accelerator.py --verify target/ffn-local/report.json
 
 ## 配对前的局域网检查
 
-用这个步骤单独验证 Mac 和 Arch 间的 mDNS 发现。只需两份解压后的 v1.2.0 安装包，无需 GPU、Python 或模型账号。两台机器各用自己的 `SUNDANCER_HOME`。已完成配对也可以重复检查，无需移除成员。
+用这个步骤单独验证 Mac 和 Arch 间的 mDNS 发现。只需两份解压后的 v1.3.0 安装包，无需 GPU、Python 或模型账号。两台机器各用自己的 `SUNDANCER_HOME`。已完成配对也可以重复检查，无需移除成员。
 
 1. 在 Mac 的 Sundancer 界面输入 `/node`。看到 `Serving as` 或 `This device is already serving.` 后，打开 `/fleet`，找到标为 `this device` 的完整 ID。让 Worker 保持运行。
 2. 在 Arch 的解压目录中运行下面的命令。若已进入界面，先用 `/quit` 回到原来的 Shell。查询端无需启动 Worker。

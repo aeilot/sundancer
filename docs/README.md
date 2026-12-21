@@ -8,7 +8,8 @@ Sundancer is a distributed agent harness for machines you own. [Try two workers 
 
 | Goal | Read |
 | --- | --- |
-| Install Sundancer | [npm and Cargo](distribution.md#npm-and-cargo) · [Homebrew](distribution.md#homebrew) · [uv](distribution.md#npm-and-python-tools) · [Linux packages](distribution.md#linux-packages) · [Build from source](distribution.md#build-from-source) · [Upgrade](distribution.md#upgrade-from-11) |
+| Install Sundancer | [npm and Cargo](distribution.md#npm-and-cargo) · [Homebrew](distribution.md#homebrew) · [uv](distribution.md#npm-and-python-tools) · [Linux packages](distribution.md#linux-packages) · [Build from source](distribution.md#build-from-source) · [Upgrade](distribution.md#upgrade-from-12) |
+| Set up Codex or Claude Code | [Installation, sign-in and default agent](quick-start.md#set-up-local-agents) |
 | Read an agent answer and watch a task | [Terminal conversations](quick-start.md#read-a-conversation) |
 | Use a second machine from an agent session | [Check LAN discovery](quick-start.md#check-lan-discovery) · [Pair](quick-start.md#pair-once) · [Grant a program and share files](mcp.md#use-a-second-machine) |
 | Recover a task after disconnecting | [Task receipts and downloads](mcp.md#follow-one-task) |
@@ -40,6 +41,7 @@ The [system overview](concepts.md) explains which machine stores each record, wh
 
 | 主题 | 文档 |
 | --- | --- |
+| 设置本机 Agent | [检查、安装和登录 Codex 或 Claude Code](tui.md#设置本机-agent) |
 | 查看 Agent 回答 | [对话与任务](tui.md#对话与任务) · [授权提醒](tui.md#主动提醒新授权) |
 | 连接两台设备 | [局域网发现](acceptance.md#配对前的局域网检查) · [配对和双向检查](tui.md#首次连接设备) |
 | 操作单任务 | [客户端接入](mcp.zh-CN.md#连接客户端) · [第二台设备](mcp.zh-CN.md#使用第二台设备) · [恢复与撤销](mcp.zh-CN.md#恢复与撤销) |
@@ -58,4 +60,4 @@ Read the [contribution guide](../CONTRIBUTING.md) for prerequisites, focused tes
 - [Terminal acceptance](../dev/v1/terminal.py) exercises real approvals, refusal, recovery and replay with fixed model responses.
 - [Cross-system recovery](../dev/v1/portable.py) stops the controller after worker receipt, then independently verifies both measurement stages.
 - [Upgrade checks](../dev/v1/upgrade.py) exercise old data, identity, grants, atomic installation and replay.
-- [Network and hardware labs](../crates/runtime/README.md#development-lab) cover partitions, disconnects and optional GPU workloads. See the [1.2 verification record](acceptance.md#v12-本地验证记录), [1.1 checks](acceptance.md#v11-本地验证记录) and [1.0 experiment results](v1.md#100-本地验收) for the environments tested.
+- [Network and hardware labs](../crates/runtime/README.md#development-lab) cover partitions, disconnects and optional GPU workloads. See the [1.3 verification record](acceptance.md#v13-本地验证记录), [1.2 checks](acceptance.md#v12-本地验证记录), [1.1 checks](acceptance.md#v11-本地验证记录) and [1.0 experiment results](v1.md#100-本地验收) for the environments tested.
