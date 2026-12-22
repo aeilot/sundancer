@@ -1004,6 +1004,21 @@ impl Ledger {
     /// Index result files once the job has ended. Only flat, regular files
     /// with portable names are offered; anything else stays on this device.
     pub fn collect(&mut self, record: &Attempt) -> Result<Vec<Artifact>> {
+        self.collect_outputs(record, None)
+    }
+
+    /// A terminal observation from the supervisor lets us retire the
+    /// admission record in the same transaction as the artifact index.
+    /// Plain collection alone is not evidence of exit.
+    pub(super) fn collect_outputs(
+        &mut self,
+        record: &Attempt,
+        ended_job: Option<&str>,
+    ) -> Result<Vec<Artifact>> {
+        ensure!(
+            ended_job.is_none_or(|id| id == record.job),
+            "unexpected job"
+        );
         if record.collected {
             return self.artifacts(&record.job);
         }
@@ -1047,8 +1062,10 @@ impl Ledger {
                 )?;
             }
             tx.execute(
-                "UPDATE attempts SET collected=1 WHERE job=?1",
-                [&record.job],
+                "UPDATE attempts SET collected=1,
+                    phase=CASE WHEN job=?2 AND phase='launched' THEN 'finished' ELSE phase END
+                 WHERE job=?1",
+                params![record.job, ended_job],
             )?;
         }
         tx.commit()?;
@@ -1121,6 +1138,63 @@ mod tests {
         }
         assert!(valid_name("squares-odd.csv"));
         assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn only_terminal_collection_retires_a_launched_attempt() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut ledger = Ledger::open(dir.path())?;
+        ledger.db.execute(
+            "INSERT INTO grants(id,peer,member_rev,mission,script,digest,args,created_ms,expires_ms)
+             VALUES ('g','p',1,'m','s',?1,'[]',1,9999999999999)",
+            ["a".repeat(64)],
+        )?;
+        for (id, phase, terminal, expected) in [
+            ("regular", "launched", false, "launched"),
+            ("complete", "launched", true, "finished"),
+            ("known", "finished", true, "finished"),
+            ("waiting", "queued", true, "queued"),
+            ("stopped", "cancelled", true, "cancelled"),
+        ] {
+            ledger.db.execute(
+                "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,phase)
+                 VALUES ('p','m',?1,'t','g','[]',?1,1,?2)",
+                params![id, phase],
+            )?;
+            fs::write(ledger.outputs(id)?.join("output"), b"result")?;
+            let pending = ledger.attempt("p", "m", id)?;
+            assert!(ledger.collect_outputs(&pending, Some("other")).is_err());
+            assert!(!ledger.attempt("p", "m", id)?.collected);
+            // Fail the final write after the artifact INSERT. Recovery
+            // must see neither a partial index nor a retired admission.
+            if id == "complete" {
+                ledger.db.execute_batch(
+                    "CREATE TEMP TRIGGER interrupt_index BEFORE UPDATE OF collected ON attempts
+                     BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+                )?;
+                assert!(ledger.collect_outputs(&pending, Some(id)).is_err());
+                ledger.db.execute_batch("DROP TRIGGER interrupt_index")?;
+                let untouched = ledger.attempt("p", "m", id)?;
+                assert!(!untouched.collected);
+                assert_eq!(untouched.phase, "launched");
+                assert!(ledger.artifacts(id)?.is_empty());
+            }
+            let files = if terminal {
+                ledger.collect_outputs(&pending, Some(id))?
+            } else {
+                ledger.collect(&pending)?
+            };
+            let done = ledger.attempt("p", "m", id)?;
+            assert_eq!(done.phase, expected);
+            assert!(done.collected);
+            assert_eq!(files.len(), 1);
+            assert_eq!(
+                ledger.collect(&pending)?[0].artifact_id,
+                files[0].artifact_id
+            );
+            assert_eq!(ledger.attempt("p", "m", id)?.phase, expected);
+        }
+        Ok(())
     }
 
     #[test]

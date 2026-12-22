@@ -505,7 +505,7 @@ impl Context {
             store.inspect(&record.job).ok()
         };
         let artifacts = match &job {
-            Some(job) if !job.active() => Some(ledger.collect(&record)?),
+            Some(job) if !job.active() => Some(ledger.collect_outputs(&record, Some(&job.id))?),
             _ => None,
         };
         Ok(view(&record, &grant, None, job, artifacts))
