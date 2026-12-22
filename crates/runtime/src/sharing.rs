@@ -5,6 +5,7 @@ use crate::{
     strata::{Manifest, Strata},
 };
 use anyhow::{Result, ensure};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{Seek, SeekFrom},
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
 };
 use sundancer_beacon::{Device, Session, now_ms};
@@ -137,26 +139,30 @@ pub async fn pull(
     let manifest: Manifest = serde_json::from_value(value)?;
     let entries = manifest.bind(bindings)?;
     let strata = Strata::open(dev.home())?;
-    let into = strata.objects_dir();
-    let mut transferred = 0;
-    let mut reused = 0;
-    for (digest, size) in manifest.objects()? {
-        let item = Artifact {
-            artifact_id: digest.clone(),
-            name: digest.clone(),
-            digest,
-            size,
-        };
-        let cached = into.join(&item.name).try_exists()?;
-        let path = client::download(session, client::Source::Snapshot(id), &item, &into).await?;
-        if cached {
-            reused += 1;
-        } else {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
-            transferred += 1;
-        }
-    }
+    let into = &strata.objects_dir();
+    // Distinct content digests have distinct partial files. Limit in-flight
+    // streams and disk flushes per pull, then import only a complete manifest.
+    let objects = manifest.objects()?;
+    let count = objects.len();
+    let transferred = stream::iter(objects)
+        .map(|(digest, size)| async move {
+            let item = Artifact {
+                artifact_id: digest.clone(),
+                name: digest.clone(),
+                digest,
+                size,
+            };
+            let cached = into.join(&item.name).try_exists()?;
+            let path = client::download(session, client::Source::Snapshot(id), &item, into).await?;
+            if !cached {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
+            }
+            Ok::<_, anyhow::Error>(usize::from(!cached))
+        })
+        .buffer_unordered(4)
+        .try_fold(0usize, |n, m| async move { Ok(n + m) })
+        .await?;
+    let reused = count - transferred;
     let snapshot = strata.import(entries, label)?;
     ensure!(
         snapshot.manifest()?.id == manifest.id,

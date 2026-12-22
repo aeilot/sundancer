@@ -435,6 +435,63 @@ fn offline_before_dispatch_uses_a_permitted_alternative_and_pinned_stages_wait()
 }
 
 #[test]
+fn queued_stages_hold_their_slots_and_can_be_cancelled_before_launch() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "local");
+    d.serve_with(&["--slots", "default=1"]);
+    program(&d, &d, "holder", "sleep 20\n");
+    program(&d, &d, "work", SCRIPT);
+    let hold = json!({"device":"@local", "mission":"lab", "task":"hold"});
+    let mut request = hold.clone();
+    request["grant"] = json!("holder");
+    let started = mcp(&d, None, "start_task", request);
+    assert_eq!(
+        started["result"]["structuredContent"]["state"], "running",
+        "{started}"
+    );
+    let target = json!({"device":"@local","grant":"work"});
+    let graph = json!({"id":"queued","mission":"lab","parallelism":2,"stages":[
+        {"id":"first","targets":[target]},
+        {"id":"second","targets":[target]},
+        {"id":"third","targets":[target]}]});
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let pending = wait(&d, "queued", |p| {
+        p["stages"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|s| s["attempts"][0]["state"] == "queued")
+            .count()
+            == 2
+    });
+    assert_eq!(pending["stages"]["third"]["attempts"], json!([]));
+    ok(&d.home, &["pipeline", "cancel", "queued"]);
+    let end = finish(&d, "queued");
+    assert_eq!(end["state"], "cancelled", "{end}");
+    assert_eq!(end["stages"]["third"]["attempts"], json!([]));
+    for id in ["first", "second"] {
+        let attempts = &end["stages"][id]["attempts"];
+        assert_eq!(attempts.as_array().unwrap().len(), 1);
+        assert_eq!(
+            attempts[0]["id"],
+            pending["stages"][id]["attempts"][0]["id"]
+        );
+        assert_eq!(attempts[0]["state"], "cancelled");
+    }
+    mcp(&d, None, "cancel_task", hold);
+    // Only the occupying task ever reached the process supervisor.
+    assert_eq!(
+        json(&d.home, &["job", "list", "--json"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|j| j["id"].as_str().is_some_and(|s| s.starts_with("r-")))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn cancellation_skips_future_stages_and_never_retries_the_interrupted_job() {
     let tmp = tempdir().unwrap();
     let mut d = Device::new(tmp.path(), "one");

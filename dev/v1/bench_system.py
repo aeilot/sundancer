@@ -8,15 +8,26 @@ import time
 from pipeline import NATIVE, client, native, serve
 
 
-def measure_system(root: Path) -> dict:
+def measure_system(root: Path, *, many_files=False) -> dict:
     if not __debug__:
         raise RuntimeError("Run with Python assertions enabled")
     env = dict(HOME=str(root), PATH=os.environ["PATH"])
     local = dict(env, SUNDANCER_HOME=str(root / "local"))
     remote = dict(env, SUNDANCER_HOME=str(root / "remote"))
-    data = b"0123456789abcdef" * 65536
-    (root / "input").write_bytes(data)
-    (root / "copy.sh").write_text('dd if=input bs=65536 count=1 of="$SUNDANCER_OUTPUT_DIR/out.txt"\n')
+    if many_files:
+        # Keep the input size at 1 MiB. Distinct bytes prevent deduplication.
+        inputs = {f"part{i:02d}": bytes([33 + i]) * 16384 for i in range(64)}
+        script = 'cat part00 part01 part02 part03 > "$SUNDANCER_OUTPUT_DIR/out.txt"\n'
+    else:
+        inputs = {"input": b"0123456789abcdef" * 65536}
+        script = 'dd if=input bs=65536 count=1 of="$SUNDANCER_OUTPUT_DIR/out.txt"\n'
+    data = b"".join(inputs.values())
+    files = ["--file", f"copy.sh={root / 'copy.sh'}"]
+    (root / "copy.sh").write_text(script)
+    for name, body in inputs.items():
+        (root / name).write_bytes(body)
+        files.extend(["--file", f"{name}={root / name}"])
+    objects = len(inputs) + 1
     stats = dict(verified=0, attempts=0, model_calls=0, worker_ms=0)
 
     def timed(metric, fn, *args, **kwargs):
@@ -34,17 +45,18 @@ def measure_system(root: Path) -> dict:
         timed("join", native, local, "fleet", "join", "--via", address, "--no-mdns", data=invite + "\n")
         ping = timed("cli_ping", native, local, "remote", "--to", peer, "--no-mdns", "ping")
         assert json.loads(ping)["endpoint"] == peer
-        timed("snapshot_create", native, remote, "snapshot", "create", "--name", "sample",
-              "--file", f"copy.sh={root / 'copy.sh'}", "--file", f"input={root / 'input'}")
+        timed("snapshot_create", native, remote, "snapshot", "create", "--name", "sample", *files)
         share = json.loads(native(remote, "snapshot", "share", "sample", "--peer", ctl))
         pull = ("snapshot", "pull", "--from", peer, "--no-mdns", "--name", "sample", "--share", share["id"])
         first = json.loads(timed("snapshot_pull", native, local, *pull))
         again = json.loads(timed("snapshot_reuse", native, local, *pull))
         assert first["manifest"] == again["manifest"] == share["manifest"]
-        assert first["downloaded_objects"] == again["reused_objects"] == 2
-        assert again["downloaded_objects"] == 0
+        assert first["downloaded_objects"] == again["reused_objects"] == objects
+        assert first["reused_objects"] == again["downloaded_objects"] == 0
         check = json.loads(native(local, "snapshot", "verify", "sample", "--exact"))
-        assert check["verified"] == 2 and check["exact"] and check["manifest"] == share["manifest"]
+        assert check["verified"] == objects and check["exact"] and check["manifest"] == share["manifest"]
+        if many_files:
+            stats.update(input_files=len(inputs), input_bytes=len(data), verified_objects=check["verified"])
         for home in (local, remote):
             native(home, "grant", "add", "--id", "copy", "--mission", "test", "--peer", ctl,
                    "--snapshot", "sample", "--run", "copy.sh", "--interpreter", "/bin/sh",

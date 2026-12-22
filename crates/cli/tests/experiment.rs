@@ -657,9 +657,18 @@ echo "$$" > "$SUNDANCER_OUTPUT_DIR/result.txt"
 
 #[test]
 fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
+    collection_conflict(1, 1);
+}
+
+#[test]
+fn a_parallel_batch_recovers_one_blocked_copy_and_preserves_the_other_receipts() {
+    collection_conflict(4, 2);
+}
+
+fn collection_conflict(total: usize, slots: usize) {
     let root = tempdir().unwrap();
     let mut node = Device::new(root.path(), "local");
-    node.serve();
+    node.serve_with(&["--slots", "default=2"]);
     let script = root.path().join("artifact.sh");
     let launches = root.path().join("launches");
     fs::write(&script,format!(
@@ -677,13 +686,13 @@ fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
             "--id",
             "once",
             "--max-runs",
-            "1",
+            &total.to_string(),
             "--script",
             script.to_str().unwrap(),
             "--interpreter",
             "/bin/sh",
             "--arg",
-            "1..2",
+            "1..4",
             "--output",
             "out.txt",
         ],
@@ -702,7 +711,9 @@ fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
             "--mission",
             "audit",
             "--param",
-            "p=1",
+            if total == 1 { "p=1" } else { "p=1..4" },
+            "--concurrency",
+            &slots.to_string(),
             "--max-attempts",
             "1",
             "--expect",
@@ -717,6 +728,8 @@ fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
     );
     assert!(!result.status.success());
     let summary: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(summary["valid"], total - 1, "{summary}");
+    assert_eq!(summary["attempts"], total);
     let issue = &summary["problems"][0];
     assert_eq!(issue["recovery"], "collect_existing", "{summary}");
     assert_eq!(issue["attempt"], "clash-c000-r1-a1");
@@ -727,7 +740,7 @@ fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
     assert_eq!(recovery["resuming_collections"], 1, "{recovery}");
     wait_for("saved output", || artifact.is_file());
     wait_for("verified receipt", || {
-        json(&node.home, &["matrix", "status", "clash"])["valid"] == 1
+        json(&node.home, &["matrix", "status", "clash"])["valid"] == total
     });
     assert_eq!(resume()["state"], "complete");
     assert_eq!(fs::read_to_string(&artifact).unwrap(), "verified\n");
@@ -735,9 +748,17 @@ fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
         fs::read_to_string(root.path().join("kept")).unwrap(),
         "user-data\n"
     );
-    assert_eq!(fs::read_to_string(launches).unwrap(), "clash-c000-r1-a1\n");
+    let launched = fs::read_to_string(launches).unwrap();
+    let mut ids = launched.lines().collect::<Vec<_>>();
+    ids.sort_unstable();
+    let expected = (0..total)
+        .map(|i| format!("clash-c{i:03}-r1-a1"))
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+    let report = json(&node.home, &["matrix", "report", "clash"]);
+    assert_eq!(report["verified"], total, "{report}");
     let status = json(&node.home, &["matrix", "status", "clash"]);
-    assert_eq!(status["attempts"], 1);
+    assert_eq!(status["attempts"], total);
     assert_eq!(status["retried"], 0);
     let programs = json(&node.home, &["task", "--device", "@local", "programs"]);
     assert_eq!(programs["programs"][0]["remaining_runs"], 0);

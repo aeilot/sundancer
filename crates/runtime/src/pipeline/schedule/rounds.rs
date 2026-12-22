@@ -5,7 +5,7 @@ use super::{MAX_STAGES, Stage};
 
 struct Search {
     parents: Vec<u32>,
-    // Stages starting a chain of length h must run with h waves left.
+    // critical[h] includes every stage starting a chain of length >= h.
     critical: [u32; MAX_STAGES + 1],
     width: usize,
     budget: usize,
@@ -30,8 +30,18 @@ impl Search {
         if pending == 0 {
             return true;
         }
-        if pending.count_ones() as usize > left * self.width {
+        if left == 0 {
             return false;
+        }
+        // All jobs at height >= h need a slot before the final h-1
+        // waves. Recheck after every choice, especially when many branches
+        // must finish before a common serial tail. Don't spend the search
+        // budget exploring permutations that cannot meet that deadline.
+        for h in 1..left {
+            let demand = (self.critical[h] & pending).count_ones() as usize;
+            if demand > (left - h + 1) * self.width {
+                return false;
+            }
         }
         let ready = self.ready(pending, MAX_STAGES);
         let required = self.critical[left] & pending;
@@ -95,6 +105,12 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         current += 1;
     }
     let lower = n.div_ceil(width).max(*height[..n].iter().max().unwrap());
+    if lower == current {
+        return;
+    }
+    for h in (1..n).rev() {
+        search.critical[h] |= search.critical[h + 1];
+    }
     for waves in lower..current {
         if search.fits(all, waves) {
             let original = order.to_vec();

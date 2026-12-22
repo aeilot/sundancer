@@ -21,6 +21,12 @@ pub(crate) enum Worker {
     Remote(Session),
 }
 
+pub(crate) fn failure_code(err: &anyhow::Error) -> Option<&str> {
+    err.downcast_ref::<wire::Failure>()
+        .map(|f| f.code.as_str())
+        .or_else(|| err.downcast_ref::<crate::Refusal>().map(|f| f.0))
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         // A cancelled stream or evicted idle transport may not reach close().
@@ -62,6 +68,20 @@ impl Worker {
                 .await?
             }
         }
+    }
+
+    /// An enqueue reply acknowledges a durable attempt, not a running job.
+    /// Only a definite protocol refusal permits trying the old method. A
+    /// timeout or lost reply must be reconciled against the original ID.
+    pub(crate) async fn submit_direct(&self, req: &Submit, defer_launch: bool) -> Result<Value> {
+        let request = serde_json::to_value(req)?;
+        if defer_launch {
+            let reply = self.call("task.enqueue", request.clone()).await;
+            if !matches!(&reply, Err(e) if failure_code(e) == Some("UNSUPPORTED")) {
+                return reply;
+            }
+        }
+        self.call("task.submit", request).await
     }
 
     pub(crate) async fn status(&self, mission: &str, attempt: &str) -> Result<Value> {
@@ -320,6 +340,10 @@ fn open_part(part: &Path) -> Result<fs::File> {
 
 fn publish(part: &Path, target: &Path, artifact: &Artifact, file: fs::File) -> Result<()> {
     file.sync_all()?;
+    install(part, target, artifact, file)
+}
+
+fn install(part: &Path, target: &Path, artifact: &Artifact, _lock: fs::File) -> Result<()> {
     let (digest, size) = digest_file(part)?;
     if digest != artifact.digest || size != artifact.size {
         fs::remove_file(part)?;
@@ -363,8 +387,16 @@ pub(crate) async fn download(
         file.set_len(0)?;
         offset = 0;
     }
+    let snapshot = matches!(source, Source::Snapshot(_));
     receive(session, source, artifact, offset, &mut file).await?;
-    publish(&part, &target, artifact, file)?;
+    if snapshot {
+        // Keep the lock through publication. Cancelling the transfer can
+        // leave a synced partial file, but can never publish the object.
+        let file = tokio::task::spawn_blocking(move || file.sync_all().map(|()| file)).await??;
+        install(&part, &target, artifact, file)?;
+    } else {
+        publish(&part, &target, artifact, file)?;
+    }
     Ok(target)
 }
 

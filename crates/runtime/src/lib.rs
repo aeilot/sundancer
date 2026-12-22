@@ -164,6 +164,7 @@ pub fn terminal(state: &str) -> bool {
 
 fn view(
     record: &ledger::Attempt,
+    grant: &ledger::Grant,
     state: Option<&str>,
     job: Option<Job>,
     artifacts: Option<Vec<Artifact>>,
@@ -173,6 +174,7 @@ fn view(
         "task_id": record.task,
         "attempt_id": record.attempt,
         "grant_id": record.grant_id,
+        "program": plan::ProgramInfo::from(grant),
         "args": record.args,
         "priority": record.priority,
         "state": state.unwrap_or("accepted"),
@@ -243,23 +245,28 @@ impl Context {
         let queued = defer_launch || req.queue.is_some();
         // Reuse the connection, never a transaction or authorization decision.
         let mut ledger = Ledger::open(self.dev.home())?;
-        let record = self.enqueue(&mut ledger, peer, req)?;
+        let (record, grant) = self.enqueue(&mut ledger, peer, req)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
         if queued || !matches!(self.admit(&ledger), Ok(false)) {
             self.groups.ready.notify_one();
         }
         if queued && record.phase == "queued" && record.inputs.is_none() {
-            // The committed row already confirms this exact request. No
-            // progress, provenance or artifact data is read through this path.
-            return Ok(view(&record, Some("queued"), None, None));
+            // Return the authorized program even before launch. This lets a
+            // pinned pipeline check the snapshot without another ledger read.
+            return Ok(view(&record, &grant, Some("queued"), None, None));
         }
         self.status(&mut ledger, peer, attempt, false)
     }
 
     /// Check a request against this device's grants and record it, once.
     /// Used for direct submissions and for committed Mission assignments.
-    fn enqueue(&self, ledger: &mut Ledger, peer: &str, req: Submit) -> Result<ledger::Attempt> {
+    fn enqueue(
+        &self,
+        ledger: &mut Ledger,
+        peer: &str,
+        req: Submit,
+    ) -> Result<(ledger::Attempt, ledger::Grant)> {
         ids(&[
             &req.mission_id,
             &req.task_id,
@@ -285,7 +292,7 @@ impl Context {
         if grant.snapshot.is_none() {
             ledger.argv(&grant, &req.args, None)?;
         }
-        ledger.accept(peer, &req)
+        Ok((ledger.accept(peer, &req)?, grant))
     }
 
     /// Start waiting attempts while their pools have room: highest priority
@@ -477,7 +484,7 @@ impl Context {
         drop(admission);
         match record.phase.as_str() {
             "queued" | "cancelled" | "denied" | "blocked" => {
-                return Ok(view(&record, Some(&record.phase), None, None));
+                return Ok(view(&record, &grant, Some(&record.phase), None, None));
             }
             _ => {}
         }
@@ -491,9 +498,7 @@ impl Context {
             Some(job) if !job.active() => Some(ledger.collect(&record)?),
             _ => None,
         };
-        let mut status = view(&record, None, job, artifacts);
-        status["program"] = json!(plan::ProgramInfo::from(&grant));
-        Ok(status)
+        Ok(view(&record, &grant, None, job, artifacts))
     }
 
     async fn request(self: Arc<Self>, peer: String, method: String, value: Value) -> Result<Value> {

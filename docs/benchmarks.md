@@ -2,6 +2,8 @@
 
 用 [bench.py](../dev/v1/bench.py) 在同一台机器上比较两个 release 版本。它会创建临时工作区、启动回环节点、执行真实脚本并核验结果。对话中的模型由固定响应代替。整个实验不需要服务商账号。
 
+[一轮完整对照的结果](benchmark-results.md)列出了各场景的耗时、成本、有效产出，以及距离理想模型还有多远。
+
 ## 复测两个版本
 
 在 macOS 或 Linux 的仓库根目录运行。安装 Rust、C 编译器和 Python 3.9 或更高版本。先把要比较的旧版本 release 可执行文件保存为 `target/sundancer-reference`。两次测量使用同一份基准脚本，避免同时编译或运行其他负载。
@@ -32,9 +34,26 @@ python3 -B dev/v1/bench.py --suite matrix --optimize-roi --reference-binary targ
 
 用 `--suite remote` 单独测跨设备流水线。它使用同样的两种声明顺序，八个阶段全部交给第二个回环进程，同时检查目标身份和两边模型调用次数。单列这两项可以观察重复建连的影响，默认七项综合分的权重保持不变。
 
+用 `--suite local` 单独测本机矩阵。它与七项里的本机项运行相同的脚本，只启动一个本地节点。每次要求参数覆盖完整、任务和尝试编号唯一、脚本摘要正确，且文件内容和收据里的 SHA-256 都与预期值一致。
+
+用 `--suite snapshot` 单独测小文件传输。将系统场景中 1 MiB 的输入分成 64 份各不相同的 16 KiB 文件。连同脚本，首次拉取须下载 65 个对象，再次拉取须复用全部对象。本机和远端都要交付正确的 64 KiB 输出。逐次数据中的 `snapshot_pull_ms` 和 `snapshot_reuse_ms` 分别记录两次拉取时间，ROI 按完整流程计算。该项独立于默认七项。
+
 矩阵脚本通过环境变量控制每台设备的休眠时间。本机模式为两个 25 ms 槽位，双机模式为 100 ms 和 400 ms 各一个槽位。在线和离线模式共享同一组临时设备，离线控制器能看到预热与先前实测的已核验收据。首次没有可比记录时按队列长度分配。详见[离线分配规则](scheduler.md#预先分派和离线执行)。
 
 用 `--matrix-tasks 64 --matrix-slots 4` 可测 64 个不同参数、共 8 个槽位的压力场景。`--matrix-tasks` 支持 2 到 1024，`--matrix-slots` 支持每台 1 到 128 个槽位。本机模式将两个设备的槽位数相加。每份结果都要单独验证。较大的数值可能消耗大量进程和磁盘资源，先从少量槽位开始测试。
+
+## 单独测执行后端
+
+[bench_execution.py](../dev/v1/bench_execution.py) 每次只运行显式选中的后端，默认用两个槽位执行四个不同参数。首批执行、临时容器的创建时间和添加授权的时间分别记录。后续批次计入中位数，至少 20 批才给出 P95。每个批次从命令启动计时到矩阵执行并生成报告完毕，随后由基准独立核验结果、设备身份和实际执行后端。执行后端数据独立于七项综合分。
+
+```sh
+python3 -B dev/v1/bench_execution.py --native --repeats 20 --out target/native.json
+python3 -B dev/v1/bench_execution.py --docker-image alpine:3.23 --repeats 20 --out target/image.json
+python3 -B dev/v1/bench_execution.py --docker-container alpine:3.23 --repeats 20 --out target/container.json
+python3 -B dev/v1/bench_execution.py --microvm /path/to/local-oci --repeats 20 --out target/boxlite.json
+```
+
+后三条需要支持相应后端的 1.5 构建和已经准备好的本机镜像。Docker 只连接本机 Unix 套接字。`--docker-container` 用镜像新建一个临时断网容器，启用 `--init` 回收孤儿进程，在各批之间复用，结束后释放。BoxLite 使用本机架构的 OCI 目录。用 `--delay-ms 25`、`250` 或 `1000` 改变每个脚本的休眠时间，观察启动开销占比。这里的 `--slots` 是本机并发总数。用 `--prices` 可以传入下文相同的单价文件。
 
 ## ROI 指数
 
@@ -69,6 +88,7 @@ ROI = 100 × √((本版吞吐量 / 基线吞吐量) × (本版单位成本产�
 
 ```sh
 cargo test --locked --release -p sundancer-runtime --lib bench_ -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sundancer-runtime --lib stress_joined_dags -- --ignored --nocapture --test-threads=1
 python3 -B dev/v1/test_bench.py
 python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out target/long.json
 ```
@@ -81,12 +101,13 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 | [单槽分派](../crates/runtime/src/pipeline/schedule/bench.rs) | 四个就绪阶段，三台设备，每台剩一到三次授权，候选集合非空，共 64,827 种 | 首次分派后仍可达到原有最大可分派数 |
 | [依赖图](../crates/runtime/src/pipeline/schedule/bench.rs) | 六个等时阶段，固定拓扑编号下的 32,768 个边集合，各测二、三、四个槽位，授权充足 | 最少完工轮数 |
 | [十二阶段依赖图](../crates/runtime/src/pipeline/schedule/rounds.rs) | 固定种子生成 6,000 张不同密度的图，三个槽位，授权充足 | 与独立的最少轮数计算比较。若搜索预算耗尽，实际调度会沿用原优先级 |
+| [三十二阶段依赖图](../crates/runtime/src/pipeline/schedule/bench.rs) | 固定种子生成 7,500 张图，在 3、4、5、6、8 个槽位上打乱声明顺序 | 先构造能排满的等时任务组，再随机添加跨组依赖。其中 4,500 张图另含汇合后的两步串行收尾。最短轮数由组数和收尾长度直接给出 |
 | [单根依赖](../crates/runtime/src/pipeline/schedule/bench.rs) | 唯一就绪的首阶段可选三份授权，其余三阶段的目标集合非空，三份授权各剩一到三次，共 9,261 种 | 首阶段的选择保留最大可分配数 |
 | [共享队列](../crates/runtime/src/matrix/placement.rs) | 两台设备，单位耗时和授权次数各取 1 到 8，每端槽位取 1 到 4，枚举全部可行任务数，共 147,456 种 | 先使预计完工时间最短，再使总执行时间最少 |
 | [ROI 优先](../crates/runtime/src/matrix/placement.rs) | 同一组分配，固定费用另取 0、1、10 个时间单位，共 442,368 种 | 最小化时间和成本的乘积，同分时使完工时间最短 |
 | [三台部分占用设备](../crates/runtime/src/matrix/placement/oracle.rs) | 单位耗时 1 到 4，已分派数和剩余授权分别取 0 到 2，每端 1 到 3 个槽位。419,904 种可行输入各测速度优先和三种固定费用 | 枚举每种分配，检查已分派任务保留、授权上限及四个目标，共 1,679,616 次 |
 
-调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
+第二条命令单独扩展串行收尾的测试，覆盖 65 万张图。该集合与表中的三十二阶段测试有重叠。调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
 
 矩阵另算一个忽略进程启动、连接、验证和落盘开销的理想模型。默认双机分给快机 `n` 个任务时，时间为 `max(100n, 400(8−n))` 毫秒。枚举 0 到 8 得到最快分配 7 比 1，用时 700 ms。本机的理想用时为 100 ms。`--matrix-scale 5` 或 `10` 等比例延长休眠时间，可观察控制开销在长任务中的占比。
 
@@ -98,6 +119,7 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 
 ## 设计依据与取舍
 
+- [Coffman、Sethuraman 和 Timkovsky 对 Coffman–Graham 算法的说明](https://www.cs.columbia.edu/~coffman/webpapers/cst.pdf#page=3) 给出了从末端按直接后继标签排序的方法。流水线用它决定就绪任务的优先顺序。多槽位下再用有限搜索尝试减少轮数，授权和实际就绪状态仍由运行时决定。
 - [Sparrow，SOSP 2013](https://cs.stanford.edu/~matei/papers/2013/sosp_sparrow.pdf#page=5) 讨论了推迟分配对排队误差的改善，以及等待新分派时槽位空闲的代价。这里测试在线补位和离线预分派。在线模式只调整尚未分派的任务，不会把同一份工作发给多台机器争抢。
 - [Drizzle，SOSP 2017](https://people.eecs.berkeley.edu/~alig/papers/drizzle.pdf#page=2) 将多批处理合并调度，用预分派摊薄协调开销。这里保留逐任务的授权、身份、结果和重试边界，单独测量合并提交和并行启动各自的收益。
 - [Firmament，OSDI 2016](https://www.usenix.org/conference/osdi16/technical-sessions/presentation/gog) 用最小费用最大流求解大规模放置问题。Sundancer 的流水线上限为 32 个阶段，用增广路径处理有限授权的匹配，用独立枚举检查能分派多少阶段。这个检查不涉及全局最小费用。

@@ -15,6 +15,16 @@ use sundancer_pilot::{Outcome, Status, quota::Quota};
 
 const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
 
+/// Older workers omit program metadata while waiting for a slot. We can
+/// poll that ID, but cannot accept any result without verifying the pin.
+fn matches_snapshot(receipt: &serde_json::Value, expected: &str) -> bool {
+    receipt["program_snapshot"] == expected
+        || (receipt["terminal"] == false
+            && receipt["state"] == "queued"
+            && receipt["program_digest"].is_null()
+            && receipt["program_snapshot"].is_null())
+}
+
 pub(super) enum Next {
     Poll(Option<crate::events::Watch>),
     Offline,
@@ -94,7 +104,18 @@ impl Dispatch<'_> {
 
     async fn task(&self, h: &Harness<'_>, a: &mut Attempt, stop: bool) -> Result<Next> {
         let mission = &self.pipeline.spec.mission;
-        let start = || h.start(mission, &a.id, &a.target.grant, self.stage.args.clone());
+        // A durable queue acknowledgement still occupies a pipeline slot.
+        // Successors require the verified terminal receipt below.
+        let defer_launch = self.fresh && self.pipeline.spec.parallelism > 1;
+        let start = || {
+            h.start_with_admission(
+                mission,
+                &a.id,
+                &a.target.grant,
+                self.stage.args.clone(),
+                defer_launch,
+            )
+        };
         let mut receipt = if self.fresh {
             start().await?
         } else if stop {
@@ -119,7 +140,7 @@ impl Dispatch<'_> {
             ));
         }
         if let Some(expected) = &self.stage.requires.snapshot
-            && receipt["program_snapshot"] != *expected
+            && !matches_snapshot(&receipt, expected)
         {
             return Ok(Next::Review("unexpected input snapshot on task receipt"));
         }
@@ -315,6 +336,28 @@ impl Dispatch<'_> {
                 a.receipt.as_mut().unwrap()["answer"] = answer;
                 Ok(Next::Success)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_pending_legacy_queue_ack_can_omit_the_snapshot() {
+        let mut receipt = json!({"state":"queued","terminal":false});
+        assert!(matches_snapshot(&receipt, "expected"));
+        receipt["program_snapshot"] = json!("different");
+        assert!(!matches_snapshot(&receipt, "expected"));
+        receipt["program_snapshot"] = json!(null);
+        receipt["program_digest"] = json!("same-script");
+        assert!(!matches_snapshot(&receipt, "expected"));
+        for (state, terminal) in [("running", false), ("queued", true), ("succeeded", true)] {
+            let mut receipt = json!({"state":state,"terminal":terminal});
+            assert!(!matches_snapshot(&receipt, "expected"));
+            receipt["program_snapshot"] = json!("expected");
+            assert!(matches_snapshot(&receipt, "expected"));
         }
     }
 }
