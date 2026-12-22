@@ -183,6 +183,7 @@ class Scoring(unittest.TestCase):
     def test_scheduler_price_uses_the_same_relative_units_as_scoring(self):
         self.assertEqual(attempt_ms(PRICES), 10)
         self.assertEqual(attempt_ms(dict(PRICES, worker_s=0.025)), 400)
+        self.assertEqual(attempt_ms(dict(PRICES, attempt=0.0003, worker_s=0.2)), 2)
         self.assertEqual(attempt_ms(dict(PRICES, attempt=0)), 0)
         for price in [0, 1e-10]:
             with self.assertRaises(ValueError):
@@ -267,6 +268,47 @@ class Scoring(unittest.TestCase):
         self.assertAlmostEqual(result["verified_per_s"], 32 / 0.9)
         with self.assertRaises(ValueError):
             summarize("offline", [row], PRICES, tasks=32, slots=3)
+
+    def test_equal_chat_medians_pass_without_a_tolerance_for_extra_work(self):
+        # Middle pairs from a paired run. Both medians are 2,063 worker ms.
+        def chat(first, second):
+            rows = [sample(worker_ms=n, model_calls=3, reported_calls=3, total_tokens=4500,
+                           input_tokens=2800, cached_input_tokens=1000, cache_write_tokens=0, output_tokens=700)
+                    for n in (first, second)]
+            return summarize("chat", rows, PRICES)
+
+        baseline = chat(2060, 2066)
+        current = chat(2062, 2064)
+        compare(current, baseline, max_cost_ratio=1)
+        self.assertEqual(current["cost"], 6.583)
+        self.assertEqual(current["cost_ratio"], 1)
+        self.assertEqual(current["roi"], 100)
+        extra = chat(2062, 2065)
+        compare(extra, baseline, max_cost_ratio=1)
+        self.assertNotIn("roi", extra)
+
+    def test_exact_price_and_ratio_limits_are_inclusive(self):
+        def run(ms, budget=None):
+            return summarize("system", [sample(worker_ms=ms)], PRICES, budget=budget)
+
+        self.assertTrue(run(6, 0.026)["within_budget"])
+        self.assertFalse(run(6, math.nextafter(0.026, 0))["within_budget"])
+        current = run(103)
+        compare(current, run(100), max_cost_ratio=1.025)
+        self.assertEqual(current["cost_ratio"], 1.025)
+        self.assertIn("roi", current)
+        tighter = run(103)
+        compare(tighter, run(100), max_cost_ratio=math.nextafter(1.025, 0))
+        self.assertNotIn("roi", tighter)
+
+    def test_speed_limit_uses_the_equal_workload_times_directly(self):
+        reference = summarize("system", [sample(wall_ms=27)], PRICES)
+        current = summarize("system", [sample(wall_ms=10)], PRICES)
+        compare(current, reference, min_speedup=2.7)
+        self.assertIn("roi", current)
+        self.assertEqual(current["speedup"], 2.7)
+        compare(current, reference, min_speedup=math.nextafter(2.7, math.inf))
+        self.assertNotIn("roi", current)
 
     def test_cost_and_speed_cannot_compensate_for_a_missed_limit(self):
         ref = summarize("system", [sample()], PRICES)

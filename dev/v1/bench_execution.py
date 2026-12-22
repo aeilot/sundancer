@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 
-from bench import cost, read_prices
+from bench import cost, read_prices, trial_cost
 
 
 @contextmanager
@@ -93,7 +93,7 @@ def measure(args, root):
             rows.append(row)
             print(backend, "cold" if not i else i, f'{wall_ms:.1f} ms, {cost(row, args.prices):.3f} units', flush=True)
         times = sorted(r["wall_ms"] for r in rows[1:])
-        units = median(cost(r, args.prices) for r in rows[1:])
+        units = float(median(trial_cost(r, args.prices) for r in rows[1:]))
         if not 0 < units < math.inf:
             raise ValueError("a script workload needs a positive finite cost")
         return dict(backend=backend, container_setup_ms=setup_ms, grant_ms=grant_ms,

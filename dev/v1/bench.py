@@ -1,6 +1,7 @@
 """Benchmark a native release on disposable loopback fleets. No live providers."""
 import argparse
 from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
 import math
@@ -50,16 +51,24 @@ def read_prices(path, *, chat_only=False, base=None):
     return prices
 
 
+def trial_cost(row, prices):
+    """Keep decimal prices through aggregation, including the two middle rows of an even sample."""
+    def charge(metric, price):
+        return Decimal(str(row[metric])) * Decimal(str(prices[price]))
+
+    tokens = sum(charge(f"{k}_tokens", f"{k}_1k") for k in TOKEN_KINDS if f"{k}_tokens" in row)
+    return charge("attempts", "attempt") + (charge("worker_ms", "worker_s") + tokens) / 1000
+
+
 def cost(row, prices):
-    tokens = sum(row.get(f"{k}_tokens", 0) * prices[f"{k}_1k"] for k in TOKEN_KINDS)
-    return row["attempts"] * prices["attempt"] + (row["worker_ms"] * prices["worker_s"] + tokens) / 1000
+    return float(trial_cost(row, prices))
 
 
 def totals(samples, prices):
     """Sum every validated trial, including tails. Warmups live outside samples."""
     rows = [row for group in samples.values() for row in group]
     ms = math.fsum(row["wall_ms"] for row in rows)
-    units = math.fsum(cost(row, prices) for row in rows)
+    units = float(sum(trial_cost(row, prices) for row in rows))
     verified = sum(row["verified"] for row in rows)
     return dict(trials=len(rows), verified=verified, attempts=sum(row["attempts"] for row in rows),
                 model_calls=sum(row["model_calls"] for row in rows),
@@ -72,10 +81,10 @@ def attempt_ms(prices):
     """Express the fixed price in worker milliseconds for matrix --roi."""
     if not prices["worker_s"]:
         raise ValueError("ROI scheduling needs a positive worker_s price")
-    value = prices["attempt"] / prices["worker_s"] * 1000
+    value = Decimal(str(prices["attempt"])) * 1000 / Decimal(str(prices["worker_s"]))
     if not 0 <= value <= 2**32 - 1:
         raise ValueError("attempt price outside the scheduler's range")
-    return math.floor(value + 0.5)
+    return int(value.to_integral_value(rounding=ROUND_HALF_UP))
 
 
 def ideal_matrix(label, scale, prices, tasks=8, slots=1):
@@ -95,6 +104,7 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
     expected = tasks if label in SUITES["matrix"] else EXPECTED[label]
     # Earlier paired reports predate the optional CPU work counters.
     measure_work = label == "chat" and any("work_mib" in r or "work_mib_per_s" in r for r in rows)
+    costs = []
     for row in rows:
         if (row["verified"] != expected or row["attempts"] != row["verified"]
                 or row["model_calls"] != (3 if label == "chat" else 0)):
@@ -116,24 +126,26 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
             raise ValueError("inconsistent provider usage")
         if label != "chat" and (row.get("total_tokens", 0) or any(row.get(f"{k}_tokens", 0) for k in TOKEN_KINDS)):
             raise ValueError("unexpected model tokens in a script-only workload")
-        if (any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in row.values())
-                or not row["wall_ms"]
-                or not 0 < cost(row, prices) < math.inf):
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in row.values()):
+            raise ValueError(f"{label} needs finite nonnegative metrics")
+        charge = trial_cost(row, prices)
+        if not row["wall_ms"] or not 0 < float(charge) < math.inf:
             raise ValueError(f"{label} needs finite metrics, positive time and positive cost")
+        costs.append(charge)
         if measure_work and (type(row.get("work_mib")) is not int or row["work_mib"] < expected
                              or not math.isclose(row.get("work_mib_per_s", 0), row["work_mib"] * 1000 / row["wall_ms"])):
             raise ValueError("inconsistent CPU work counters")
     times = sorted(r["wall_ms"] for r in rows)
-    costs = [cost(r, prices) for r in rows]
-    ms, units = median(times), median(costs)
+    ms, units = median(times), float(median(costs))
     result = dict(n=len(rows), median={k: median(r[k] for r in rows) for k in rows[0]},
                   min_ms=times[0], max_ms=times[-1],
                   p95_ms=times[math.ceil(len(times) * .95) - 1] if len(times) >= 20 else None,
-                  cost=units, max_cost=max(costs), within_budget=budget is None or max(costs) <= budget,
+                  cost=units, max_cost=float(max(costs)),
+                  within_budget=budget is None or max(costs) <= Decimal(str(budget)),
                   within_deadline=deadline is None or max(times) <= deadline,
                   verified_per_s=expected * 1000 / ms, verified_per_unit=expected / units)
     if measure_work:
-        result["work_mib_per_unit"] = median(r["work_mib"] / c for r, c in zip(rows, costs))
+        result["work_mib_per_unit"] = median(r["work_mib"] / float(c) for r, c in zip(rows, costs))
     if label in SUITES["matrix"]:
         floor, best_product = ideal_matrix(label, scale, prices, tasks, slots)
         if any(r["ideal_ms"] != floor for r in rows):
@@ -160,19 +172,22 @@ def roi_interval(rows, reference, prices):
     if min(len(rows), len(reference)) < 20:
         return None
     rng = Random(0)
-    current, baseline = ([(r["wall_ms"], cost(r, prices)) for r in group] for group in (rows, reference))
+    current, baseline = ([(r["wall_ms"], trial_cost(r, prices)) for r in group] for group in (rows, reference))
 
     def product(group):
         times, units = zip(*rng.choices(group, k=len(group)))
-        return median(times) * median(units)
+        return median(times) * float(median(units))
 
     scores = sorted(100 * math.sqrt(product(baseline) / product(current)) for _ in range(1000))
     return [scores[24], scores[974]]
 
 
 def compare(summary, reference, max_cost_ratio=None, min_speedup=None):
-    summary["speedup"] = summary["verified_per_s"] / reference["verified_per_s"]
-    summary["cost_ratio"] = summary["cost"] / reference["cost"]
+    # Equal verified work cancels out. Dividing two rounded rates can miss an inclusive limit.
+    summary.pop("roi", None)
+    summary["speedup"] = float(Decimal(str(reference["median"]["wall_ms"])) /
+                               Decimal(str(summary["median"]["wall_ms"])))
+    summary["cost_ratio"] = float(Decimal(str(summary["cost"])) / Decimal(str(reference["cost"])))
     if max_cost_ratio is not None and summary["cost_ratio"] > max_cost_ratio:
         summary["within_budget"] = False
     if min_speedup is not None and summary["speedup"] < min_speedup:

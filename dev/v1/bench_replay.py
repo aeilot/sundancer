@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 from statistics import geometric_mean, median
 
-from bench import SCHEMA, SUITES, compare, cost, read_prices, summarize, totals
+from bench import SCHEMA, SUITES, compare, read_prices, summarize, totals, trial_cost
 
 
 LIMITS = ("max_cost", "max_ms", "max_cost_ratio", "min_speedup")
@@ -73,7 +73,7 @@ def replay(report, overrides=None, **limits):
         def product(side, label):
             rows = side["samples"][label]
             subset = rows[:start] + rows[end:] if omit else rows[start:end]
-            return median(r["wall_ms"] for r in subset) * median(cost(r, prices) for r in subset)
+            return median(r["wall_ms"] for r in subset) * float(median(trial_cost(r, prices) for r in subset))
 
         return 100 * math.sqrt(geometric_mean(product(ref, k) / product(report, k) for k in cases))
 
