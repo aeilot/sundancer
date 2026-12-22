@@ -19,7 +19,7 @@ def daily(env, *args):
         env=dict(env, SUNDANCER_BIN=str(NATIVE)), timeout=40))
 
 
-def submit(env, plan):
+def submit(env, plan, expected="succeeded"):
     def pipeline(*args, data=None):
         return json.loads(native(env, "pipeline", *args, data=data))
 
@@ -33,11 +33,13 @@ def submit(env, plan):
         record = pipeline("status", plan["id"])
         if record["state"] in ("pending", "waiting", "running"):
             return None
-        assert record["state"] == "succeeded", record
+        assert record["state"] == expected, record
         return record
 
     record = until(done, "completed daily run", timeout=150)
     assert pipeline("start", "-", data=raw)["job"] == job, "reopen dispatched a new job"
+    if expected != "succeeded":
+        return
     for stage in record["stages"].values():
         attempt, = stage["attempts"]
         assert attempt["receipt"]["verified"] and attempt["receipt"]["exit_code"] == 0
@@ -100,15 +102,49 @@ def ci(root, container, worker=NATIVE):
         submit(env, plan)
         journal = root / "journal"
         for _ in range(2):
+            observed = daily(env, "observe", plan["id"], "--journal", journal)
+            assert observed["state"] == "succeeded" and observed["attempts"] == 2
+        unchecked = daily(env, "summary", journal)
+        assert unchecked["unverified_by_last_state"] == {"succeeded": 1} and not unchecked["verified"]
+        for _ in range(2):
             report = daily(env, "verify", plan["id"], "--journal", journal)
             assert report["attempts"] == report["workers"] == 2
         daily(env, "note", journal, "route")
         counts = daily(env, "summary", journal)
         assert counts["verified"] == {"ci": 1} and counts["interventions"] == {"route": 1}
+        assert counts["unlinked_interventions"] == 1 and counts["attempts_observed"] == 2
+        assert not counts["unverified_by_last_state"] and counts["observed_runs"] == 1
+        if not container and worker == NATIVE:
+            failed_check(root, env, controller, station, journal, system)
+        assert all((file.stat().st_mode & 0o777) == 0o600 for file in journal.iterdir())
         contents = "".join(file.read_text() for file in journal.iterdir())
-        assert not any(secret in contents for secret in (station, controller, share, snap, str(root)))
+        assert not any(secret in contents for secret in (station, controller, share, snap, plan["id"], "failing-ci", str(root)))
         print("PASS  Identical snapshot on two workers. One attempt each. Verified CI outputs and journal.",
               report["platforms"])
+
+
+def failed_check(root, env, controller, station, journal, system):
+    check = root / "intentionally-failing-test"
+    check.write_text("exit 7\n")
+    snap = json.loads(native(env, "snapshot", "create", "--file", f"ci.sh={EXAMPLES}/ci.sh",
+                             "--file", f"project/tests/check.sh={check}"))["id"]
+    native(env, "grant", "add", "--mission", "ci", "--id", "broken", "--peer", controller,
+           "--snapshot", snap, "--run", "ci.sh", "--interpreter", "/bin/sh", "--arg", "shell",
+           "--output", "ci.json", "--max-runs", "1", "--timeout", "30")
+    plan = daily(env, "ci", "failing-ci", snap, "--peer", station, "--suite", "shell",
+                 "--grant", "broken", "--peer-os", system)
+    plan["stages"] = plan["stages"][:1]
+    submit(env, plan, "failed")
+    for _ in range(2):
+        observed = daily(env, "observe", plan["id"], "--journal", journal)
+        assert observed["state"] == "failed" and observed["attempts"] == 1
+        daily(env, "note", journal, "other", "--run", plan["id"])
+    counts = daily(env, "summary", journal)
+    assert counts["unverified_by_last_state"] == {"failed": 1} and counts["verified"] == {"ci": 1}
+    assert counts["observed_runs"] == 2 and counts["attempts_observed"] == 3
+    assert counts["interventions"]["other"] == 2 and counts["runs_with_interventions"] == 1
+    assert len(list(journal.glob("daily-*.json"))) == 6
+    print("PASS  Failed work remains visible. Duplicate checks and separate interventions are distinguished.")
 
 
 def retrieval(root):

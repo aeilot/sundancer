@@ -8,12 +8,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
+import tempfile
 import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
 REASONS = ("connection", "route", "approval", "budget", "restart", "collection",
            "retry", "manual-resume", "other")
+STATES = ("pending", "waiting", "running", "skipped", "cancelled", "failed", "needs_review", "succeeded")
 JOBS = {"ci": ("ci.sh", "ci.json"), "retrieval": ("retrieval.py", "matches.json")}
 
 
@@ -48,10 +51,29 @@ def plan(options):
     return dict(id=options.id, mission=kind, parallelism=len(stages), stages=stages)
 
 
+def inspect(run):
+    value = pipeline("status", run)
+    kind = value["spec"]["mission"]
+    require(kind in JOBS and value["spec"]["id"] == run, "Unexpected run or mission")
+    require(value["state"] in STATES, "Unknown pipeline state")
+    # Match observations across restarts without putting a run or machine name in the journal.
+    identity = json.dumps([kind, run, value["created_ms"]]).encode()
+    event = dict(run_key=sha256(identity).hexdigest(), workload=kind, state=value["state"],
+                 attempts=sum(len(stage["attempts"]) for stage in value["stages"].values()),
+                 elapsed_ms=max(0, value["updated_ms"] - value["created_ms"]))
+    return value, event
+
+
+def observe(run, directory):
+    _, event = inspect(run)
+    key = sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
+    record(directory, key, event)
+    return event
+
+
 def verify(run):
-    record = pipeline("status", run)
-    kind = record["spec"]["mission"]
-    require(kind in JOBS and record["spec"]["id"] == run, "Unexpected run or mission")
+    record, event = inspect(run)
+    kind = event["workload"]
     require(record["state"] == "succeeded", "Run has not succeeded. Inspect pipeline status first.")
     runner, name = JOBS[kind]
     digest = sha256((HERE / runner).read_bytes()).hexdigest()
@@ -98,41 +120,72 @@ def verify(run):
         attempts.append(attempt["id"])
     require(len(snapshots) == 1 and len(set(attempts)) == len(devices) == len(expected),
             "Expected distinct attempts and workers with identical inputs")
-    token = sha256(json.dumps(sorted(attempts)).encode()).hexdigest()
-    return token, dict(verified=kind, attempts=len(attempts), workers=len(devices), platforms=sorted(platforms))
+    token = sha256(json.dumps([event["run_key"], sorted(attempts)]).encode()).hexdigest()
+    return token, dict(event, verified=kind, workers=len(devices), platforms=sorted(platforms))
+
+
+def entry(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        metadata = os.fstat(source.fileno())
+        require(stat.S_ISREG(metadata.st_mode) and metadata.st_size < 4096, "Invalid journal entry")
+        event = json.loads(source.read(4096))
+        require(isinstance(event, dict) and isinstance(event.get("day"), str), "Invalid journal entry")
+        return event
 
 
 def record(directory, token, event):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(directory.is_dir() and not directory.is_symlink(), "Expected a private journal directory")
     target = directory / ("daily-" + token + ".json")
-    try:
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        require(target.is_file() and not target.is_symlink(), "Invalid journal entry")
-        previous = json.loads(target.read_text())
-        require(all(previous.get(k) == v for k, v in event.items()), "Conflicting journal entry")
-        return
-    with os.fdopen(fd, "w") as out:
+    # Publish only a complete record. Concurrent writers cannot replace one another.
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory) as out:
         json.dump(dict(day=datetime.now(timezone.utc).date().isoformat(), **event), out)
         out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+        try:
+            os.link(out.name, target)
+        except FileExistsError:
+            previous = entry(target)
+            require(all(previous.get(k) == v for k, v in event.items()), "Conflicting journal entry")
 
 
 def summary(directory):
     days, runs, fixes = set(), Counter(), Counter()
-    require(directory.is_dir(), "No journal directory")
+    observed, checked, affected = {}, set(), set()
+    unlinked = 0
+    require(directory.is_dir() and not directory.is_symlink(), "No journal directory")
     for path in directory.glob("daily-*.json"):
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size < 4096,
-                "Invalid journal entry")
-        event = json.loads(path.read_text())
+        event = entry(path)
         days.add(event["day"])
-        if event.get("verified") in JOBS:
-            runs[event["verified"]] += 1
-        elif event.get("intervention") in REASONS:
-            fixes[event["intervention"]] += 1
-        else:
-            raise ValueError("Unknown journal event")
-    return dict(days_with_records=len(days), verified=runs, interventions=fixes)
+        reason = event.get("intervention")
+        if reason is not None:
+            require(reason in REASONS, "Unknown intervention")
+            fixes[reason] += 1
+            if "run_key" not in event:
+                unlinked += 1
+                continue
+        key = event["run_key"]
+        require(re.fullmatch("[0-9a-f]{64}", key) and event["state"] in STATES
+                and event["workload"] in JOBS and type(event["elapsed_ms"]) is int
+                and type(event["attempts"]) is int and min(event["elapsed_ms"], event["attempts"]) >= 0,
+                "Invalid run observation")
+        if reason is not None:
+            affected.add(key)
+        if "verified" in event:
+            require(event["verified"] == event["workload"] and event["state"] == "succeeded",
+                    "Invalid verification")
+            if key not in checked:
+                runs[event["workload"]] += 1
+                checked.add(key)
+        # Observing a success alone is never sufficient to mark its files verified.
+        rank = (event["elapsed_ms"], STATES.index(event["state"]), event["attempts"])
+        if key not in observed or rank > observed[key][0]:
+            observed[key] = (rank, event)
+    unverified = Counter(value["state"] for key, (_, value) in observed.items() if key not in checked)
+    return dict(days_with_records=len(days), observed_runs=len(observed), verified=runs,
+                unverified_by_last_state=unverified, attempts_observed=sum(v["attempts"] for _, v in observed.values()),
+                interventions=fixes, runs_with_interventions=len(affected), unlinked_interventions=unlinked)
 
 
 def main():
@@ -153,9 +206,13 @@ def main():
     check = commands.add_parser("verify", help="Check an existing run and optionally record it once")
     check.add_argument("id")
     check.add_argument("--journal", type=Path)
+    status = commands.add_parser("observe", help="Record the current state without verifying or starting work")
+    status.add_argument("id")
+    status.add_argument("--journal", type=Path, required=True)
     note = commands.add_parser("note", help="Count a manual intervention")
     note.add_argument("journal", type=Path)
     note.add_argument("reason", choices=REASONS)
+    note.add_argument("--run", help="Link the intervention to an existing daily pipeline")
     commands.add_parser("summary", help="Count observed days, runs and interventions").add_argument("journal", type=Path)
     opts = parser.parse_args()
     if opts.command in JOBS:
@@ -164,8 +221,11 @@ def main():
         token, result = verify(opts.id)
         if opts.journal:
             record(opts.journal, token, result)
+    elif opts.command == "observe":
+        result = observe(opts.id, opts.journal)
     elif opts.command == "note":
-        result = dict(intervention=opts.reason)
+        result = inspect(opts.run)[1] if opts.run else {}
+        result["intervention"] = opts.reason
         record(opts.journal, secrets.token_hex(16), result)
     else:
         result = summary(opts.journal)
