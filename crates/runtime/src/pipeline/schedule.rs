@@ -361,39 +361,65 @@ fn score_load(c: &mut Candidate, node: &Value, reserved: usize) {
 mod rounds;
 
 pub(super) fn ordered(spec: &Spec) -> Vec<&Stage> {
-    let mut order = labels(spec);
-    rounds::improve(&mut order, spec.parallelism);
+    if spec.stages.iter().all(|s| s.needs.is_empty()) {
+        return spec.stages.iter().collect();
+    }
+    let (mut order, parents) = labels(spec);
+    rounds::improve(&mut order, spec.parallelism, parents);
     order
 }
 
-/// Label the graph from its sinks back to its roots. Each bit represents
-/// a labelled successor (at most 32 stages). The most urgent successor
-/// breaks a tie first, then the next most urgent, and so on. Taking sinks
-/// in reverse input order preserves declaration order on exact ties.
-fn labels(spec: &Spec) -> Vec<&Stage> {
-    let mut children = BTreeMap::<_, (usize, u32)>::new();
-    for stage in &spec.stages {
+fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        Some(i)
+    })
+}
+
+/// Label sinks first, breaking exact ties in reverse declaration order.
+/// Resolve every dependency by name once. The search and the labels share
+/// the same graph, with bits renumbered into the final topological order.
+fn labels(spec: &Spec) -> (Vec<&Stage>, [u32; MAX_STAGES]) {
+    let n = spec.stages.len();
+    let mut inputs = [0u32; MAX_STAGES];
+    let mut unlabelled = [0u32; MAX_STAGES];
+    for (i, stage) in spec.stages.iter().enumerate() {
         for dep in &stage.needs {
-            children.entry(dep).or_default().0 += 1;
+            let parent = spec.stages.iter().position(|s| s.id == *dep).unwrap();
+            inputs[i] |= 1 << parent;
+            unlabelled[parent] |= 1 << i;
         }
     }
-    let mut pending: Vec<_> = spec.stages.iter().rev().collect();
-    let mut order = Vec::with_capacity(pending.len());
-    while !pending.is_empty() {
-        // A validated DAG always has a stage with zero unlabelled children.
-        let i = (0..pending.len())
-            .min_by_key(|&i| children.get(&pending[i].id).copied().unwrap_or_default())
+    let mut sinks = (0..n)
+        .filter(|&i| unlabelled[i] == 0)
+        .fold(0u32, |m, i| m | (1 << i));
+    let mut labels = [0u32; MAX_STAGES];
+    let mut parents = [0u32; MAX_STAGES];
+    let mut order = Vec::with_capacity(n);
+    for pos in (0..n).rev() {
+        let i = bits(sinks)
+            .min_by_key(|&i| (labels[i], std::cmp::Reverse(i)))
             .unwrap();
-        let stage = pending.remove(i);
-        for dep in &stage.needs {
-            let (unlabelled, labels) = children.get_mut(dep).unwrap();
-            *unlabelled -= 1;
-            *labels |= 1 << order.len();
+        sinks ^= 1 << i;
+        // Bit k denotes the kth stage chosen from the end.
+        for child in bits(labels[i]) {
+            parents[n - 1 - child] |= 1 << pos;
         }
-        order.push(stage);
+        for parent in bits(inputs[i]) {
+            labels[parent] |= 1 << order.len();
+            unlabelled[parent] &= !(1 << i);
+            if unlabelled[parent] == 0 {
+                sinks |= 1 << parent;
+            }
+        }
+        order.push(&spec.stages[i]);
     }
     order.reverse();
-    order
+    (order, parents)
 }
 
 /// First take the best free grant. Only when a stage would otherwise be

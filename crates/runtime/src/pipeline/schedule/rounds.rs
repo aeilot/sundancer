@@ -4,7 +4,7 @@
 use super::{MAX_STAGES, Stage};
 
 struct Search {
-    parents: Vec<u32>,
+    parents: [u32; MAX_STAGES],
     descendants: [u32; MAX_STAGES],
     // critical[h] includes every stage needing at least h waves from
     // its start until all of its descendants have finished.
@@ -17,8 +17,8 @@ struct Search {
 impl Search {
     fn ready(&self, pending: u32, limit: usize) -> u32 {
         let mut batch = 0u32;
-        for (i, parents) in self.parents.iter().enumerate() {
-            if pending & (1 << i) != 0 && pending & parents == 0 {
+        for i in super::bits(pending) {
+            if pending & self.parents[i] == 0 {
                 batch |= 1 << i;
                 if batch.count_ones() as usize == limit {
                     break;
@@ -117,13 +117,13 @@ impl Search {
     }
 }
 
-pub(super) fn improve(order: &mut [&Stage], width: usize) {
+pub(super) fn improve(order: &mut [&Stage], width: usize, parents: [u32; MAX_STAGES]) {
     let n = order.len();
     if width <= 1 || width >= n {
         return;
     }
     let mut search = Search {
-        parents: vec![0; n],
+        parents,
         descendants: [0; MAX_STAGES],
         critical: [0; MAX_STAGES + 1],
         width,
@@ -132,7 +132,7 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
     };
     // The sink labels already form a topological order.
     let mut lower = n.div_ceil(width);
-    for (i, stage) in order.iter().enumerate().rev() {
+    for i in (0..n).rev() {
         // If k descendants each need h waves from their own start,
         // the last of them starts at least ceil(k / width) waves after
         // this stage. Count shared descendants only once at each depth.
@@ -148,9 +148,7 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         for mask in &mut search.critical[1..=span] {
             *mask |= 1 << i;
         }
-        for parent in &stage.needs {
-            let j = order[..i].iter().position(|s| s.id == *parent).unwrap();
-            search.parents[i] |= 1 << j;
+        for j in super::bits(search.parents[i]) {
             search.descendants[j] |= search.descendants[i] | (1 << i);
         }
     }

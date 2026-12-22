@@ -441,7 +441,34 @@ fn unit_schedule(needs: &[u32], declared: &[usize], parallelism: usize) -> (usiz
             .collect();
         rounds(needs, &indices, spec.parallelism)
     };
-    (run(labels(&spec)), run(ordered(&spec)))
+    (run(labels(&spec).0), run(ordered(&spec)))
+}
+
+#[test]
+fn parent_masks_preserve_named_dependencies_at_the_stage_limit() {
+    let mut needs = [0u32; MAX_STAGES];
+    needs[12] = 0b111;
+    needs[18] = (1 << 12) | 1;
+    needs[31] = (1 << 18) | (1 << 15);
+    let declared: Vec<_> = (0..MAX_STAGES).rev().collect();
+    let spec = unit_spec(&needs, &declared, 4);
+    let (stages, parents) = labels(&spec);
+    for (i, stage) in stages.iter().enumerate() {
+        let recovered: BTreeSet<_> = bits(parents[i])
+            .map(|j| {
+                assert!(j < i);
+                &stages[j].id
+            })
+            .collect();
+        assert_eq!(recovered, stage.needs.iter().collect());
+    }
+    let independent = unit_spec(&[0; MAX_STAGES], &declared, 4);
+    assert!(
+        ordered(&independent)
+            .iter()
+            .zip(&independent.stages)
+            .all(|(a, b)| a.id == b.id)
+    );
 }
 
 fn three_slot_schedule(needs: &[u32; 12]) -> (usize, usize, usize) {
