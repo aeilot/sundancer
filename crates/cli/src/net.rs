@@ -252,6 +252,9 @@ pub enum WorkflowCmd {
         /// Preload an independent queue on each worker.
         #[arg(long)]
         offline: bool,
+        /// Minimize predicted time × cost. Optional fixed attempt price in worker ms.
+        #[arg(long = "roi", value_name = "ATTEMPT_MS", num_args = 0..=1, default_missing_value = "10", require_equals = true)]
+        roi_attempt_ms: Option<u32>,
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
         priority: i64,
         #[arg(long)]
@@ -449,6 +452,9 @@ pub struct MatrixArgs {
     /// Preload the complete run. Workers enforce their share of concurrency.
     #[arg(long)]
     offline: bool,
+    /// Minimize predicted time × cost. Optional fixed attempt price in worker ms.
+    #[arg(long = "roi", value_name = "ATTEMPT_MS", num_args = 0..=1, default_missing_value = "10", require_equals = true)]
+    roi_attempt_ms: Option<u32>,
     /// Priority of submitted attempts on the workers.
     #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
     priority: i64,
@@ -482,6 +488,7 @@ impl MatrixArgs {
             concurrency,
             per_device,
             offline,
+            roi_attempt_ms,
             priority,
             into,
             no_mdns,
@@ -508,6 +515,7 @@ impl MatrixArgs {
                 routes: routes.into_iter().collect(),
                 per_device,
                 offline,
+                roi_attempt_ms,
                 no_mdns,
                 into,
                 poll: Duration::from_millis(250),
@@ -1018,6 +1026,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     concurrency,
                     per_device,
                     offline,
+                    roi_attempt_ms,
                     priority,
                     no_mdns,
                 } => {
@@ -1035,6 +1044,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                         routes: routes.into_iter().collect(),
                         per_device,
                         offline,
+                        roi_attempt_ms,
                         no_mdns,
                         into,
                         poll: Duration::from_millis(250),

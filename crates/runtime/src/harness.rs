@@ -13,12 +13,15 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use sundancer_beacon::{Device, Dial, now_ms};
 use sundancer_ignition::Store;
 
 pub const INLINE_LIMIT: u64 = 128 * 1024;
 pub const PAGE_SIZE: usize = 50;
+
+mod connections;
+pub use connections::Connections;
 
 // Matrix attempt IDs end in -aN. Keep this mapping stable across restarts
 // and expose it in receipts so lower-level CLI tools can inspect the same job.
@@ -97,7 +100,8 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
 pub struct Harness<'a> {
     controller: &'a Device,
     device: String,
-    pub(crate) worker: Worker,
+    pub(crate) worker: Arc<Worker>,
+    reuse: Option<connections::Return<'a>>,
 }
 
 impl<'a> Harness<'a> {
@@ -109,7 +113,8 @@ impl<'a> Harness<'a> {
         Ok(Self {
             controller: dev,
             device: device.to_owned(),
-            worker: Worker::dial(dev, device, dial).await?,
+            worker: Arc::new(Worker::dial(dev, device, dial).await?),
+            reuse: None,
         })
     }
 

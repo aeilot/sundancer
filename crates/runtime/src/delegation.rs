@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior::Immediate, pa
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 use sundancer_beacon::{Device, now_ms};
 use sundancer_pilot::{
     Adapter, Observation, Outcome, Status, Turn,
@@ -334,7 +334,57 @@ fn lookup(db: &Connection, dev: &Device, peer: &str, id: &str) -> Result<Value> 
     Ok(json!({"id":id,"state":if now_ms()>deadline {"unknown"}else{"pending"}}))
 }
 
-pub(crate) fn handle(dev: &Device, peer: &str, method: &str, value: Value) -> Result<Value> {
+/// Long-poll an existing decision. The caller always retrieves and checks
+/// the actual receipt separately, even after a successful notification.
+pub(super) async fn wait(ctx: Arc<crate::Context>, peer: String, value: Value) -> Result<Value> {
+    let Lookup { id } = params(value)?;
+    let mut exits = ctx.exits.subscribe();
+    let check = || {
+        let ctx = ctx.clone();
+        let peer = peer.clone();
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            let db = Ledger::open(ctx.dev.home())?;
+            Ok::<_, anyhow::Error>(lookup(&db.db, &ctx.dev, &peer, &id)?["state"] != "pending")
+        })
+    };
+    let mut ready = check().await??;
+    if !ready {
+        let key = format!("pilot:{id}");
+        let _ = tokio::time::timeout(
+            Duration::from_secs(4),
+            crate::events::wait_exit(&mut exits, &key),
+        )
+        .await;
+        ready = check().await??;
+    }
+    Ok(json!({"id":id, "ready":ready}))
+}
+
+/// Only use this on a confirmed pending ID. Older workers refuse the
+/// extension, and the caller falls back to polling pilot.result.
+pub(crate) async fn wait_ready(worker: &crate::client::Worker, id: &str) -> Result<()> {
+    loop {
+        let start = tokio::time::Instant::now();
+        let answer = worker.call("pilot.wait", json!({"id":id})).await?;
+        ensure!(
+            answer["id"] == id && answer["ready"].is_boolean(),
+            "invalid pilot notification"
+        );
+        if answer["ready"] == true {
+            return Ok(());
+        }
+        tokio::time::sleep_until(start + Duration::from_millis(100)).await;
+    }
+}
+
+pub(super) fn handle(
+    ctx: &crate::Context,
+    peer: &str,
+    method: &str,
+    value: Value,
+) -> Result<Value> {
+    let dev = &ctx.dev;
     let mut ledger = Ledger::open(dev.home())?;
     match method {
         "pilot.offer" => {
@@ -417,10 +467,13 @@ pub(crate) fn handle(dev: &Device, peer: &str, method: &str, value: Value) -> Re
             let id = req.id.clone();
             let device = dev.clone();
             let who = peer.to_owned();
+            let done = ctx.exits.clone();
+            let key = format!("pilot:{id}");
             tokio::spawn(async move {
                 if let Err(err) = execute(&device, &who, adapter, req).await {
                     eprintln!("could not finish delegated analysis: {err:#}");
                 }
+                let _ = done.send(key.into());
             });
             Ok(json!({"id":id,"state":"pending"}))
         }

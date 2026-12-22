@@ -12,7 +12,16 @@ python3 -B dev/v1/bench.py --binary target/sundancer-reference --repeats 20 --ou
 python3 -B dev/v1/bench.py --baseline target/reference.json --repeats 20 --out target/current.json
 ```
 
-只测当前版本时省略 `--baseline`，仍可查看每秒产出、每单位成本产出和全部原始样本。用 `--suite system`、`--suite chat`、`--suite pipeline` 或 `--suite matrix` 缩小范围。每个场景先预热一次，再按 `--repeats` 计数。默认测 5 次，至少 20 次才给出按样本顺序统计的 P95。两个流水线场景和三个矩阵场景分别交替执行，减少固定顺序的影响。
+同一台机器负载有波动时，推荐在一次命令里交替运行两版。以下命令每版每个场景计分 20 次，每 5 次为一组。两版先后次序按组交换，各组重新创建集群并预热一次。`reference` 内嵌基线原始数据，各组的预热样本和执行顺序记录在 `blocks`。
+
+```sh
+python3 -B dev/v1/bench.py --reference-binary target/sundancer-reference --repeats 20 --block-size 5 --out target/paired.json
+python3 -B dev/v1/bench.py --suite matrix --optimize-roi --reference-binary target/release/sundancer --matrix-scale 10 --repeats 5 --out target/roi.json
+```
+
+第二条命令用相同二进制对照速度优先和 [ROI 优先](scheduler.md#按成本和速度选择分配)。`--optimize-roi` 只改变新版的共享矩阵策略，使用 `--prices` 或默认价格折算出固定费用对应的 Worker 毫秒数，四舍五入到整数。基线和本机单设备负载都保留默认策略。算分仍使用完整单价。
+
+只测当前版本时省略 `--baseline`，仍可查看每秒产出、每单位成本产出和全部原始样本。用 `--suite system`、`--suite chat`、`--suite pipeline` 或 `--suite matrix` 缩小范围。每个场景的第一轮记在 `warmup` 中，不计分，随后按 `--repeats` 计数。默认测 5 次，至少 20 次才给出按样本顺序统计的 P95。两个流水线场景和三个矩阵场景分别交替执行，减少固定顺序的影响。
 
 | 场景 | 计时范围 | 每次要求的有效产出 |
 | --- | --- | --- |
@@ -21,7 +30,11 @@ python3 -B dev/v1/bench.py --baseline target/reference.json --repeats 20 --out t
 | 流水线 | 从控制器创建记录到最后一次状态更新，两槽并发，四个独立任务和一条四阶段链，交换声明顺序 | 八份脚本摘要和文件摘要正确的收据，满足依赖顺序 |
 | 矩阵 | 从启动 CLI 到生成并复核报告，包含连接、分派、执行、文件传输和落盘 | 八个不同参数对应的八份正确文件，无漏样、重复或重试 |
 
+用 `--suite remote` 单独测跨设备流水线。它使用同样的两种声明顺序，八个阶段全部交给第二个回环进程，同时检查目标身份和两边模型调用次数。单列这两项可以观察重复建连的影响，默认七项综合分的权重保持不变。
+
 矩阵脚本通过环境变量控制每台设备的休眠时间。本机模式为两个 25 ms 槽位，双机模式为 100 ms 和 400 ms 各一个槽位。在线和离线模式共享同一组临时设备，离线控制器能看到预热与先前实测的已核验收据。首次没有可比记录时按队列长度分配。详见[离线分配规则](scheduler.md#预先分派和离线执行)。
+
+用 `--matrix-tasks 64 --matrix-slots 4` 可测 64 个不同参数、共 8 个槽位的压力场景。`--matrix-tasks` 支持 2 到 1024，`--matrix-slots` 支持每台 1 到 128 个槽位。本机模式将两个设备的槽位数相加。每份结果都要单独验证。较大的数值可能消耗大量进程和磁盘资源，先从少量槽位开始测试。
 
 ## ROI 指数
 
@@ -60,13 +73,18 @@ python3 -B dev/v1/test_bench.py
 python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out target/long.json
 ```
 
-前三组检查分别调用实际的调度函数和独立枚举的参照算法。差异会让测试失败。
+Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差异会让测试失败。
 
 | 检查 | 固定假设 | 参照目标 |
 | --- | --- | --- |
 | [授权分配](../crates/runtime/src/pipeline/schedule/bench.rs) | 四个就绪阶段，四台设备，每台剩一次授权，候选集合非空，共 50,625 种 | 最大可分派阶段数 |
-| [依赖图](../crates/runtime/src/pipeline/schedule/bench.rs) | 六个等时阶段，固定拓扑编号下的 32,768 个边集合，两个槽位，授权充足 | 最少完工轮数 |
-| [离线队列](../crates/runtime/src/matrix/placement.rs) | 两台设备，单位耗时和授权次数各取 1 到 8，每端槽位取 1 到 4，枚举全部可行任务数，共 147,456 种 | 先使预计完工时间最短，再使总执行时间最少 |
+| [单槽分派](../crates/runtime/src/pipeline/schedule/bench.rs) | 四个就绪阶段，三台设备，每台剩一到三次授权，候选集合非空，共 64,827 种 | 首次分派后仍可达到原有最大可分派数 |
+| [依赖图](../crates/runtime/src/pipeline/schedule/bench.rs) | 六个等时阶段，固定拓扑编号下的 32,768 个边集合，各测二、三、四个槽位，授权充足 | 最少完工轮数 |
+| [十二阶段依赖图](../crates/runtime/src/pipeline/schedule/rounds.rs) | 固定种子生成 6,000 张不同密度的图，三个槽位，授权充足 | 与独立的最少轮数计算比较。若搜索预算耗尽，实际调度会沿用原优先级 |
+| [单根依赖](../crates/runtime/src/pipeline/schedule/bench.rs) | 唯一就绪的首阶段可选三份授权，其余三阶段的目标集合非空，三份授权各剩一到三次，共 9,261 种 | 首阶段的选择保留最大可分配数 |
+| [共享队列](../crates/runtime/src/matrix/placement.rs) | 两台设备，单位耗时和授权次数各取 1 到 8，每端槽位取 1 到 4，枚举全部可行任务数，共 147,456 种 | 先使预计完工时间最短，再使总执行时间最少 |
+| [ROI 优先](../crates/runtime/src/matrix/placement.rs) | 同一组分配，固定费用另取 0、1、10 个时间单位，共 442,368 种 | 最小化时间和成本的乘积，同分时使完工时间最短 |
+| [三台部分占用设备](../crates/runtime/src/matrix/placement/oracle.rs) | 单位耗时 1 到 4，已分派数和剩余授权分别取 0 到 2，每端 1 到 3 个槽位。419,904 种可行输入各测速度优先和三种固定费用 | 枚举每种分配，检查已分派任务保留、授权上限及四个目标，共 1,679,616 次 |
 
 调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
 
@@ -74,5 +92,13 @@ python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out ta
 
 - `ideal_throughput_fraction` 等于理想最短用时除以实测用时中位数。
 - `ideal_roi_fraction` 等于理想模型中最小的 `T × C` 除以实测的 `T × C` 后开平方。默认单价下八个任务全交给快机的乘积最小，但比最快分配多用 100 ms。两个上界对应的分配可能不同。
+- `measured_floor_ms` 固定本次实际分配和脚本耗时，取最长单个任务耗时、各设备总执行时间除以各自槽位数的最大值。`service_fraction` 为它除以本次实测时间。这个指标可以帮助区分脚本耗时和调度间隙。分配不均或脚本运行变慢时，它也可能变高，应与吞吐量和成本一起看。
 
 这些上界仅适用于上述限定模型。实际工作节点还会执行授权复核、资源池限流和故障恢复。调度策略不会为追求基准分数绕过这些检查。
+
+## 设计依据与取舍
+
+- [Sparrow，SOSP 2013](https://cs.stanford.edu/~matei/papers/2013/sosp_sparrow.pdf#page=5) 讨论了推迟分配对排队误差的改善，以及等待新分派时槽位空闲的代价。这里测试在线补位和离线预分派。在线模式只调整尚未分派的任务，不会把同一份工作发给多台机器争抢。
+- [Drizzle，SOSP 2017](https://people.eecs.berkeley.edu/~alig/papers/drizzle.pdf#page=2) 将多批处理合并调度，用预分派摊薄协调开销。这里保留逐任务的授权、身份、结果和重试边界，单独测量合并提交和并行启动各自的收益。
+- [Firmament，OSDI 2016](https://www.usenix.org/conference/osdi16/technical-sessions/presentation/gog) 用最小费用最大流求解大规模放置问题。Sundancer 的流水线上限为 32 个阶段，用增广路径处理有限授权的匹配，用独立枚举检查能分派多少阶段。这个检查不涉及全局最小费用。
+- [Gavel，OSDI 2020](https://www.usenix.org/conference/osdi20/presentation/narayanan-deepak) 用有效吞吐量描述不同加速器对工作负载的影响，并分轮落实资源分配。本基准用相同程序和输入的历史收据估计每台设备的耗时，单独列出单位时间和单位费用的有效产出。没有可比收据时不外推速度。

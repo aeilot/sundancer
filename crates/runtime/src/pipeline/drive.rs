@@ -8,7 +8,13 @@ use tokio::time::sleep;
 
 /// Return the set of newly assigned stages. Nothing has been sent to a
 /// worker yet. The caller checkpoints all assignments before dispatch.
-async fn place(dev: &Device, p: &mut Pipeline, stop: bool) -> BTreeSet<String> {
+async fn place(
+    dev: &Device,
+    p: &mut Pipeline,
+    order: &[usize],
+    stop: bool,
+    connections: &crate::harness::Connections<'_>,
+) -> BTreeSet<String> {
     let mut fresh = BTreeSet::new();
     let mut slots = p.spec.parallelism;
     let mut reservations = BTreeMap::new();
@@ -18,19 +24,15 @@ async fn place(dev: &Device, p: &mut Pipeline, stop: bool) -> BTreeSet<String> {
         *reservations.entry(target.device.clone()).or_default() += 1;
         slots = slots.saturating_sub(1);
     }
-    let ordered = if stop || slots == 0 {
-        Vec::new()
-    } else {
-        schedule::ordered(&p.spec)
-    };
-    let ready = ordered.into_iter().filter(|s| {
+    let candidates = if stop || slots == 0 { &[] } else { order };
+    let ready = candidates.iter().map(|&i| &p.spec.stages[i]).filter(|s| {
         matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
             && s.needs
                 .iter()
                 .all(|id| p.stages[id].state == Phase::Succeeded)
     });
-    let snapshot = schedule::observe(dev, &p.spec.mission, ready.clone()).await;
-    let plans = ready
+    let snapshot = schedule::observe(dev, &p.spec.mission, ready.clone(), connections).await;
+    let plans: Vec<_> = ready
         .map(|stage| {
             let choices = schedule::rank(
                 dev,
@@ -42,7 +44,20 @@ async fn place(dev: &Device, p: &mut Pipeline, stop: bool) -> BTreeSet<String> {
             (stage.id.as_str(), choices)
         })
         .collect();
-    let mut assigned = schedule::assign(&snapshot, plans, reservations, slots);
+    let future = schedule::later(
+        dev,
+        &snapshot,
+        &p.spec.mission,
+        &plans,
+        p.spec.stages.iter().filter(|s| {
+            matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
+                && s.needs.iter().all(|id| {
+                    let state = p.stages[id].state;
+                    !state.terminal() || state == Phase::Succeeded
+                })
+        }),
+    );
+    let mut assigned = schedule::assign(&snapshot, plans, future, reservations, slots);
     for stage in &p.spec.stages {
         if !matches!(p.stages[&stage.id].state, Phase::Pending | Phase::Waiting) {
             continue;
@@ -126,8 +141,15 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
     let db = Pipelines::open(dev.home())?;
     let _lease = db.controller(id)?;
     let mut p = db.get(id)?;
+    // Dependencies stay fixed. Reuse only their priority between passes,
+    // never the set of ready stages or the worker observations.
+    let order: Vec<_> = schedule::ordered(&p.spec)
+        .into_iter()
+        .map(|s| p.spec.stages.iter().position(|t| t.id == s.id).unwrap())
+        .collect();
     let wake = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut watches = BTreeMap::<String, crate::events::Watch>::new();
+    let connections = crate::harness::Connections::new(dev, MAX_CANDIDATES);
     let mut pause = Duration::from_millis(200);
     while !p.state.terminal() {
         let before = serde_json::to_vec(&p.stages)?;
@@ -154,7 +176,7 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
                 }
             }
         });
-        let fresh = place(dev, &mut p, cancelling).await;
+        let fresh = place(dev, &mut p, &order, cancelling, &connections).await;
         if !fresh.is_empty() {
             db.checkpoint(&mut p)?;
         }
@@ -167,6 +189,7 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
                     let mut a = p.stages[&s.id].attempts.last().unwrap().clone();
                     let dispatch = Dispatch {
                         dev,
+                        connections: &connections,
                         db: &db,
                         pipeline: &p,
                         stage: s,
@@ -213,5 +236,6 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
             }
         }
     }
+    connections.close().await;
     Ok(p)
 }

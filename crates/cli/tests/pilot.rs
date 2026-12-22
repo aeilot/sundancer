@@ -346,6 +346,7 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
             "again",
             "--grant",
             "renewed",
+            "--roi",
             "--repeats",
             "2",
             "--into",
@@ -356,6 +357,8 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
         ],
     );
     assert_eq!(rerun["summary"]["valid"], 6, "{rerun}");
+    let runs = sundancer_runtime::matrix::Runs::open(&ctl.home).unwrap();
+    assert_eq!(runs.settings("again").unwrap().roi_attempt_ms, Some(10));
     assert_eq!(rerun["version"], 1);
     let shown = agents.json(&ctl.home, &["workflow", "show", "squares"]);
     assert_eq!(shown["spec"]["repeats"], 1);
@@ -409,7 +412,7 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     let via = json!({ arch.id.clone(): arch.addr.clone() });
     let mcp_into = root.join("mcp");
     let start = json!({"name":"start_workflow","arguments":{"name":"squares","run":"via-mcp",
-        "into":mcp_into.to_str().unwrap(),"routes":via,"offline":true,"per_device":1}});
+        "into":mcp_into.to_str().unwrap(),"routes":via,"offline":true,"per_device":1,"roi_attempt_ms":0}});
     let mut invalid = start.clone();
     invalid["arguments"]["retest"] = json!({"top":1,"repeats":2});
     let rejected = rpc(5, "tools/call", invalid);
@@ -418,6 +421,16 @@ fn saved_script_workflows_rerun_without_inference_also_from_an_mcp_session() {
     assert!(!mcp_into.exists());
     let started = rpc(3, "tools/call", start.clone());
     assert_eq!(started["isError"], false, "{started}");
+    assert_eq!(runs.settings("via-mcp").unwrap().roi_attempt_ms, Some(0));
+    let mut repriced = start.clone();
+    repriced["arguments"]["roi_attempt_ms"] = json!(10);
+    let refused = rpc(6, "tools/call", repriced);
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("cannot change the ROI objective")
+    );
     // Asking again starts nothing new.
     let twice = rpc(4, "tools/call", start);
     assert_eq!(

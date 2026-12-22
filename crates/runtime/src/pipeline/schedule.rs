@@ -5,7 +5,7 @@ use crate::{client::Worker, delegation::Offer, plan::ProgramInfo};
 use futures_util::{StreamExt, stream};
 use serde_json::json;
 use std::{fmt::Write as _, time::Duration};
-use sundancer_beacon::{Dial, wire::Failure};
+use sundancer_beacon::wire::Failure;
 use sundancer_pilot::{
     Window,
     quota::{Availability, Quota},
@@ -187,6 +187,7 @@ pub(super) async fn observe<'a>(
     dev: &Device,
     mission: &str,
     stages: impl Iterator<Item = &'a Stage>,
+    connections: &crate::harness::Connections<'_>,
 ) -> Snapshot {
     let mut wanted = BTreeMap::<_, BTreeSet<_>>::new();
     for stage in stages {
@@ -199,7 +200,8 @@ pub(super) async fn observe<'a>(
     }
     let probes = stream::iter(wanted.into_iter().map(|(device, grants)| async move {
         let query = async {
-            let worker = Worker::dial(dev, &device, Dial::default()).await?;
+            let h = connections.open(&device, None).await?;
+            let worker = &h.worker;
             let capabilities = worker.call("node.capabilities", json!({})).await?;
             ensure!(capabilities["endpoint"] == device, "wrong device");
             let mut node = Node {
@@ -207,7 +209,7 @@ pub(super) async fn observe<'a>(
                 grants: BTreeMap::new(),
             };
             for key in grants {
-                let mut value = lookup(&worker, mission, &key.0, key.1.as_deref()).await;
+                let mut value = lookup(worker, mission, &key.0, key.1.as_deref()).await;
                 // Merge fresh counters before ranking any device. An exhausted
                 // subscription on one peer must affect all peers sharing it.
                 if let (Some(agent), Lookup::Analyst(offer)) = (&key.1, &value)
@@ -221,7 +223,7 @@ pub(super) async fn observe<'a>(
                 }
                 node.grants.insert(key, value);
             }
-            worker.close().await;
+            h.release();
             Ok::<_, anyhow::Error>(node)
         };
         let result = tokio::time::timeout(Duration::from_secs(12), query).await;
@@ -337,11 +339,19 @@ fn score_load(c: &mut Candidate, node: &Value, reserved: usize) {
     c.reason = reason;
 }
 
+mod rounds;
+
+pub(super) fn ordered(spec: &Spec) -> Vec<&Stage> {
+    let mut order = labels(spec);
+    rounds::improve(&mut order, spec.parallelism);
+    order
+}
+
 /// Label the graph from its sinks back to its roots. Each bit represents
 /// a labelled successor (at most 32 stages). The most urgent successor
 /// breaks a tie first, then the next most urgent, and so on. Taking sinks
 /// in reverse input order preserves declaration order on exact ties.
-pub(super) fn ordered(spec: &Spec) -> Vec<&Stage> {
+fn labels(spec: &Spec) -> Vec<&Stage> {
     let mut children = BTreeMap::<_, (usize, u32)>::new();
     for stage in &spec.stages {
         for dep in &stage.needs {
@@ -406,15 +416,44 @@ fn reserve(
     false
 }
 
-/// Serve the least flexible stages first. When a grant could run out, plan
-/// for the entire ready set before truncating dispatch to this round's slots.
-pub(super) fn assign(
+type Plan<'a> = (&'a str, Vec<Candidate>);
+
+/// Estimate later demand using the same observations as the ready stages.
+/// Never contact another worker or start a dependency just to look ahead.
+pub(super) fn later<'a>(
+    dev: &Device,
     snapshot: &Snapshot,
-    mut plans: Vec<(&str, Vec<Candidate>)>,
+    mission: &str,
+    ready: &[Plan<'_>],
+    pending: impl Iterator<Item = &'a Stage>,
+) -> Vec<Plan<'a>> {
+    if !ready.iter().any(|(_, choices)| {
+        choices.iter().filter(|c| c.eligible).count() > 1
+            && choices.iter().any(|c| c.eligible && c.remaining.is_some())
+    }) {
+        return Vec::new();
+    }
+    pending
+        .filter(|s| !ready.iter().any(|(id, _)| *id == s.id))
+        .map(|s| (s.id.as_str(), rank(dev, snapshot, mission, s, &[])))
+        .filter(|(_, choices)| choices.iter().any(|c| c.eligible))
+        .collect()
+}
+
+/// Match ready stages before any descendants. A future stage can move a
+/// tentative choice to another grant, but can never displace a ready stage
+/// or consume a slot. No future reservation survives this scheduling pass.
+pub(super) fn assign<'a>(
+    snapshot: &Snapshot,
+    mut plans: Vec<Plan<'a>>,
+    mut future: Vec<Plan<'a>>,
     reservations: BTreeMap<String, usize>,
     slots: usize,
 ) -> BTreeMap<String, Vec<Candidate>> {
     plans.sort_by_key(|(_, choices)| choices.iter().filter(|c| c.eligible).count());
+    let ready = plans.len();
+    future.sort_by_key(|(_, choices)| choices.iter().filter(|c| c.eligible || c.retryable).count());
+    plans.extend(future);
     let tight = plans.iter().any(|(_, choices)| {
         choices
             .iter()
@@ -446,7 +485,7 @@ pub(super) fn assign(
 
     let mut result = BTreeMap::new();
     let mut available = slots;
-    for ((id, mut choices), pick) in plans.into_iter().zip(&selected) {
+    for ((id, mut choices), pick) in plans.into_iter().zip(&selected).take(ready) {
         if available == 0 {
             break;
         }
@@ -462,7 +501,7 @@ pub(super) fn assign(
                         >= left as usize
                 {
                     c.eligible = false;
-                    c.reason = "budget reserved for another ready stage".into();
+                    c.reason = "budget reserved for another stage".into();
                     c.retryable = true;
                 }
             }
@@ -507,9 +546,11 @@ pub(super) fn rank(
 
 pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
     spec.validate(dev)?;
-    let snapshot = observe(dev, &spec.mission, spec.stages.iter()).await;
+    let connections = crate::harness::Connections::new(dev, MAX_CANDIDATES);
+    let snapshot = observe(dev, &spec.mission, spec.stages.iter(), &connections).await;
+    connections.close().await;
     let mut stages = BTreeMap::new();
-    let ready = ordered(spec)
+    let ready: Vec<_> = ordered(spec)
         .into_iter()
         .filter(|s| s.needs.is_empty())
         .map(|stage| {
@@ -519,7 +560,8 @@ pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
             )
         })
         .collect();
-    let mut assigned = assign(&snapshot, ready, BTreeMap::new(), usize::MAX);
+    let future = later(dev, &snapshot, &spec.mission, &ready, spec.stages.iter());
+    let mut assigned = assign(&snapshot, ready, future, BTreeMap::new(), usize::MAX);
     let mut calls = 0;
     let mut tasks = 0;
     for stage in &spec.stages {

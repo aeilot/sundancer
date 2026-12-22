@@ -112,7 +112,12 @@ impl Ledger {
     }
 }
 
-fn read_changes(ctx: &Context, peer: &str, s: &Subscription) -> Result<(Vec<Event>, bool)> {
+fn read_changes(
+    ctx: &Context,
+    peer: &str,
+    s: &Subscription,
+    local: bool,
+) -> Result<(Vec<Event>, bool)> {
     ensure!(s.after_seq >= 0, Refusal("INVALID_ARGUMENT"));
     // Status verifies the current roster, requester, mission, grant and expiry
     // before a new view or any persisted history is made visible.
@@ -126,6 +131,12 @@ fn read_changes(ctx: &Context, peer: &str, s: &Subscription) -> Result<(Vec<Even
         },
         false,
     )?;
+    // A controller only starts a local watch after recording
+    // the queue acknowledgement. Avoid sending that same acknowledgement
+    // back through a second socket. Preserve remote history and all replays.
+    if local && s.after_seq == 0 && status["state"] == "queued" {
+        return Ok((Vec::new(), false));
+    }
     let job = Ledger::job_id(peer, &s.mission_id, &s.source_id);
     ledger.changes(&job, s.after_seq, &status)
 }
@@ -145,7 +156,7 @@ async fn send(tx: &mut SendStream, v: &Value, max: usize) -> Result<()> {
 
 // Subscribe before reading status. Losing a hint (lag, restart or a
 // supervisor launched by an earlier node) only delays the next check.
-async fn wait_exit(exits: &mut tokio::sync::broadcast::Receiver<Arc<str>>, job: &str) {
+pub(super) async fn wait_exit(exits: &mut tokio::sync::broadcast::Receiver<Arc<str>>, job: &str) {
     while let Ok(id) = exits.recv().await {
         if id.as_ref() == job {
             break;
@@ -165,7 +176,8 @@ pub(crate) async fn local(ctx: Arc<Context>, value: Value) -> Result<Value> {
     let mut delay = Duration::from_millis(250);
     loop {
         let (worker, who, s) = (ctx.clone(), peer.clone(), query.clone());
-        let (events, ended) = spawn_blocking(move || read_changes(&worker, &who, &s)).await??;
+        let (events, ended) =
+            spawn_blocking(move || read_changes(&worker, &who, &s, true)).await??;
         if let Some(event) = events.first() {
             return Ok(json!(event));
         }
@@ -196,7 +208,7 @@ pub(crate) async fn serve(
     let mut delay = Duration::from_millis(250);
     loop {
         let (worker, who, query) = (ctx.clone(), peer.clone(), s.clone());
-        let result = spawn_blocking(move || read_changes(&worker, &who, &query)).await?;
+        let result = spawn_blocking(move || read_changes(&worker, &who, &query, false)).await?;
         let (events, ended) = match result {
             Ok(results) => results,
             Err(e) => return reply(&mut tx, &wire::failure(&req.id, code(&e)), max).await,
@@ -296,6 +308,22 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
+    /// Analysis has no script progress events. End the stream on completion,
+    /// timeout or an older peer so the driver reconciles by original ID.
+    pub fn analyst(worker: Arc<Worker>, id: String, seconds: u64, wake: Arc<Notify>) -> Self {
+        let (tx, rx) = mpsc::channel(1);
+        let task = tokio::spawn(async move {
+            let _ = timeout(
+                Duration::from_secs(seconds + 5),
+                crate::delegation::wait_ready(&worker, &id),
+            )
+            .await;
+            drop(tx);
+            wake.notify_one();
+        });
+        Self { rx, task }
+    }
+
     pub fn start(
         worker: Arc<Worker>,
         mission: &str,

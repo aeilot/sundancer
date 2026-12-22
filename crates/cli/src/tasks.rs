@@ -108,18 +108,20 @@ impl Command {
 impl Action {
     pub(crate) async fn execute(self, dev: &Device, id: &str, dial: Dial) -> Result<Value> {
         let worker = Harness::connect(dev, id, dial).await?;
-        let result = match self {
+        let result = self.on(&worker).await;
+        worker.close().await;
+        result
+    }
+
+    async fn on(self, worker: &Harness<'_>) -> Result<Value> {
+        match self {
             Self::Programs { mission } => {
-                async {
-                    let mut data = worker.programs().await?;
-                    if let Some(mission) = mission {
-                        data["analysis"] = json!(
-                            sundancer_runtime::conversation::offers(&worker, &mission).await?
-                        );
-                    }
-                    Ok(data)
+                let mut data = worker.programs().await?;
+                if let Some(mission) = mission {
+                    data["analysis"] =
+                        json!(sundancer_runtime::conversation::offers(worker, &mission).await?);
                 }
-                .await
+                Ok(data)
             }
             Self::List { mission, offset } => worker.tasks(mission.as_deref(), offset).await,
             Self::Start {
@@ -142,13 +144,16 @@ impl Action {
             } => worker.fetch(&mission, &task, &into).await,
             Self::Files { share, offset } => worker.files(&share, offset).await,
             Self::ReadFile { share, path } => worker.read_file(&share, &path).await,
-        };
-        worker.close().await;
-        result
+        }
     }
 }
 
-pub(crate) async fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
+pub(crate) async fn call(
+    dev: &Device,
+    remote: &sundancer_runtime::harness::Connections<'_>,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
     let mut fields = args
         .as_object()
         .context("expected an object for tool arguments")?
@@ -167,11 +172,11 @@ pub(crate) async fn call(dev: &Device, name: &str, args: &Value) -> Result<Value
         .remove("via")
         .map(serde_json::from_value)
         .transpose()?;
-    let dial = Dial {
-        no_mdns: via.is_some(),
-        via,
-        ..Default::default()
-    };
     let action: Action = serde_json::from_value(json!({(name):fields}))?;
-    action.execute(dev, &id, dial).await
+    let worker = remote.open(&id, via).await?;
+    let result = action.on(&worker).await;
+    if result.is_ok() {
+        worker.release();
+    }
+    result
 }

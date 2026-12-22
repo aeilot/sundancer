@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from bench import PRICES, compare, cost, ideal_matrix, relative, roi_interval, summarize
+from bench import PRICES, attempt_ms, blocks, compare, cost, ideal_matrix, relative, roi_interval, summarize
 
 
 def sample(**metrics):
@@ -12,6 +12,20 @@ def sample(**metrics):
 
 
 class Scoring(unittest.TestCase):
+    def test_interleaving_keeps_the_requested_repeats_and_swaps_order(self):
+        self.assertEqual(list(blocks(11, 5)), [
+            (0, "reference", 5), (0, "current", 5),
+            (1, "current", 5), (1, "reference", 5),
+            (2, "reference", 1), (2, "current", 1)])
+
+    def test_scheduler_price_uses_the_same_relative_units_as_scoring(self):
+        self.assertEqual(attempt_ms(PRICES), 10)
+        self.assertEqual(attempt_ms(dict(PRICES, worker_s=0.025)), 400)
+        self.assertEqual(attempt_ms(dict(PRICES, attempt=0)), 0)
+        for price in [0, 1e-10]:
+            with self.assertRaises(ValueError):
+                attempt_ms(dict(PRICES, worker_s=price))
+
     def test_equal_weight_on_verified_output_per_time_and_per_unit(self):
         prices = dict(PRICES, attempt=0)
         ref = summarize("system", [sample()], prices)
@@ -60,6 +74,15 @@ class Scoring(unittest.TestCase):
         self.assertLess(result["ideal_roi_fraction"], 1)
         with self.assertRaises(ValueError):
             summarize("offline", [row], PRICES, scale=10)
+
+    def test_scaled_workloads_count_full_and_partial_waves(self):
+        self.assertEqual(ideal_matrix("local", 5, PRICES, tasks=33, slots=4)[0], 625)
+        self.assertEqual(ideal_matrix("online", 1, PRICES, tasks=32, slots=4)[0], 700)
+        row = sample(attempts=32, verified=32, ideal_ms=700, wall_ms=900, worker_ms=4400)
+        result = summarize("offline", [row], PRICES, tasks=32, slots=4)
+        self.assertAlmostEqual(result["verified_per_s"], 32 / 0.9)
+        with self.assertRaises(ValueError):
+            summarize("offline", [row], PRICES, tasks=32, slots=3)
 
     def test_cost_and_speed_cannot_compensate_for_a_missed_limit(self):
         ref = summarize("system", [sample()], PRICES)

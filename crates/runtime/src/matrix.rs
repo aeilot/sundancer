@@ -65,6 +65,10 @@ pub struct Settings {
     /// its portion of the parallel limit even if the controller disappears.
     #[serde(default)]
     pub offline: bool,
+    /// Opt into minimizing predicted makespan times total execution cost.
+    /// The fixed cost per attempt is expressed in equivalent worker ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roi_attempt_ms: Option<u32>,
     pub no_mdns: bool,
     pub into: PathBuf,
     pub poll: Duration,
@@ -78,6 +82,7 @@ impl Settings {
             concurrency: 4,
             per_device: Some(1),
             offline: false,
+            roi_attempt_ms: None,
             priority: 0,
             routes: Default::default(),
             no_mdns: false,
@@ -93,6 +98,18 @@ impl Settings {
             self.concurrency
         };
         self.per_device.unwrap_or(total).min(total)
+    }
+
+    pub fn needs_preview(&self, spec: &Spec) -> bool {
+        self.offline || spec.retest.is_some() || self.roi_attempt_ms.is_some()
+    }
+
+    fn async_launch(&self, spec: &Spec) -> bool {
+        // A shared ROI plan may intentionally leave a slow lane idle. For
+        // that decision we need evidence of running work, not a queue ack.
+        let shared_roi =
+            self.roi_attempt_ms.is_some() && !spec.each_target && spec.targets.len() > 1;
+        !self.offline && !shared_roi && self.worker_limit(spec) > 1
     }
 
     fn queue(&self, spec: &Spec) -> Option<crate::OfflineQueue> {
@@ -470,6 +487,10 @@ impl Runs {
                 prior.queue(spec) == settings.queue(spec),
                 "cannot change an offline queue or its parallel limit on resume"
             );
+            ensure!(
+                prior.roi_attempt_ms == settings.roi_attempt_ms,
+                "cannot change the ROI objective on resume"
+            );
             ensure!(path == destination, "results for this run belong in {path}");
             ensure!(
                 use_raft == replicated,
@@ -491,7 +512,7 @@ impl Runs {
             }
         } else {
             ensure!(
-                (!settings.offline && spec.retest.is_none()) || approved.is_some(),
+                !settings.needs_preview(spec) || approved.is_some(),
                 "preview the grants and device capabilities before starting this run"
             );
             for name in ["summary.json", "report.json", "report.md"] {
@@ -628,6 +649,18 @@ impl Runs {
         progress: Option<&Value>,
         detail: Option<&str>,
     ) -> Result<()> {
+        // Successful acknowledgements with no progress would otherwise
+        // create an empty row and force a separate durable write per task.
+        // Clear a previous connection error, retaining any real progress.
+        let progress = progress.filter(|v| !v.is_null());
+        if progress.is_none() && detail.is_none() {
+            self.db.execute(
+                "UPDATE run_observations SET detail=NULL,updated_ms=?3
+                 WHERE run=?1 AND attempt=?2 AND detail IS NOT NULL",
+                params![run, attempt, now_ms()],
+            )?;
+            return Ok(());
+        }
         self.db.execute("INSERT INTO run_observations VALUES (?1,?2,?3,?4,?5)
             ON CONFLICT(run,attempt) DO UPDATE SET progress=coalesce(excluded.progress,progress),detail=excluded.detail,
             updated_ms=excluded.updated_ms WHERE (excluded.progress IS NOT NULL AND progress IS NOT excluded.progress)
@@ -1089,7 +1122,17 @@ impl Runner<'_> {
             );
             return Ok(json!({"state":"committed"}));
         }
-        worker.call("task.submit", serde_json::to_value(req)?).await
+        // A durable queue acknowledgement lets the controller fill the other
+        // slots while the worker starts the first supervisor. Only a definite
+        // protocol refusal permits switching methods on the same attempt.
+        let request = serde_json::to_value(req)?;
+        if self.settings.async_launch(&self.spec) {
+            let reply = worker.call("task.enqueue", request.clone()).await;
+            if !matches!(&reply, Err(e) if failure_code(e) == Some("UNSUPPORTED")) {
+                return reply;
+            }
+        }
+        worker.call("task.submit", request).await
     }
 
     async fn collect(&self, worker: &Worker, row: &Row, status: &Value) -> Result<Receipt> {
@@ -1328,7 +1371,10 @@ impl Runner<'_> {
         // For shared runs a fast target may use up its allowance long
         // before the other targets. Include all in-flight reservations
         // and retries in the local estimate. Admission remains authoritative.
-        if self.spec.each_target || self.programs.values().all(|g| g.remaining_runs.is_none()) {
+        if self.spec.each_target
+            || (self.settings.roi_attempt_ms.is_none()
+                && self.programs.values().all(|g| g.remaining_runs.is_none()))
+        {
             return Ok(HashMap::new());
         }
         let mut totals = self
@@ -1376,10 +1422,15 @@ impl Runner<'_> {
             .collect();
         choices.sort_by_key(|(i, t)| {
             let queued = load.get(&t.device).copied().unwrap_or(0);
+            let assigned = if self.settings.offline {
+                queued
+            } else {
+                used.get(&t.device).copied().unwrap_or(0) as usize
+            };
             // Balance the initial launches. If a planned worker goes down,
             // available alternatives can still take the rest of the queue.
             (
-                allocation.get(*i).is_some_and(|&limit| queued >= limit),
+                allocation.get(*i).is_some_and(|&limit| assigned >= limit),
                 queued,
                 self.online.estimate(&t.device),
             )
@@ -1401,14 +1452,21 @@ impl Runner<'_> {
 
     async fn run(&mut self) -> Result<Summary> {
         let run = self.spec.run.clone();
-        let service_ms =
-            if self.settings.offline && !self.spec.each_target && self.spec.targets.len() > 1 {
-                self.runs
-                    .paired_timings(&self.spec, &self.programs)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+        let service_ms = if (self.settings.offline || self.settings.roi_attempt_ms.is_some())
+            && !self.spec.each_target
+            && self.spec.targets.len() > 1
+        {
+            self.runs
+                .paired_timings(&self.spec, &self.programs)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // This controller holds the run lease. Every new reservation from
+        // here on is accounted for immediately after begin, including retries.
+        let mut used = self.reservations()?;
+        let mut allocation = Vec::new();
+        let mut planned = false;
         loop {
             // Monitor the head of each offline queue. Farther queued tasks
             // have already been acknowledged and need no per-task stream yet.
@@ -1430,8 +1488,19 @@ impl Runner<'_> {
             for row in &active {
                 *load.entry(row.device.clone()).or_default() += 1;
             }
-            let mut used = self.reservations()?;
-            let allocation = self.preload(&load, &used, &service_ms)?;
+            if !planned || self.settings.offline {
+                allocation = self.preload(&load, &used, &service_ms)?;
+                if !self.settings.offline {
+                    // The online target counts include completed attempts,
+                    // while the model only considered outstanding work.
+                    for (limit, target) in allocation.iter_mut().zip(&self.spec.targets) {
+                        let id = &target.device;
+                        *limit += (used.get(id).copied().unwrap_or_default() as usize)
+                            .saturating_sub(load.get(id).copied().unwrap_or_default());
+                    }
+                }
+                planned = true;
+            }
             let mut defer = None;
             loop {
                 if (!self.settings.offline && active.len() >= self.settings.concurrency)
@@ -1443,7 +1512,11 @@ impl Runner<'_> {
                 else {
                     break;
                 };
-                defer = self.defer(&device, &load)?;
+                defer = if !self.settings.offline && !allocation.is_empty() {
+                    self.wait_for_plan(&device, &used, &allocation, &service_ms)?
+                } else {
+                    self.defer(&device, &load)?
+                };
                 if defer.is_some() {
                     break;
                 }
@@ -1475,6 +1548,7 @@ impl Runner<'_> {
                 && let Some(rule) = self.spec.retest
                 && rule.advance(&self.runs, &self.spec)?
             {
+                planned = false;
                 continue;
             }
             if active.is_empty() && !self.runs.db.query_row(
@@ -1546,7 +1620,7 @@ fn controller_lock(home: &Path, run: &str) -> Result<fs::File> {
 pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary> {
     spec.validate()?;
     let mut runs = Runs::open(dev.home())?;
-    let approval = if (settings.offline || spec.retest.is_some()) && !runs.exists(&spec.run)? {
+    let approval = if settings.needs_preview(&spec) && !runs.exists(&spec.run)? {
         Some(plan::preview(dev, spec.clone(), settings.clone()).await?)
     } else {
         None
@@ -1799,6 +1873,48 @@ mod tests {
     }
 
     #[test]
+    fn online_roi_waits_only_for_the_live_worker_with_planned_work() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut runner = with_history(&dev)?;
+        runner.settings.per_device = Some(2);
+        assert!(runner.settings.async_launch(&runner.spec));
+        runner.settings.roi_attempt_ms = Some(10);
+        assert!(!runner.settings.async_launch(&runner.spec));
+        let fast = runner.spec.targets[0].device.clone();
+        let slow = runner.spec.targets[1].device.clone();
+        let times = runner.runs.paired_timings(&runner.spec, &runner.programs)?;
+        let limits = runner.preload(&HashMap::new(), &HashMap::new(), &times)?;
+        assert_eq!(limits, [8, 0]);
+        let attempt = runner.runs.begin("bench", "c000-r1", 1, &fast)?;
+        let used = runner.reservations()?;
+        let wait = |r: &Runner<'_>| r.wait_for_plan(&slow, &used, &limits, &times);
+        assert_eq!(wait(&runner)?, None);
+        runner
+            .runs
+            .set_attempt("bench", &attempt, "running", None)?;
+        assert!(wait(&runner)?.is_some_and(|d| d <= Duration::from_millis(350)));
+        assert_eq!(runner.wait_for_plan(&fast, &used, &limits, &times)?, None);
+        assert_eq!(runner.wait_for_plan(&slow, &used, &[1, 0], &times)?, None);
+        runner
+            .down_until
+            .insert(fast.clone(), Instant::now() + Duration::from_secs(5));
+        assert_eq!(wait(&runner)?, None);
+        runner.down_until.clear();
+        runner
+            .runs
+            .db
+            .execute("UPDATE run_attempts SET updated_ms=0 WHERE run='bench'", [])?;
+        assert_eq!(wait(&runner)?, None);
+        runner.programs.get_mut(&fast).unwrap().remaining_runs = Some(4);
+        assert_eq!(
+            runner.preload(&HashMap::from([(fast, 1)]), &used, &times)?,
+            [4, 4]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn offline_queue_uses_only_recent_paired_timings_within_grants() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let dev = Device::open(&dir.path().join("ctl"))?;
@@ -1908,6 +2024,26 @@ mod tests {
         assert_eq!(active[0].attempt, rows[0].attempt);
         assert_eq!(active[0].state, "collecting");
         assert_eq!(reopened.next_pending("bench", None)?.unwrap().2, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_acknowledgements_do_not_create_rows_or_erase_progress() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut runs = Runs::open(dir.path())?;
+        runs.prepare(&spec())?;
+        let attempt = runs.begin("bench", "c000-r1", 1, "device")?;
+        runs.observe("bench", &attempt, None, None)?;
+        runs.observe("bench", &attempt, Some(&Value::Null), None)?;
+        let n: i64 = runs
+            .db
+            .query_row("SELECT count(*) FROM run_observations", [], |r| r.get(0))?;
+        assert_eq!(n, 0);
+        runs.observe("bench", &attempt, Some(&json!({"step":2})), Some("offline"))?;
+        runs.observe("bench", &attempt, Some(&Value::Null), None)?;
+        let last = &runs.recent("bench")?[0];
+        assert_eq!(last["progress"]["step"], 2);
+        assert!(last["detail"].is_null());
         Ok(())
     }
 

@@ -21,6 +21,18 @@ pub(crate) enum Worker {
     Remote(Session),
 }
 
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // A cancelled stream or evicted idle transport may not reach close().
+        // Tell the peer as soon as the last user releases this connection.
+        if let Self::Remote(session) = self
+            && session.conn.close_reason().is_none()
+        {
+            session.conn.close(0u32.into(), b"done");
+        }
+    }
+}
+
 impl Worker {
     pub(crate) async fn connect(dev: &Device, device: &str, settings: &Settings) -> Result<Self> {
         let dial = Dial {

@@ -19,8 +19,8 @@ from lab import docker, until
 from terminal import Terminal
 
 
-def native(env, *args, data=None):
-    return subprocess.check_output([NATIVE, *args], env=env, text=True, input=data, timeout=30).strip()
+def native(env, *args, data=None, timeout=30):
+    return subprocess.check_output([NATIVE, *args], env=env, text=True, input=data, timeout=timeout).strip()
 
 
 @contextlib.contextmanager

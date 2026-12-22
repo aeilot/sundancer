@@ -58,21 +58,39 @@ fn decide(
         .iter()
         .map(|s| (s.id.as_str(), rank(dev, snapshot, "lab", s, &[])))
         .collect();
-    assign(snapshot, plans, BTreeMap::new(), slots)
+    assign(snapshot, plans, Vec::new(), BTreeMap::new(), slots)
 }
 
-// Independent exhaustive reference. Each bit is one device with one use.
-fn optimum(masks: &[u8], used: u8) -> usize {
+// Each bit is one device. The reference explores assignment and omission
+// of every stage, independently of the scheduler's stage and target order.
+fn optimum(masks: &[u8], left: [u8; 4]) -> usize {
     let Some((&options, tail)) = masks.split_first() else {
         return 0;
     };
-    let mut best = optimum(tail, used);
-    for bit in [1, 2, 4, 8] {
-        if options & !used & bit != 0 {
-            best = best.max(1 + optimum(tail, used | bit));
+    let mut best = optimum(tail, left);
+    for i in 0..left.len() {
+        if options & (1 << i) != 0 && left[i] > 0 {
+            let mut next = left;
+            next[i] -= 1;
+            best = best.max(1 + optimum(tail, next));
         }
     }
     best
+}
+
+fn configure(stages: &mut [Stage], targets: &[Target], mut code: usize) -> [u8; 4] {
+    let width = (1 << targets.len()) - 1;
+    std::array::from_fn(|i| {
+        let mask = (code % width + 1) as u8;
+        code /= width;
+        stages[i].targets = targets
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| mask & (1 << j) != 0)
+            .map(|(_, t)| t.clone())
+            .collect();
+        mask
+    })
 }
 
 #[test]
@@ -137,20 +155,8 @@ fn bench_scheduler() -> Result<()> {
     let mut stages: Vec<_> = (0..4).map(|i| stage(i, &targets)).collect();
     let cases = 15usize.pow(4);
     let (mut assigned, mut best, mut missed) = (0, 0, 0);
-    for mut code in 0..cases {
-        let masks: [u8; 4] = std::array::from_fn(|_| {
-            let m = (code % 15 + 1) as u8;
-            code /= 15;
-            m
-        });
-        for (s, mask) in stages.iter_mut().zip(masks) {
-            s.targets = targets
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| mask & (1 << i) != 0)
-                .map(|(_, t)| t.clone())
-                .collect();
-        }
+    for code in 0..cases {
+        let masks = configure(&mut stages, &targets, code);
         let result = decide(&dev, &snapshot, &stages, 4);
         let mut selected = BTreeSet::new();
         for s in &stages {
@@ -158,7 +164,7 @@ fn bench_scheduler() -> Result<()> {
                 assert!(s.targets.contains(&c.target) && selected.insert(&c.target.device));
             }
         }
-        let max = optimum(&masks, 0);
+        let max = optimum(&masks, [1; 4]);
         assert!(selected.len() <= max);
         assigned += selected.len();
         best += max;
@@ -190,11 +196,68 @@ fn bench_scheduler() -> Result<()> {
     Ok(())
 }
 
-// Six unit-duration stages, two slots, one ample grant. All candidates tie,
-// so the same ordered() used by drive determines every dispatch. Enumerate
-// every edge subset under a fixed topological labelling. The reference
-// explores every possible pair, independently of the controller priority.
-fn ready(needs: &[u8; 6], done: u8) -> u8 {
+#[test]
+#[ignore = "verify that the first dispatch preserves an optimal completion with unequal budgets"]
+fn bench_limited_grants() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dev = Device::open(&tmp.path().join("controller"))?;
+    let (mut snapshot, targets) = fixture(3, 3);
+    let mut stages: Vec<_> = (0..4).map(|i| stage(i, &targets)).collect();
+    let mut cases = 0;
+    let mut chains = 0;
+    for mut code in 0..27 {
+        let mut limits = [0; 4];
+        for (target, n) in targets.iter().zip(&mut limits) {
+            *n = code % 3 + 1;
+            code /= 3;
+            let grants = &mut snapshot.nodes.get_mut(&target.device).unwrap().grants;
+            let Lookup::Script(info) = grants.values_mut().next().unwrap() else {
+                unreachable!()
+            };
+            info.remaining_runs = Some(u32::from(*n));
+        }
+        for options in 0..7usize.pow(4) {
+            let masks = configure(&mut stages, &targets, options);
+            let best = optimum(&masks, limits);
+            let result = decide(&dev, &snapshot, &stages, 1);
+            assert_eq!(result.len(), 1);
+            let (id, choices) = result.first_key_value().unwrap();
+            let picked = choices.iter().find(|c| c.eligible).unwrap();
+            let i = stages.iter().position(|s| &s.id == id).unwrap();
+            let j = targets.iter().position(|t| t == &picked.target).unwrap();
+            assert_ne!(masks[i] & (1 << j), 0);
+            let mut left = limits;
+            left[j] -= 1;
+            let mut others = masks;
+            others[i] = 0;
+            assert_eq!(1 + optimum(&others, left), best);
+            cases += 1;
+            // Only the first stage is ready. It observes all three grants,
+            // so the remaining stages need no extra network probes.
+            if stages[0].targets.len() == 3 {
+                let root = &stages[0];
+                let plans = vec![(root.id.as_str(), rank(&dev, &snapshot, "lab", root, &[]))];
+                let future = later(&dev, &snapshot, "lab", &plans, stages.iter());
+                let plan = assign(&snapshot, plans, future, BTreeMap::new(), 1);
+                assert_eq!(plan.len(), 1);
+                let pick = plan["s0"].iter().find(|c| c.eligible).unwrap();
+                let mut left = limits;
+                left[targets.iter().position(|t| t == &pick.target).unwrap()] -= 1;
+                assert_eq!(1 + optimum(&masks[1..], left), best);
+                chains += 1;
+            }
+        }
+    }
+    println!(
+        "limited grant cases={cases} first_dispatch_preserved_optimum={cases} single_root_cases={chains}"
+    );
+    Ok(())
+}
+
+// Equal durations, one ample grant. All candidates tie, so the same
+// ordered() used by drive determines every dispatch. The reference
+// enumerates full batches independently of the controller's priority.
+fn ready(needs: &[u16], done: u16) -> u16 {
     let mut mask = 0;
     for (i, deps) in needs.iter().enumerate() {
         if deps & !done == 0 {
@@ -204,32 +267,111 @@ fn ready(needs: &[u8; 6], done: u8) -> u8 {
     mask & !done
 }
 
-fn minimum_rounds(needs: &[u8; 6], done: u8) -> usize {
-    let available = ready(needs, done);
-    match available.count_ones() {
-        0 => 0,
-        1 | 2 => 1 + minimum_rounds(needs, done | available),
-        _ => {
-            1 + (1..=available)
-                .filter(|p| p & !available == 0 && p.count_ones() == 2)
-                .map(|pair| minimum_rounds(needs, done | pair))
-                .min()
-                .unwrap()
-        }
+fn minimum_rounds(needs: &[u16], done: u16, slots: usize, memo: &mut [usize]) -> usize {
+    if memo[done as usize] > 0 {
+        return memo[done as usize];
     }
+    let available = ready(needs, done);
+    let answer = match available.count_ones() {
+        0 => 0,
+        n if n as usize <= slots => 1 + minimum_rounds(needs, done | available, slots, memo),
+        _ => {
+            let lower = (needs.len() - done.count_ones() as usize).div_ceil(slots);
+            let mut best = needs.len();
+            for batch in 1..=available {
+                if batch & !available == 0 && batch.count_ones() as usize == slots {
+                    best = best.min(1 + minimum_rounds(needs, done | batch, slots, memo));
+                    if best == lower {
+                        break;
+                    }
+                }
+            }
+            best
+        }
+    };
+    memo[done as usize] = answer;
+    answer
 }
 
-fn rounds(needs: &[u8; 6], order: &[usize]) -> usize {
+fn rounds(needs: &[u16], order: &[usize], slots: usize) -> usize {
     let mut done = 0;
     let mut count = 0;
-    while done != 63 {
+    while done != (1 << needs.len()) - 1 {
         let available = ready(needs, done);
-        for i in order.iter().filter(|&&i| available & (1 << i) != 0).take(2) {
+        let before = done;
+        for i in order
+            .iter()
+            .filter(|&&i| available & (1 << i) != 0)
+            .take(slots)
+        {
             done |= 1 << i;
         }
+        assert_ne!(before, done);
         count += 1;
     }
     count
+}
+
+fn three_slot_schedule(needs: &[u16; 12]) -> (usize, usize, usize) {
+    let (_, targets) = fixture(1, 12);
+    let spec = Spec {
+        id: "parallel".into(),
+        mission: "lab".into(),
+        parallelism: 3,
+        stages: needs
+            .iter()
+            .enumerate()
+            .map(|(i, &edges)| {
+                let mut s = stage(i, &targets);
+                s.needs = (0..i)
+                    .filter(|j| edges & (1 << j) != 0)
+                    .map(|j| format!("s{j}"))
+                    .collect();
+                s
+            })
+            .collect(),
+    };
+    let run = |order: Vec<&Stage>| {
+        let indices: Vec<_> = order
+            .iter()
+            .map(|s| spec.stages.iter().position(|t| t.id == s.id).unwrap())
+            .collect();
+        rounds(needs, &indices, spec.parallelism)
+    };
+    let optimal = minimum_rounds(needs, 0, spec.parallelism, &mut [0; 4096]);
+    (run(labels(&spec)), run(ordered(&spec)), optimal)
+}
+
+#[test]
+fn free_choice_among_roots_can_cost_a_wave_on_three_slots() {
+    let needs = [0, 0, 1, 0, 2, 24, 35, 32, 0, 272, 515, 16];
+    assert_eq!(three_slot_schedule(&needs), (5, 4, 4));
+}
+
+#[test]
+#[ignore = "compare larger seeded dependency graphs with exact schedules"]
+fn bench_three_slots() {
+    // Fixed seed and a mix of sparse and dense graphs for reproducibility.
+    let mut seed = 21u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        f64::from(seed) / 4294967296.0
+    };
+    let mut improved = 0;
+    let mut total = 0;
+    for _ in 0..6_000 {
+        let density = 0.035 + draw() * 0.35;
+        let needs = std::array::from_fn(|i| {
+            (0..i)
+                .filter(|_| draw() < density)
+                .fold(0, |mask, j| mask | (1 << j))
+        });
+        let (initial, used, best) = three_slot_schedule(&needs);
+        assert_eq!(used, best, "edges={needs:?}");
+        improved += initial - used;
+        total += used;
+    }
+    println!("dag stages=12 slots=3 cases=6000 rounds={total} saved={improved} suboptimal_cases=0");
 }
 
 #[test]
@@ -242,31 +384,34 @@ fn bench_dag() {
         parallelism: 2,
         stages: (0..6).map(|i| stage(i, &targets)).collect(),
     };
-    let (mut original, mut actual, mut best, mut missed) = (0, 0, 0, 0);
-    for mut edges in 0u16..(1 << 15) {
-        let needs: [u8; 6] = std::array::from_fn(|i| {
-            let deps = edges as u8 & ((1 << i) - 1);
-            edges >>= i;
-            spec.stages[i].needs = (0..i)
-                .filter(|j| deps & (1 << j) != 0)
-                .map(|j| format!("s{j}"))
+    for slots in 2..=4 {
+        spec.parallelism = slots;
+        let (mut original, mut actual, mut best, mut missed) = (0, 0, 0, 0);
+        for mut edges in 0u16..(1 << 15) {
+            let needs: [u16; 6] = std::array::from_fn(|i| {
+                let deps = edges & ((1 << i) - 1);
+                edges >>= i;
+                spec.stages[i].needs = (0..i)
+                    .filter(|j| deps & (1 << j) != 0)
+                    .map(|j| format!("s{j}"))
+                    .collect();
+                deps
+            });
+            let order: Vec<_> = ordered(&spec)
+                .iter()
+                .map(|s| spec.stages.iter().position(|t| t.id == s.id).unwrap())
                 .collect();
-            deps
-        });
-        let order: Vec<_> = ordered(&spec)
-            .iter()
-            .map(|s| spec.stages.iter().position(|t| t.id == s.id).unwrap())
-            .collect();
-        let optimal = minimum_rounds(&needs, 0);
-        let used = rounds(&needs, &order);
-        assert!(used >= optimal);
-        original += rounds(&needs, &[0, 1, 2, 3, 4, 5]);
-        actual += used;
-        best += optimal;
-        missed += usize::from(used != optimal);
+            let optimal = minimum_rounds(&needs, 0, slots, &mut [0; 64]);
+            let used = rounds(&needs, &order, slots);
+            assert!(used >= optimal);
+            original += rounds(&needs, &[0, 1, 2, 3, 4, 5], slots);
+            actual += used;
+            best += optimal;
+            missed += usize::from(used != optimal);
+        }
+        println!(
+            "dag slots={slots} cases=32768 input_order={original} rounds={actual} optimum={best} suboptimal_cases={missed}"
+        );
+        assert_eq!(missed, 0);
     }
-    println!(
-        "dag cases=32768 input_order={original} rounds={actual} optimum={best} suboptimal_cases={missed}"
-    );
-    assert_eq!(missed, 0);
 }
