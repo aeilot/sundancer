@@ -1715,19 +1715,18 @@ pub fn launch_guard(home: &Path, run: &str) -> Result<fs::File> {
 }
 
 pub fn controller_active(home: &Path, run: &str) -> Result<bool> {
-    let lock = lock_file(home, run, "controller")?;
-    match lock.try_lock() {
-        Ok(()) => Ok(false),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
-    }
+    Ok(crate::controller_lease::active(
+        lock_file(home, run, "probe")?,
+        lock_file(home, run, "controller")?,
+    )?)
 }
 
 fn controller_lock(home: &Path, run: &str) -> Result<fs::File> {
-    let lock = lock_file(home, run, "controller")?;
-    lock.try_lock()
-        .context("this run already has a controller")?;
-    Ok(lock)
+    crate::controller_lease::claim(
+        lock_file(home, run, "probe")?,
+        lock_file(home, run, "controller")?,
+    )
+    .context("this run already has a controller")
 }
 
 /// Run or resume a matrix until every task is valid, failed after its
@@ -1774,6 +1773,28 @@ pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controller_probes_respect_the_existing_lifetime_lock() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        fs::create_dir(home.join("runtime"))?;
+        let legacy = lock_file(home, "lab", "controller")?;
+        legacy.try_lock()?;
+        assert!(controller_active(home, "lab")?);
+        assert!(controller_lock(home, "lab").is_err());
+        assert!(!controller_active(home, "other")?);
+        drop(legacy);
+        let current = controller_lock(home, "lab")?;
+        assert!(controller_active(home, "lab")?);
+        assert!(matches!(
+            lock_file(home, "lab", "controller")?.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(current);
+        assert!(!controller_active(home, "lab")?);
+        Ok(())
+    }
 
     #[test]
     fn journal_mode_is_chosen_only_for_new_local_history() -> Result<()> {

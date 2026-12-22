@@ -8,6 +8,7 @@ mod analysis_remote;
 pub mod client;
 mod consensus;
 pub mod control;
+mod controller_lease;
 pub mod conversation;
 pub mod delegation;
 pub mod design;

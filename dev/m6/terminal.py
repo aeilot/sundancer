@@ -324,9 +324,12 @@ def pair_in_terminals(mac, arch, arch_id=None, terminal=Terminal, via=None, copy
             owner.expect(arch_id)
             owner.close_sheet()
             owner.send("/approve " + arch_id[:8] + "\r")
+        # Drain the owner's PTY while it submits the approval. The initial
+        # approval can precede the guest's final authenticated handshake.
         owner.expect("Approved.")
-        owner.send("/fleet\r")
         guest.expect("Paired with")
+        owner.expect("Approved. Device paired.")
+        owner.send("/fleet\r")
         owner.expect("·   paired")
         owner.close_sheet()
         owner.send("/name @" + arch_id[:8] + " arch\r")

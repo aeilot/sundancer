@@ -71,6 +71,8 @@ Approved source copies live under `runtime/scripts/<sha256>`. The worker uses `r
 
 `runtime/runs.db` contains `runs`, `run_tasks` and `run_attempts`. The key `(run, task, ordinal)` identifies a new attempt. Persist `submitting` before sending. Comparative task IDs include a device prefix such as `d1-`. The controller lease prevents two drivers from advancing one run. The replication mode cannot change during recovery.
 
+Matrix and pipeline controllers keep their original lifetime locks. A [short-lived lock](../crates/runtime/src/controller_lease.rs) serializes each status check with acquisition of the same lease. A reader releases its probe before the next reader or a new controller can enter. Neither a probe nor an idle lock file grants permission to dispatch work.
+
 When a controller creates a new writable history on APFS, Linux ext filesystems, Btrfs or tmpfs, it requests [SQLite write-ahead logging](https://sqlite.org/wal.html) with `synchronous=FULL`. A concurrent opener can keep the rollback journal. Display-only initialization and unrecognized filesystems use the SQLite default. Opening an existing history leaves its journal mode unchanged, including during schema upgrades.
 
 Keep a WAL history on one host. While active, `runs.db-wal` can contain committed changes absent from `runs.db`. For a file backup, stop the clients and copy the entire workspace including any sidecars. Use a [SQLite backup](https://sqlite.org/backup.html) for a consistent copy of an individual live database.

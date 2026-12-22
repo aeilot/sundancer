@@ -11,7 +11,7 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 - Open the [dashboard](docs/tui.md#dashboard) with F2 to check device capacity, project results, recent activity, decisions and local settings. A failed CI output check remains visible even when the underlying pipeline succeeded.
 - [Remember a checkout](docs/projects.md#remember-a-checkout), with optional pinned devices. Start an interactive CI review with `run ci`. Inspect individual files before approving the full request on the worker. Repeated captures and transfers reuse verified objects and report byte counts.
 - Review a [team plan](docs/pilot.md#review-a-team-plan) with two to four independent analysts and a local conclusion. The controller checks the call budget before planning and requires explicit approval to resume interrupted agent work.
-- [Recover interrupted controllers](docs/operations.md#after-an-interruption) from saved receipts and opt into a per-user login service or generic desktop notifications.
+- [Recover interrupted controllers](docs/operations.md#after-an-interruption) from saved receipts. Concurrent status checks can no longer block a new controller by appearing to own its lease. The login service and desktop notifications are opt-in.
 - Preview and remove eligible worker caches with [storage commands](docs/operations.md#storage-and-retention). Optional daily retention leaves results and grant history intact.
 - Inspect installation guidance offline with `sundancer update`. Recover managed macOS workers launched by 1.6.0 npm shims across installation prefixes.
 

@@ -417,6 +417,10 @@ impl Live {
 
     fn refresh(&mut self) -> Result<()> {
         let runs = Runs::for_display(self.dev.home())?;
+        // Beacon consumes an invitation and adds the member in one commit.
+        // Read requests first so a join between the two reads can only leave
+        // an extra request, never a missing invitation and a stale roster.
+        let requests = self.dev.invitation_requests()?;
         let fleet = Fleet::read(&self.dev)?;
         if self.fleet.members != fleet.members {
             self.chat = None;
@@ -449,7 +453,7 @@ impl Live {
         let (resources, tokens, turns) = usage(&self.dev, &self.fleet)?;
         let mut pending = Vec::new();
         let mut joining = Vec::new();
-        for (request, approved) in self.dev.invitation_requests()? {
+        for (request, approved) in requests {
             if !approved {
                 pending.push(request.endpoint);
             } else if !self.fleet.members.contains_key(&request.endpoint) {

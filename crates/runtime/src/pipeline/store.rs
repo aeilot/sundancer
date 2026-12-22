@@ -56,19 +56,15 @@ impl Pipelines {
     }
 
     pub(super) fn controller(&self, id: &str) -> Result<File> {
-        let lock = self.lock_file(id, "drive")?;
-        lock.try_lock()
-            .context("pipeline already has a controller")?;
-        Ok(lock)
+        crate::controller_lease::claim(self.lock_file(id, "probe")?, self.lock_file(id, "drive")?)
+            .context("pipeline already has a controller")
     }
 
     pub fn running(&self, id: &str) -> Result<bool> {
-        let lock = self.lock_file(id, "drive")?;
-        match lock.try_lock() {
-            Ok(()) => Ok(false),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-            Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
-        }
+        Ok(crate::controller_lease::active(
+            self.lock_file(id, "probe")?,
+            self.lock_file(id, "drive")?,
+        )?)
     }
 
     /// Repeating a start is recovery. Even an already completed graph cannot
@@ -355,4 +351,43 @@ fn summary(p: &Pipeline) -> Value {
     json!({"kind":"pipeline","id":p.spec.id,"mission":p.spec.mission,"created_ms":p.created_ms,
         "updated_ms":p.updated_ms,"state":p.state,"completed":completed,"stages":p.stages.len(),
         "tasks":tasks, "artifacts":outputs})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Barrier, thread};
+
+    #[test]
+    fn status_probes_never_impersonate_or_block_a_controller() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Pipelines::open(home.path())?;
+        let readers = (0..4)
+            .map(|_| Pipelines::open(home.path()))
+            .collect::<Result<Vec<_>>>()?;
+        let start = Barrier::new(readers.len() + 1);
+        thread::scope(|scope| {
+            for reader in readers {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    let mut false_positives = 0;
+                    for _ in 0..256 {
+                        false_positives += usize::from(reader.running("idle").unwrap());
+                        let _ = reader.running("busy").unwrap();
+                    }
+                    assert_eq!(false_positives, 0);
+                });
+            }
+            start.wait();
+            for _ in 0..128 {
+                let lease = db.controller("busy").unwrap();
+                assert!(db.running("busy").unwrap());
+                assert!(db.controller("busy").is_err());
+                drop(lease);
+            }
+        });
+        assert!(!db.running("busy")?);
+        Ok(())
+    }
 }

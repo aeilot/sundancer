@@ -19,7 +19,13 @@ The December 22, 2026 development run used disposable identities, test directori
 
 ### Release candidate with Pilot 1.5.1
 
-After the session changes, the macOS ARM64 build linked the published Pilot 1.5.1 crate. It passed 265 regular Rust tests, all 22 command and terminal groups below, formatting, Clippy with warnings denied and Rust documentation checks. The [session lab](../dev/v1/sessions.py) used two terminals, independent controller homes and two same-named directories. It verified fresh prompts, explicit resume, private history and a fresh send review after a change in reasoning effort. The [streaming lab](../dev/v1/streaming.py) used recorded event shapes to check public summaries, hidden thinking blocks, provisional answers and the final recorded response. These fixtures test the adapters without asserting what a live account will return.
+After the session changes, the macOS ARM64 build linked the published Pilot 1.5.1 crate. It passed 267 regular Rust tests, all 22 command and terminal groups below, formatting, Clippy with warnings denied and Rust documentation checks.
+
+Two of the controller regressions cover concurrent status probes and compatibility with an existing controller lock. Both passed 51 consecutive runs on macOS. In eight isolated CLI recovery trials, four concurrent readers made 1,128 status calls in total while a controller resumed a running stage. Each trial retained the original task ID, one script execution and one grant charge.
+
+Eight loopback pairing trials alternated the simulated clipboard flow and manual approvals. Both terminals confirmed membership, both rosters contained the same two identities and neither side gained an execution grant.
+
+The [session lab](../dev/v1/sessions.py) used two terminals, independent controller homes and two same-named directories. It verified fresh prompts, explicit resume, private history and a fresh send review after a change in reasoning effort. The [streaming lab](../dev/v1/streaming.py) used recorded event shapes to check public summaries, hidden thinking blocks, provisional answers and the final recorded response. These fixtures test the adapters without asserting what a live account will return.
 
 ### Build and package evidence
 

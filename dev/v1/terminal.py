@@ -590,6 +590,9 @@ def theme_defaults(env, capture=None):
     with Terminal(truecolor) as ui:
         ui.expect("Mission Control")
         ui.resize(102, 21)
+        # resize() clears the emulated display. Wait for the new PTY frame
+        # before typing a command into it.
+        ui.expect("Mission Control")
         command(ui, "/theme", "Appearance   /   Preview")
         ui.send("\x1b[6~\x1b[B")
         ui.expect("› Catppuccin Mocha")
