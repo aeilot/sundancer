@@ -87,7 +87,14 @@ async fn connection(mut stream: TcpStream, token: &str, ctx: Arc<crate::Context>
     let reply = if req.token != token {
         json!({"error":{"code":"DENIED","message":"wrong control token"}})
     } else {
-        let result = if req.method.starts_with("mission.") {
+        let result = if req.method == "worker.status" {
+            // Managed lifecycle metadata is strictly local, never part of
+            // capabilities returned to a paired peer.
+            Ok(
+                json!({"endpoint":ctx.dev.id().to_string(),"pid":std::process::id(),
+                "version":env!("CARGO_PKG_VERSION"),"nearby_pairing":true}),
+            )
+        } else if req.method.starts_with("mission.") {
             handle(&ctx.groups, &req.method, req.params).await
         } else {
             tokio::task::spawn_blocking(move || {

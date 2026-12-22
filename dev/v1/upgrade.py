@@ -1,10 +1,11 @@
-"""Upgrade a 0.1.0, 1.0.0, 1.1.0 or 1.2.0 installation using local archives in disposable homes."""
+"""Upgrade a 0.1.0, 1.0.0, 1.1.0, 1.2.0 or 1.3.0 installation using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -12,8 +13,9 @@ import tempfile
 import time
 
 DEV = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(DEV))
+sys.path[:0] = [str(DEV), str(DEV / "m6")]
 from install import system_label
+from terminal import Terminal
 
 
 @contextmanager
@@ -61,6 +63,7 @@ def test(root, legacy, current):
         else:
             assert proc.returncode == 0, proc.stderr
             print(proc.stdout.strip())
+            return proc.stdout
 
     def raw(*args):
         return subprocess.check_output([exe, *args], env=env, text=True, timeout=45).strip()
@@ -71,7 +74,7 @@ def test(root, legacy, current):
     install(legacy)
     old_version = raw("--version")
     assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0",
-                           "sundancer 1.2.0"), old_version
+                           "sundancer 1.2.0", "sundancer 1.3.0"), old_version
     previous_history = None
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
@@ -87,7 +90,7 @@ def test(root, legacy, current):
             "--no-mdns", "--max-attempts", "1")
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
-        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0"):
+        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0"):
             # Store one real analysis with an offline reply. Disable the
             # fixture before upgrading so a replay cannot hide a missing answer.
             fixture = root / "reply"
@@ -108,10 +111,37 @@ def test(root, legacy, current):
     install(current, "--replace", "--sha256", "0" * 64, fails="SHA-256 mismatch")
     assert hashlib.sha256(exe.read_bytes()).digest() == previous
     print("Preserved old installation after a refused overwrite and a corrupted checksum.")
-    install(current, "--replace")
+    live = old_version == "sundancer 1.3.0"
+    try:
+        if live:
+            # Simulate a normal upgrade, where atomically replacing the
+            # executable does not replace the running worker.
+            with Terminal(dict(env, TERM="xterm-256color"), command=[exe]) as ui:
+                ui.send("/node\r")
+                ui.expect("Serving as")
+                ui.exit_twice()
+        receipt = install(current, "--replace")
+        assert schemas(home) == original_schema, "installer must not mutate workspace data"
+        if live:
+            commands = [shlex.split(line) for line in receipt.splitlines() if line.startswith("  ")]
+            assert commands == [[str(exe), "node", "status"], [str(exe), "restart"]]
+            old = run(*commands[0][1:])
+            assert old["version"] == "1.3.0" and old["job"]
+            active = run(*commands[1][1:])
+            assert active["endpoint"] == identity and active["job"] != old["job"]
+            assert active["version"] == active["cli_version"] and active["nearby_pairing"]
+            print("PASS  Replaced the running binary and used the installer's two quoted commands.")
+    finally:
+        if live:
+            for job in run("job", "--json", "list"):
+                if job["id"].startswith("node-") and job["state"] in ("running", "starting"):
+                    raw("job", "cancel", job["id"])
+            deadline = time.monotonic() + 10
+            while any(j["state"] in ("running", "starting") for j in run("job", "--json", "list")):
+                assert time.monotonic() < deadline, "test worker is still running"
+                time.sleep(.05)
     new_version = raw("--version")
     assert new_version.startswith("sundancer 1.") and new_version != old_version
-    assert schemas(home) == original_schema, "installing a binary must not mutate the user's data"
     assert raw("node", "id") == identity
     assert run("grant", "list") == grants
     assert run("matrix", "report", "old")["verified"] == 3
@@ -134,6 +164,12 @@ def test(root, legacy, current):
             program, = run("task", "programs")["programs"]
             assert program["grant"] == "stable" and program["remaining_runs"] == 0
         assert run("quota", "show")["requests"]["attempts"] == int(previous_history is not None)
+        if new_version == "sundancer 1.4.0":
+            assert run("chat", "history", "migration")["turns"] == []
+            assert run("pipeline", "list") == []
+            recent = run("activity", "--mission", "migration")
+            assert {i["id"] for i in recent["items"] if i["kind"] == "matrix"} == {"old", "new"}
+            assert run("matrix", "report", "old")["verified"] == 3
     for name in ["before", "after"]:
         assert sorted(int(p.read_text()) for p in (root / name).glob("*/n.txt")) == [1, 4, 9]
     print(f"PASS  {old_version} to {new_version}, same identity and grant, 3 existing + 3 replayed results, "

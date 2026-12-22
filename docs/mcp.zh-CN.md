@@ -17,6 +17,33 @@ python3 -B examples/agent.py ./target/debug/sundancer
 
 要让自己的客户端重复使用这套配置，可按[接入自己的 Agent](../README.zh-CN.md#接入自己的-agent)创建快照并给本机签发 `ci / syntax` 授权。下文假定 `sundancer` 已在 PATH 中。在仓库根目录运行时，也可以把它替换为 `./target/debug/sundancer`。
 
+## 接入 Codex 和 Claude Code
+
+Sundancer 可执行文件内置了两个 Agent 共用的 Skill。如果已安装的 CLI 没有 `setup` 命令，请先[升级到 1.4](distribution.md#upgrade-from-13)。接入后请保留该路径上的可执行文件。
+
+在控制端选择已安装的 Agent，先预览要写入的内容。默认开放 21 个工具，包括脚本提交和取消。启动或恢复含分析阶段的计划需额外启用 `--allow-agents`。只想查看已有工作时，在预览和安装两条命令中都加上 `--read-only`。只读限制仅作用于这项 MCP 服务，Agent 的 Shell 权限不变。
+
+| Agent | 预览 | 核对后安装 | 在新会话中调用 |
+| --- | --- | --- | --- |
+| Codex | `sundancer setup codex` | `sundancer setup codex --apply` | `$sundancer` |
+| Claude Code | `sundancer setup claude` | `sundancer setup claude --apply` | `/sundancer` |
+
+也可以在 Sundancer 的 `/setup` 中选中已安装的 Agent，按 **I** 预览全部工具，按 **O** 预览只读模式。检查可执行文件、工作空间和 Skill 目录后按 **Y** 确认，或按 **Esc** 取消。
+
+确认后，Sundancer 调用对应 Agent 的 CLI 注册名为 `sundancer` 的用户级 stdio 服务，在配置中固定当前程序路径和 `SUNDANCER_HOME`。Skill 安装到 `${CODEX_HOME:-$HOME/.codex}/skills/sundancer` 或 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/sundancer`。使用同一用户配置的其他项目也能看到这项接入。执行权限仍由各台设备单独授予。
+
+在本机执行端输入 `/node`，新开 Agent 会话，调用 Skill 并让它列出 `@local` 上可以使用的程序。两种模式都能读取已授权的数据。只读模式停用的工具见[手动配置说明](#连接客户端)。
+
+Skill 自带两个基准测试脚本，无需下载仓库。`scripts/throughput.sh` 测量 SHA-256 命令的吞吐量。`scripts/accelerator.py` 测量 Metal 或 CUDA 上的 FP32 前馈网络计算性能，执行端需自备 NumPy 和 PyTorch。先在各执行端审阅并授权所选脚本，再让 Agent 运行。例如，使用第一个脚本分别测试 1、2、3 MiB，每组重复两次，汇报 6 份结果的校验情况。
+
+### 检查与移除
+
+用 `sundancer setup codex --status` 或 `sundancer setup claude --status` 查看注册模式、工作空间和 Skill。用 `sundancer setup codex --remove` 预览移除，确认后加 `--apply`。Claude Code 把 `codex` 换成 `claude`。也可在 `/setup` 中选中 Agent，按 **U** 查看移除操作。完成后重启客户端。
+
+卸载前会核对安装记录、文件哈希和 MCP 配置。文件有修改、目录有额外内容或所管理的服务已改变时会停止。安装前就存在且配置相同的注册将保留。移除不影响 CLI、登录状态、授权或结果。切换模式时，先移除受管理的安装，再预览并应用新模式。
+
+若要允许分析阶段，在预览和安装命令中都加 `--allow-agents`，或手动配置 `sundancer mcp --allow-agents`。客户端启动或恢复含分析阶段的计划可能消耗模型额度。该选项与 `--read-only` 互斥。执行端仍需单独授予 `agent allow --scope analysis`。
+
 ## 连接客户端
 
 1. 在提供程序或文件的设备上输入 `/node`，也可以在 Shell 里运行 `sundancer node serve`。所有设备使用同一版本。
@@ -35,7 +62,7 @@ python3 -B examples/agent.py ./target/debug/sundancer
 }
 ```
 
-如果只需要查看已有工作，把参数改为 `"args": ["mcp", "--read-only"]`。服务仅列出 10 个查询和读取工具，也会拒绝直接调用 `start_task`、`cancel_task`、`start_matrix` 和 `start_workflow`。两种模式都可能返回文件内容、已有结果和设备信息。请核对客户端会将哪些数据发给模型服务商。
+只读模式的参数是 `"args": ["mcp", "--read-only"]`。服务提供 14 个查看工具，同时禁止发现和调用 `start_task`、`cancel_task`、`start_matrix`、`start_workflow`、`start_pipeline`、`resume_pipeline` 和 `cancel_pipeline`。即使只读也能返回文件、已有结果、分析问题与回答和设备信息。请核对客户端会将哪些数据发给模型服务商。
 
 [stdio 实现](../crates/cli/src/mcp.rs)使用 [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)。每行一条 JSON-RPC 消息。先初始化并发送 `notifications/initialized`，然后调用 `tools/list` 和 `tools/call`。格式错误或工具不可用时返回协议错误。执行失败时返回 `isError: true`。成功响应同时提供 `structuredContent` 与相同内容的 JSON 文本。
 
@@ -102,7 +129,7 @@ sundancer task --device @arch fetch --mission ci smoke --into ./smoke-results
 | 工具 | 其他参数 | 返回或行为 |
 | --- | --- | --- |
 | `list_devices` | 无 | 从本地名册读取身份与昵称，无需连接其他设备 |
-| `list_programs` | 无 | 查询执行端能力、资源池和对当前身份有效的程序授权。注意有效期和剩余次数 |
+| `list_programs` | 可选 `mission` | 查询执行端资源、有效程序授权和剩余次数。指定 Mission 时，还在 `analysis` 中返回可用分析授权 |
 | `start_task` | `mission`、`grant`、`task`，可选 `args` | 返回持久收据。按顺序传字符串，满足枚举或十进制整数区间。无法指定 Shell、解释器和工作目录 |
 | `list_tasks` | 可选 `mission`、`offset` | 当前控制端仍可访问的单任务，按接单时间倒序排列 |
 | `task_status` | `mission`、`task` | 状态、可用的资源指标与程序进度、退出证据和输出清单 |
@@ -115,6 +142,20 @@ sundancer task --device @arch fetch --mission ci smoke --into ./smoke-results
 - **分页。** 带 `offset` 的两个列表每页最多 50 项。按 `next_offset` 翻页，值为 `null` 时结束。任务列表可能在翻页时变化，查看具体任务请用 `task_status`。
 - **文件大小。** 每次内联读取最多 128 KiB 原始数据。`encoding` 是 `utf-8` 或 `base64`，`digest` 为原始字节的 SHA-256。较大的输出用 `task fetch` 下载，较大的远端输入用 [snapshot pull](../crates/strata/README.md#share-with-another-device) 导入。将文件内容视为不受信任的数据。
 - **已有工具。** `status`、`start_matrix`、`start_workflow`、`run_status` 和 `run_results` 仍可使用。运行 ID 和结果目录属于[矩阵工作流](workflow.md)。单任务无需创建矩阵。
+
+### 任务历史和多阶段工具
+
+下表中的工具以控制端为入口。[示例计划](../examples/pipeline.json)可作为 `spec`。限制见[调度与恢复](pipelines.zh-CN.md#调度与限制)。查询和预览不触发推理。MCP 没有读取私人主对话或批准主对话提案的接口。
+
+| 工具 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `list_activity` | 可选 `mission`、`limit`，1 到 50 | 计划、矩阵、可见单任务和当前无法访问的设备 |
+| `preview_pipeline` | `spec` | 解析后的设备、候选、尝试和模型调用次数上限 |
+| `start_pipeline` | `spec` | 后台控制进程和计划状态。使用审阅过的内容和完整设备 ID |
+| `pipeline_status` | `id` | 分支、选址原因、尝试记录、收据、产物和分析结果 |
+| `read_pipeline_result` | `id`、`stage`、`name` | 重新核验已收集的文件，返回最多 128 KiB |
+| `resume_pipeline` | `id` | 在原控制端恢复同一份计划和尝试 |
+| `cancel_pipeline` | `id` | 停止新分派并请求取消脚本，进行中的分析调用可能继续完成 |
 
 ## 恢复与撤销
 

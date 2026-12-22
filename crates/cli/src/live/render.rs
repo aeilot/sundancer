@@ -65,12 +65,20 @@ fn meter(n: usize, max: usize, w: usize) -> Row {
     ])
 }
 
+fn agent_name(i: usize) -> &'static str {
+    if i == 0 {
+        ui_text!("Auto", "自动")
+    } else {
+        AGENTS[i]
+    }
+}
+
 fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
     let mut lines = Vec::new();
     let s = &a.snapshot;
     if let Some(pending) = s.inbox.first() {
         lines.push(Line::from(vec![
-            format!("{} script request(s)   ", s.inbox.len())
+            ui_format!("{} script request(s)   ", "{} 个脚本申请   ", s.inbox.len())
                 .fg(SUN)
                 .bold(),
             format!(
@@ -92,28 +100,62 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
     }
     if !s.pending.is_empty() {
         lines.push(Line::from(
-            format!("{} pairing request(s)   ·   /fleet", s.pending.len()).fg(SUN),
+            ui_format!(
+                "{} pairing request(s)   ·   /fleet",
+                "{} 个配对申请   ·   /fleet",
+                s.pending.len()
+            )
+            .fg(SUN),
         ));
+    }
+    if let Some(mission) = &a.thread {
+        lines.push(Line::from(vec![
+            ui_text!("Mission   ", "项目   ").fg(DIM),
+            preview(mission, 24).fg(BLUE).bold(),
+            "   ·   /chat off".fg(DIM),
+        ]));
+        if !has_chat {
+            lines.push(Line::default());
+            lines.push(Line::from(
+                ui_text!(
+                    "Ask one agent across your devices",
+                    "一个 Agent 协调多台设备"
+                )
+                .bold(),
+            ));
+            lines.push(dim(ui_text!(
+                "Describe a goal or ask about recent results.",
+                "描述目标，或询问最近的结果。"
+            )));
+            lines.push(dim(ui_text!(
+                "Review a proposed plan with /plan. Check work with /activity.",
+                "用 /plan 审阅计划，用 /activity 查看进度。"
+            )));
+        }
+        return lines;
     }
     if let Some(run) = &s.summary {
         let (state, tint) = if run.pending == 0 {
             if run.complete() {
-                ("Complete", MINT)
+                (ui_text!("Complete", "已完成"), MINT)
             } else {
-                ("Needs review", SUN)
+                (ui_text!("Needs review", "需要审阅"), SUN)
             }
         } else if s.paused {
-            ("Paused", SUN)
+            (ui_text!("Paused", "已暂停"), SUN)
         } else if s
             .controller
             .as_deref()
             .is_some_and(|v| !matches!(v, "running" | "starting"))
         {
-            ("Controller stopped", SUN)
+            (ui_text!("Controller stopped", "控制端已停止"), SUN)
         } else if s.controller.is_none() {
-            ("In progress · last recorded", BLUE)
+            (
+                ui_text!("In progress · last recorded", "进行中 · 上次记录"),
+                BLUE,
+            )
         } else {
-            ("Running", BLUE)
+            (ui_text!("Running", "运行中"), BLUE)
         };
         let compact = height < 13 || width < 62;
         let w = usize::from(width);
@@ -124,7 +166,8 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
             format!(" / {}", clean(&run.run)).fg(DIM),
         ];
         if has_chat && !(a.wide && a.sidebar) {
-            header.push(format!("   {}/{} valid", run.valid, run.tasks).fg(BLUE));
+            header
+                .push(ui_format!("   {}/{} valid", "   {}/{} 有效", run.valid, run.tasks).fg(BLUE));
         }
         lines.push(Line::from(header));
         if has_chat && (a.wide && a.sidebar || height < 12) {
@@ -148,12 +191,12 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
             if let Some(first) = spec.expect.first() {
                 let extra = spec.expect.len() - 1;
                 let suffix = if extra > 0 {
-                    format!("  +{extra} more")
+                    ui_format!("  +{extra} more", "  另有 {extra} 项")
                 } else {
                     String::new()
                 };
                 lines.push(Line::from(vec![
-                    "Output   ".fg(DIM),
+                    ui_text!("Output   ", "输出   ").fg(DIM),
                     preview(first, w.saturating_sub(9 + suffix.width())).into(),
                     suffix.fg(DIM),
                 ]));
@@ -174,21 +217,25 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
         lines.push(progress);
         if run.retried + run.failed + run.blocked > 0 {
             lines.push(Line::from(
-                format!(
+                ui_format!(
                     "{} retried   {} failed   {} blocked",
-                    run.retried, run.failed, run.blocked
+                    "{} 项已重试   {} 项失败   {} 项受阻",
+                    run.retried,
+                    run.failed,
+                    run.blocked
                 )
                 .fg(SUN),
             ));
         }
         if let Some(stage) = &run.retest {
             let label = if stage.winners.is_empty() {
-                "Initial sweep"
+                ui_text!("Initial sweep", "首轮")
             } else {
-                "Retest"
+                ui_text!("Retest", "复测")
             };
-            lines.push(dim(&format!(
+            lines.push(dim(&ui_format!(
                 "{label}   ·   top {} on @{}   ·   {} repeats each",
+                "{label}   ·   选择前 {} 项，基准 @{}   ·   各重复 {} 次",
                 stage.rule.top,
                 a.fleet.label(&stage.baseline),
                 stage.rule.repeats
@@ -199,20 +246,27 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
         {
             if queue.ready {
                 lines.push(Line::from(
-                    "All samples received   ·   keep workers awake".fg(MINT),
+                    ui_text!(
+                        "All samples received   ·   keep workers awake",
+                        "已收到所有样本   ·   请保持工作节点唤醒"
+                    )
+                    .fg(MINT),
                 ));
             } else if run
                 .retest
                 .as_ref()
                 .is_some_and(|s| s.winners.is_empty() && queue.received == s.initial)
             {
-                lines.push(dim(
+                lines.push(dim(ui_text!(
                     "First stage received   ·   reconnect for selection and retest",
-                ));
+                    "已收到第一阶段样本   ·   请重新连接以筛选并复测"
+                )));
             } else {
-                lines.push(dim(&format!(
+                lines.push(dim(&ui_format!(
                     "Offline queue   {}/{} received   ·   stay connected",
-                    queue.received, run.tasks
+                    "离线队列   已收到 {}/{}   ·   请保持连接",
+                    queue.received,
+                    run.tasks
                 )));
             }
         }
@@ -221,9 +275,9 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
         }
         if run.devices.len() > 1 {
             let allocation = if run.devices[0].assigned.is_some() {
-                "PER DEVICE"
+                ui_text!("PER DEVICE", "每台设备")
             } else {
-                "SHARED QUEUE"
+                ui_text!("SHARED QUEUE", "共享队列")
             };
             lines.push(dim(allocation));
             for device in run.devices.iter().take(5) {
@@ -233,19 +287,25 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
                     let size = usize::from(width.saturating_sub(42)).clamp(4, 22);
                     line.spans.extend(meter(device.valid, goal, size).spans);
                 } else {
-                    line.spans.push(format!("{} valid", device.valid).bold());
+                    line.spans
+                        .push(ui_format!("{} valid", "{} 有效", device.valid).bold());
                 }
                 if device.active > 0 {
                     line.spans
-                        .push(format!("   {} active", device.active).fg(SUN));
+                        .push(ui_format!("   {} active", "   {} 活跃", device.active).fg(SUN));
                 } else if width >= 56 {
-                    line.spans
-                        .push(format!("   {} attempts", device.attempts).fg(DIM));
+                    line.spans.push(
+                        ui_format!("   {} attempts", "   {} 次尝试", device.attempts).fg(DIM),
+                    );
                 }
                 lines.push(line);
             }
             if run.devices.len() > 5 {
-                lines.push(dim(&format!("+ {} more devices", run.devices.len() - 5)));
+                lines.push(dim(&ui_format!(
+                    "+ {} more devices",
+                    "另有 {} 台设备",
+                    run.devices.len() - 5
+                )));
             }
             lines.push(Line::default());
         }
@@ -281,7 +341,11 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
             lines.push(Line::from(vec![
                 format!("@{label:<12} ").fg(BLUE),
                 format!("{}  ", r["task"].as_str().unwrap_or("")).into(),
-                format!("{}   {detail}", r["state"].as_str().unwrap_or("")).fg(DIM),
+                format!(
+                    "{}   {detail}",
+                    super::language::state(r["state"].as_str().unwrap_or(""))
+                )
+                .fg(DIM),
             ]));
         }
         if let Some(problem) = run.problems.first() {
@@ -290,77 +354,96 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
             ));
         }
         if run.pending > 0 && (s.paused || state == "Controller stopped") {
-            lines.push(dim("Use /resume to schedule the remaining samples."));
+            lines.push(dim(ui_text!(
+                "Use /resume to schedule the remaining samples.",
+                "输入 /resume 继续调度剩余样本。"
+            )));
         }
         if run.complete() {
             lines.push(Line::from(vec![
                 "/analyze".fg(BLUE).bold(),
-                "   Ask about these results".into(),
+                ui_text!("   Ask about these results", "   询问这些结果").into(),
             ]));
         }
         if run.pending == 0 {
             lines.push(Line::from(vec![
                 "/report".fg(BLUE),
-                "    Verify result files".fg(DIM),
+                ui_text!("    Verify result files", "    校验结果文件").fg(DIM),
             ]));
         }
     } else {
-        lines.push(Line::from("What would you like to run?".bold()));
-        lines.push(dim(
-            "Describe a goal to preview a plan, or choose an action.",
+        lines.push(Line::from(
+            ui_text!("What would you like to run?", "想运行什么？").bold(),
         ));
+        lines.push(dim(ui_text!(
+            "Describe a goal to preview a plan, or choose an action.",
+            "描述目标以预览计划，或选择一项操作。"
+        )));
         lines.push(Line::default());
-        lines.push(Line::from("Distributed Agent Harness".fg(BLUE).bold()));
+        lines.push(Line::from(
+            ui_text!("Distributed Agent Harness", "分布式 Agent 平台")
+                .fg(BLUE)
+                .bold(),
+        ));
         lines.push(Line::from(vec![
             "/setup    ".fg(BLUE).bold(),
             if width >= 51 {
                 a.setup.summary()
             } else {
-                "Set up local agents".into()
+                ui_text!("Set up local agents", "配置本地 Agent").into()
             }
             .into(),
+        ]));
+        lines.push(Line::from(vec![
+            "/chat lab ".fg(BLUE),
+            ui_text!("One conversation across devices", "在一个对话中协调设备").into(),
         ]));
         if a.fleet.members.len() <= 1 {
             lines.push(Line::from(vec![
                 "/pair     ".fg(BLUE),
-                "Connect another device".into(),
+                ui_text!("Connect another device", "连接另一台设备").into(),
             ]));
             lines.push(Line::from(vec![
                 "/node     ".fg(BLUE),
-                "Start a local worker".into(),
+                ui_text!("Start a local worker", "启动本机工作节点").into(),
             ]));
         } else {
             lines.push(Line::from(vec![
                 "/grants   ".fg(BLUE),
-                "Choose an approved program".into(),
+                ui_text!("Choose an approved program", "选择已授权程序").into(),
             ]));
             lines.push(Line::from(vec![
                 "/doctor   ".fg(BLUE),
-                "Check device connections".into(),
+                ui_text!("Check device connections", "检查设备连接").into(),
             ]));
         }
         lines.push(Line::from(vec![
             "/start    ".fg(BLUE),
-            "Try a CPU comparison".into(),
+            ui_text!("Try a CPU comparison", "尝试 CPU 对比实验").into(),
         ]));
         lines.push(Line::from(vec![
             "/mcp      ".fg(BLUE),
-            "Connect your agent".into(),
+            ui_text!("Connect your agent", "接入你的 Agent").into(),
         ]));
         lines.push(Line::default());
-        lines.push(dim("Review model requests and script starts separately."));
+        lines.push(dim(ui_text!(
+            "Review model requests and script starts separately.",
+            "模型调用和脚本启动需要分别确认。"
+        )));
     }
     lines
 }
 
 fn control(a: &Live, height: u16) -> Vec<Row> {
-    let mut lines = vec![Line::from("Mission Control".fg(SUN).bold())];
+    let mut lines = vec![Line::from(
+        ui_text!("Mission Control", "控制面板").fg(SUN).bold(),
+    )];
     let s = &a.snapshot;
     let tight = height < 21;
     if !tight {
         lines.push(Line::default());
     }
-    lines.push(dim("DEVICES"));
+    lines.push(dim(ui_text!("DEVICES", "设备")));
     let limit = if tight { 3 } else { 5 };
     let mut members: Vec<_> = a.fleet.members.iter().collect();
     members.sort_by_key(|(id, name)| {
@@ -377,11 +460,11 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
             .as_ref()
             .and_then(|run| run.devices.iter().find(|d| d.device == *id));
         let (detail, color) = match a.availability.status(id) {
-            _ if local => ("this device".into(), DIM),
-            Some((true, 0)) => ("online".into(), MINT),
-            Some((true, 1)) => ("online · 1 grant".into(), MINT),
-            Some((true, n)) => (format!("online · {n} grants"), MINT),
-            Some((false, _)) => ("unreachable".into(), SUN),
+            _ if local => (ui_text!("this device", "本机").into(), DIM),
+            Some((true, 0)) => (ui_text!("online", "在线").into(), MINT),
+            Some((true, 1)) => (ui_text!("online · 1 grant", "在线 · 1 项授权").into(), MINT),
+            Some((true, n)) => (ui_format!("online · {n} grants", "在线 · {n} 项授权"), MINT),
+            Some((false, _)) => (ui_text!("unreachable", "无法连接").into(), SUN),
             None => ("paired".into(), DIM),
         };
         let device = format!("@{}", preview(label, 12));
@@ -395,13 +478,47 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
             && let Some(d) = progress
             && (d.active > 0 || d.valid > 0)
         {
-            lines.push(dim(&format!("  {} valid   {} active", d.valid, d.active)));
+            lines.push(dim(&ui_format!(
+                "  {} valid   {} active",
+                "  {} 有效   {} 活跃",
+                d.valid,
+                d.active
+            )));
         }
     }
     if a.fleet.members.len() > limit {
-        lines.push(dim(&format!(
+        lines.push(dim(&ui_format!(
             "+{} more   /fleet",
+            "另有 {} 台   /fleet",
             a.fleet.members.len() - limit
+        )));
+    }
+    if let Some(mission) = &a.thread {
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            ui_text!("PIPELINES  ", "流水线  ").fg(DIM),
+            preview(mission, 16).fg(BLUE),
+        ]));
+        if s.recent.is_empty() {
+            lines.push(dim(ui_text!("No work started yet", "尚未开始")));
+        }
+        for p in s.recent.iter().take(if tight { 2 } else { 4 }) {
+            let state = p["state"].as_str().unwrap_or_default();
+            let color = match state {
+                "succeeded" => MINT,
+                "running" | "pending" => BLUE,
+                _ => SUN,
+            };
+            let id = preview(p["id"].as_str().unwrap_or_default(), 11);
+            lines.push(Line::from(vec![
+                format!("{id}  ").bold(),
+                format!("{}/{} ", p["completed"], p["stages"]).fg(DIM),
+                super::language::state(state).to_owned().fg(color),
+            ]));
+        }
+        lines.push(dim(ui_text!(
+            "/activity   Open details",
+            "/activity   查看详情"
         )));
     }
     if let Some(task) = &a.direct {
@@ -410,7 +527,7 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
         }
         let label = a.fleet.label(task.field("device"));
         lines.push(Line::from(vec![
-            "DIRECT TASK   ".fg(DIM),
+            ui_text!("DIRECT TASK   ", "单个任务   ").fg(DIM),
             format!("@{label}").fg(BLUE),
         ]));
         let title = format!("{} / {}", task.field("mission"), task.field("task"));
@@ -430,7 +547,7 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
         if !tight {
             lines.push(Line::default());
         }
-        lines.push(dim("CURRENT RUN"));
+        lines.push(dim(ui_text!("CURRENT RUN", "当前实验")));
         lines.push(Line::from(vec![
             preview(&run.mission, 12).bold(),
             format!(" / {}", clean(&run.run)).fg(DIM),
@@ -449,51 +566,70 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
         }
         if run.blocked + run.failed > 0 {
             lines.push(Line::from(
-                format!("{} failed   {} blocked", run.failed, run.blocked).fg(SUN),
+                ui_format!(
+                    "{} failed   {} blocked",
+                    "{} 项失败   {} 项受阻",
+                    run.failed,
+                    run.blocked
+                )
+                .fg(SUN),
             ));
         } else if run.pending > 0 {
-            lines.push(dim(&format!(
+            lines.push(dim(&ui_format!(
                 "{} pending   {} retried",
-                run.pending, run.retried
+                "{} 项待处理   {} 项已重试",
+                run.pending,
+                run.retried
             )));
         }
         if height >= 16
             && let Some(state) = &s.controller
         {
-            lines.push(dim(&format!("Controller   {state}")));
+            lines.push(dim(&ui_format!("Controller   {state}", "控制端   {state}")));
         }
     }
     if !tight {
         lines.push(Line::default());
     }
-    lines.push(dim("MASTER AGENT"));
+    lines.push(dim(ui_text!("MASTER AGENT", "主 Agent")));
     lines.push(Line::from(vec![
-        AGENTS[a.agent].fg(MINT).bold(),
+        agent_name(a.agent).fg(MINT).bold(),
         "   /agents".fg(DIM),
     ]));
     for value in s
         .resources
         .iter()
         .filter(|v| {
-            v.ends_with("·   unknown")
-                || v.ends_with("·   exhausted")
-                || v.ends_with("·   available")
+            v.ends_with(ui_text!("·   unknown", "·   未知"))
+                || v.ends_with(ui_text!("·   exhausted", "·   已用完"))
+                || v.ends_with(ui_text!("·   available", "·   可用"))
         })
         .take(4)
     {
-        let color = if value.ends_with("·   exhausted") {
+        let color = if value.ends_with(ui_text!("·   exhausted", "·   已用完")) {
             SUN
-        } else if value.ends_with("·   available") {
+        } else if value.ends_with(ui_text!("·   available", "·   可用")) {
             MINT
         } else {
             DIM
         };
         lines.push(Line::from(
-            preview(&value.replace("·   unknown", "·   no quota data"), 32).fg(color),
+            preview(
+                &value.replace(
+                    ui_text!("·   unknown", "·   未知"),
+                    ui_text!("·   no quota data", "·   暂无额度数据"),
+                ),
+                32,
+            )
+            .fg(color),
         ));
     }
     if s.turns > 0 {
-        lines.push(text(&format!("{} recorded tokens", s.tokens)));
+        lines.push(text(&ui_format!(
+            "{} recorded tokens",
+            "已记录 {} 个 Token",
+            s.tokens
+        )));
     }
     lines.push(dim("/usage   /refresh"));
     lines
@@ -506,7 +642,7 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
     f.render_widget(Clear, area);
     f.buffer_mut().set_style(area, Style::new().bg(PANEL));
     if opts.is_empty() {
-        row(f, area, 0, dim("  No matches"));
+        row(f, area, 0, dim(ui_text!("  No matches", "  未找到匹配项")));
         return;
     }
     let start = (a.editor.selected + 1).saturating_sub(h as usize);
@@ -549,16 +685,28 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
 }
 
 fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &'static str) {
-    let close = "↑↓ Scroll    Esc Close";
+    let close = ui_text!("↑↓ Scroll    Esc Close", "↑↓ 滚动    Esc 关闭");
     match sheet {
+        Sheet::File(view) => view.lines(width),
+        Sheet::Request(form) => form.lines(&a.fleet, width),
+        Sheet::Device(profile) => profile.lines(a, width),
+        Sheet::Nearby(browser) => browser.lines(&a.fleet.local, width),
         Sheet::Fleet(selected) => {
             let mut lines = Vec::new();
-            let mut hint = close;
+            let mut hint = ui_text!(
+                "D Device details   ↑↓ Scroll   Esc",
+                "D 设备详情   ↑↓ 滚动   Esc"
+            );
             let pending = &a.snapshot.pending;
             if let Some(peer) = selected
                 && let Some(index) = pending.iter().position(|id| id == peer)
             {
-                lines.push(format!("Pending   {} / {}", index + 1, pending.len()));
+                lines.push(ui_format!(
+                    "Pending   {} / {}",
+                    "待审批   {} / {}",
+                    index + 1,
+                    pending.len()
+                ));
                 lines.push(peer.clone());
                 if pending.len() > 1 {
                     let start = index.saturating_sub(2).min(pending.len().saturating_sub(5));
@@ -568,107 +716,222 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
                     }
                 }
                 lines.push(String::new());
-                hint = "↑↓ Pick  Enter Review  Esc Close";
+                hint = ui_text!(
+                    "↑↓ Pick  Enter Review  Esc Close",
+                    "↑↓ 选择  Enter 审阅  Esc 关闭"
+                );
             }
             for id in &a.snapshot.joining {
-                lines.push(format!("Approved   ·   waiting for {id}"));
+                lines.push(ui_format!(
+                    "Approved   ·   waiting for {id}",
+                    "已批准   ·   等待 {id}"
+                ));
             }
             for (id, name) in &a.fleet.members {
                 let tag = if *id == a.dev.id().to_string() {
-                    "this device"
+                    ui_text!("this device", "本机")
                 } else {
                     "paired"
                 };
                 let reachability = match a.availability.status(id) {
-                    Some((true, _)) => "   ·   online",
-                    Some((false, _)) => "   ·   unreachable",
+                    Some((true, _)) => ui_text!("   ·   online", "   ·   在线"),
+                    Some((false, _)) => ui_text!("   ·   unreachable", "   ·   无法连接"),
                     None => "",
                 };
-                lines.extend([
-                    format!("@{name:<14}   ·   {tag}{reachability}"),
-                    id.clone(),
-                    String::new(),
-                ]);
+                lines.push(format!("@{name:<14}   ·   {tag}{reachability}"));
+                if let Some(details) = a
+                    .availability
+                    .capabilities(id)
+                    .and_then(super::share::hardware)
+                {
+                    lines.push(details);
+                }
+                lines.extend([id.clone(), String::new()]);
             }
-            ("Fleet".into(), lines, hint)
+            (ui_text!("Fleet", "设备列表").into(), lines, hint)
         }
         Sheet::PairRequest(peer) => (
-            "Review pairing request".into(),
+            ui_text!("Review pairing request", "审阅配对申请").into(),
             vec![
-                "Compare the full ID with the device asking to join.".into(),
+                ui_text!(
+                    "Compare the full ID with the device asking to join.",
+                    "请与申请加入的设备核对完整 ID。"
+                )
+                .into(),
                 String::new(),
                 peer.clone(),
                 String::new(),
-                "Approval lets this device join the fleet. It grants no execution rights.".into(),
+                ui_text!(
+                    "Approval lets this device join the fleet. It grants no execution rights.",
+                    "批准后该设备可以加入设备组，不会获得执行权限。"
+                )
+                .into(),
             ],
-            "Y Approve  N Reject  Esc Back",
+            ui_text!("Y Approve  N Reject  Esc Back", "Y 批准  N 拒绝  Esc 返回"),
         ),
         Sheet::Page(title, lines) => (title.clone(), lines.clone(), close),
+        Sheet::Pipeline(id, lines) => (
+            ui_format!("Pipeline   /   {id}", "流水线   /   {id}"),
+            lines.clone(),
+            ui_text!("V Results   ↑↓ Scroll   Esc", "V 结果   ↑↓ 滚动   Esc"),
+        ),
         Sheet::Task => {
             let (title, lines) = a.direct.as_ref().expect("task selected").page(&a.fleet);
-            (title, lines, close)
+            let hint = if a
+                .direct
+                .as_ref()
+                .is_some_and(|t| t.first_output().is_some())
+            {
+                ui_text!("V Results   ↑↓ Scroll   Esc", "V 结果   ↑↓ 滚动   Esc")
+            } else {
+                close
+            };
+            (title, lines, hint)
         }
-        Sheet::Reader(..) | Sheet::Picker(_) => unreachable!("full-screen view"),
+        Sheet::Reader(..) | Sheet::Picker(_) | Sheet::Appearance(_) => {
+            unreachable!("full-screen view")
+        }
         Sheet::Details(menu) => menu.details(),
         Sheet::Invitation(pair) => {
             if pair.expired() {
                 return (
-                    "Pair device".into(),
-                    vec!["Invitation expired. Close this panel and run /pair again.".into()],
-                    "Esc Close",
+                    ui_text!("Pair device", "配对设备").into(),
+                    vec![
+                        ui_text!(
+                            "Invitation expired. Close this panel and run /pair again.",
+                            "邀请已过期。请关闭面板，重新输入 /pair。"
+                        )
+                        .into(),
+                    ],
+                    ui_text!("Esc Close", "Esc 关闭"),
                 );
             }
             let hint = match pair.copy {
-                _ if a.task.is_some() => "Copying…   Esc Close",
-                CopyStatus::Ready => "C Copy invitation   Esc Close",
-                CopyStatus::Copied => "Copied to clipboard   Esc Close",
-                CopyStatus::Unavailable => "C Retry copy   Esc Close",
+                _ if a.task.is_some() => ui_text!("Copying…   Esc Close", "正在复制…   Esc 关闭"),
+                CopyStatus::Ready => {
+                    ui_text!("C Copy invitation   Esc Close", "C 复制邀请   Esc 关闭")
+                }
+                CopyStatus::Copied => ui_text!(
+                    "Copied to clipboard   Esc Close",
+                    "已复制到剪贴板   Esc 关闭"
+                ),
+                CopyStatus::Unavailable => {
+                    ui_text!("C Retry copy   Esc Close", "C 重试复制   Esc 关闭")
+                }
             };
             let mut lines = vec![
-                if matches!(pair.copy, CopyStatus::Unavailable) {
-                    "Clipboard unavailable. Select the full invitation below. Enlarge the window if needed.".into()
-                } else {
-                    "Paste this private invitation in Sundancer on the other device.".into()
-                },
-                "Single use   ·   valid for 5 minutes".into(),
-                String::new(),
-                pair.text.clone(),
-                String::new(),
-                "Check the full device ID before approving in /fleet.".into(),
-                format!("Owner   {}", a.dev.id()),
+                ui_text!(
+                    "Single use   ·   valid for 5 minutes",
+                    "仅限一次   ·   5 分钟内有效"
+                )
+                .into(),
+                ui_text!(
+                    "Send this invitation privately. Paste it at the other device's empty prompt.",
+                    "请私下发送此邀请，粘贴到另一台设备的空输入框。"
+                )
+                .into(),
             ];
-            if !a.snapshot.pending.is_empty() {
-                lines.insert(0, "Request received. Press R to review.".into());
+            if matches!(pair.copy, CopyStatus::Unavailable) {
+                lines.push(
+                    ui_text!(
+                        "Clipboard unavailable. Use V to select the text manually.",
+                        "剪贴板不可用。按 V 显示内容并手动选择。"
+                    )
+                    .into(),
+                );
             }
-            ("Pair device".into(), lines, hint)
+            if pair.revealed {
+                lines.extend([
+                    ui_text!(
+                        "V Hide text   ·   Select only the invitation below.",
+                        "V 隐藏内容   ·   请仅选择下方邀请。"
+                    )
+                    .into(),
+                    String::new(),
+                    pair.text.clone(),
+                    String::new(),
+                ]);
+            } else {
+                lines.push(
+                    ui_text!(
+                        "V Show text   ·   Invitation hidden",
+                        "V 显示内容   ·   邀请已隐藏"
+                    )
+                    .into(),
+                );
+            }
+            lines.push(
+                ui_text!(
+                    "Check the full device ID before approving in /fleet.",
+                    "在 /fleet 批准前请核对完整设备 ID。"
+                )
+                .into(),
+            );
+            lines.push(ui_format!("Owner   {}", "所有者   {}", a.dev.id()));
+            if !a.snapshot.pending.is_empty() {
+                lines.insert(
+                    0,
+                    ui_text!(
+                        "Request received. Press R to review.",
+                        "收到申请。按 R 审阅。"
+                    )
+                    .into(),
+                );
+            }
+            (ui_text!("Pair device", "配对设备").into(), lines, hint)
         }
         Sheet::Setup => (
-            "Set up local agents".into(),
+            ui_text!("Set up local agents", "配置本地 Agent").into(),
             a.setup.lines(a.selected, width),
             if width < 48 {
-                "↑↓  R Rescan  PgDn  Esc Back"
+                ui_text!("↑↓  R Rescan  PgDn  Esc Back", "↑↓  R 重扫  PgDn  Esc 返回")
             } else {
-                "↑↓ Pick   Enter Select   R Rescan   Esc Back"
+                ui_text!(
+                    "↑↓ Pick   Enter Select   R Rescan   Esc Back",
+                    "↑↓ 选择   Enter 确定   R 重扫   Esc 返回"
+                )
             },
         ),
         Sheet::SetupReview(request) => request.review(),
         Sheet::Agents => {
             let lines = vec![
-                "Auto   ·   rank by observed quota and reset time".into(),
+                ui_text!(
+                    "Auto   ·   rank by observed quota and reset time",
+                    "自动   ·   根据已知额度和重置时间排序"
+                )
+                .into(),
                 a.setup.agent_label(0),
                 a.setup.agent_label(1),
                 String::new(),
-                "Auto tries each available local CLI once. Pinning one disables handoff.".into(),
-                "Name @arch/claude in a goal or /analyze for a remote CLI.".into(),
-                "Monitoring and script execution never invoke Pilot.".into(),
+                ui_text!(
+                    "Auto tries each available local CLI once. Pinning one disables handoff.",
+                    "自动模式会依次尝试各个可用的本地 CLI，每个最多一次。指定 Agent 后不会切换。"
+                )
+                .into(),
+                ui_text!(
+                    "Name @arch/claude in a goal or /analyze for a remote CLI.",
+                    "在目标或 /analyze 中写明 @arch/claude 即可指定远程 CLI。"
+                )
+                .into(),
+                ui_text!(
+                    "Monitoring and script execution never invoke Pilot.",
+                    "监控和脚本执行不会调用 Pilot。"
+                )
+                .into(),
             ];
             (
-                "Master agent".into(),
+                ui_text!("Master agent", "主 Agent").into(),
                 lines,
                 if width < 48 {
-                    "↑↓ Pick   Enter   S Setup   Esc"
+                    ui_text!(
+                        "↑↓ Pick   Enter   S Setup   Esc",
+                        "↑↓ 选择   Enter   S 设置   Esc"
+                    )
                 } else {
-                    "↑↓ Choose   Enter Select   S Setup   Esc Cancel"
+                    ui_text!(
+                        "↑↓ Choose   Enter Select   S Setup   Esc Cancel",
+                        "↑↓ 选择   Enter 确定   S 设置   Esc 取消"
+                    )
                 },
             )
         }
@@ -676,26 +939,51 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
             title.clone(),
             lines.clone(),
             match work {
-                Work::Analyze(..) => "Y Analyze    Esc Cancel    ↑↓ Scroll",
-                Work::Goal(..) => "Y Request plan    Esc Cancel",
-                Work::Draft(..) | Work::Share(share::Action::Design(..)) => {
-                    "Y Request draft    Esc Cancel"
+                Work::Analyze(..) => ui_text!(
+                    "Y Analyze    Esc Cancel    ↑↓ Scroll",
+                    "Y 分析    Esc 取消    ↑↓ 滚动"
+                ),
+                Work::Goal(..) => {
+                    ui_text!("Y Request plan    Esc Cancel", "Y 请求计划    Esc 取消")
                 }
-                Work::ApproveGrant(_) => "Y Grant access   Esc Cancel",
-                Work::RevokeGrant(_) => "Y Revoke access   Esc Cancel",
-                Work::Share(share::Action::Approve(_)) => "Y Approve   Esc Cancel",
-                Work::Share(share::Action::Decline(_)) => "Y Decline   Esc Cancel",
-                Work::Share(share::Action::Deliver(_)) => "Y Share script   Esc Cancel",
+                Work::Draft(..) | Work::Share(share::Action::Design(..)) => {
+                    ui_text!("Y Request draft    Esc Cancel", "Y 请求草稿    Esc 取消")
+                }
+                Work::File(_) => ui_text!("Y Download   Esc Cancel", "Y 下载   Esc 取消"),
+                Work::Restart(_) => ui_text!("Y Restart   Esc Cancel", "Y 重启   Esc 取消"),
+                Work::ApproveGrant(_) => {
+                    ui_text!("Y Grant access   Esc Cancel", "Y 授权   Esc 取消")
+                }
+                Work::RevokeGrant(_) => {
+                    ui_text!("Y Revoke access   Esc Cancel", "Y 撤销授权   Esc 取消")
+                }
+                Work::Share(share::Action::Approve(_)) => {
+                    ui_text!("Y Approve   Esc Cancel", "Y 批准   Esc 取消")
+                }
+                Work::Share(share::Action::Decline(_)) => {
+                    ui_text!("Y Decline   Esc Cancel", "Y 拒绝   Esc 取消")
+                }
+                Work::Share(share::Action::Deliver(_)) => {
+                    ui_text!("Y Share script   Esc Cancel", "Y 分享脚本   Esc 取消")
+                }
                 Work::Direct(request) => request.hint(),
-                _ => "Y Confirm    Esc Cancel    ↑↓ Scroll",
+                Work::Chat(action) => action.hint(),
+                Work::Pipeline(action) => action.hint(),
+                _ => ui_text!(
+                    "Y Confirm    Esc Cancel    ↑↓ Scroll",
+                    "Y 确认    Esc 取消    ↑↓ 滚动"
+                ),
             },
         ),
         Sheet::Plan(plan, warnings) => {
             let lines = approval_lines(a, plan, warnings);
             (
-                "Review plan".into(),
+                ui_text!("Review plan", "审阅计划").into(),
                 lines,
-                "Y Start    Esc Cancel    ↑↓ Scroll",
+                ui_text!(
+                    "Y Start    Esc Cancel    ↑↓ Scroll",
+                    "Y 启动    Esc 取消    ↑↓ 滚动"
+                ),
             )
         }
     }
@@ -704,36 +992,45 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
 fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<String> {
     let spec = &plan.spec;
     let mode = if spec.each_target {
-        "each device"
+        ui_text!("each device", "每台设备各自运行")
     } else {
-        "split across devices"
+        ui_text!("split across devices", "在设备间分配")
     };
     let schedule = if plan.replicated { "Raft" } else { "direct" };
     let mut lines = vec![
-        format!(
+        ui_format!(
             "{}   /   {}   ·   {} samples   ·   {mode}",
-            spec.mission, spec.run, plan.samples
+            "{}   /   {}   ·   {} 个样本   ·   {mode}",
+            spec.mission,
+            spec.run,
+            plan.samples
         ),
-        format!(
+        ui_format!(
             "{} repeats   ·   ≤{} executions   ·   {schedule}",
-            spec.repeats, plan.max_executions
+            "重复 {} 次   ·   最多执行 {} 次   ·   {schedule}",
+            spec.repeats,
+            plan.max_executions
         ),
-        "Execution budget   0 model calls   ·   native processes, no sandbox".into(),
-        format!(
+        ui_text!(
+            "Execution budget   0 model calls   ·   native processes, no sandbox",
+            "执行预算   不调用模型   ·   原生进程，无沙箱"
+        )
+        .into(),
+        ui_format!(
             "Transfer   {}",
+            "传输   {}",
             if spec.expect.is_empty() {
-                "all permitted top-level files".into()
+                ui_text!("all permitted top-level files", "允许的所有顶层文件").into()
             } else {
                 spec.expect.join(", ")
             }
         ),
-        format!("Results   {}", plan.settings.into.display()),
+        ui_format!("Results   {}", "结果   {}", plan.settings.into.display()),
     ];
     lines.splice(3..3, warnings.iter().cloned());
     if let Some(rule) = spec.retest {
         let baseline = a.fleet.label(&spec.targets[0].device);
-        lines.insert(2, format!(
-            "Rank by mean throughput on @{baseline}. Retest the top {} combinations {} times per device.",
+        lines.insert(2, ui_format!("Rank by mean throughput on @{baseline}. Retest the top {} combinations {} times per device.", "根据 @{baseline} 上的平均吞吐量排序。每台设备复测前 {} 种组合，每种 {} 次。",
             rule.top, rule.repeats
         ));
     }
@@ -745,8 +1042,8 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
         let p = &plan.programs[&target.device];
         let timeout = p
             .timeout_secs
-            .map(|s| format!("{s}s limit"))
-            .unwrap_or_else(|| "no timeout".into());
+            .map(|s| ui_format!("{s}s limit", "限时 {s} 秒"))
+            .unwrap_or_else(|| ui_text!("no timeout", "不限时").into());
         lines.push(format!(
             "@{}  {} {}   ·   {}   ·   {timeout}",
             a.fleet.label(&target.device),
@@ -760,36 +1057,43 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
             .saturating_sub(sundancer_beacon::now_ms())
             .max(0)
             / 60_000;
-        let limit = p
-            .max_runs
-            .map(|n| match p.remaining_runs {
-                Some(left) => format!("{left} of {n} attempts left"),
-                None => format!("{n} attempts total"),
-            })
-            .unwrap_or_else(|| "uncapped attempts".into());
-        lines.push(format!("  Grant   expires in {expiry}m   ·   {limit}"));
+        let limit = super::grants::attempt_budget(p);
+        lines.push(ui_format!(
+            "  Grant   expires in {expiry}m   ·   {limit}",
+            "  授权   {expiry} 分钟后到期   ·   {limit}"
+        ));
         if !p.outputs.is_empty() {
-            lines.push(format!("  Permitted files   {}", p.outputs.join(", ")));
+            lines.push(ui_format!(
+                "  Permitted files   {}",
+                "  允许的文件   {}",
+                p.outputs.join(", ")
+            ));
         }
         if let Some(id) = &p.snapshot {
-            lines.push(format!("  Snapshot   {id}"));
+            lines.push(ui_format!("  Snapshot   {id}", "  快照   {id}"));
         }
     }
     lines.push(String::new());
-    lines.push(format!(
+    lines.push(ui_format!(
         "Parallel limit   {} total   ·   {} per device",
+        "并行上限   总计 {}   ·   每台设备 {}",
         plan.settings.concurrency,
         plan.settings.worker_limit(spec)
     ));
     if plan.settings.offline {
         lines.push(
-            "Offline queue   ·   wait for all workers to acknowledge before disconnecting.".into(),
+            ui_text!(
+                "Offline queue   ·   wait for all workers to acknowledge before disconnecting.",
+                "离线队列   ·   断开连接前请等待所有工作节点确认收到。"
+            )
+            .into(),
         );
-        lines.push("Pause holds new submissions only. Accepted work continues. Retries and collection need the controller.".into());
+        lines.push(ui_text!("Pause holds new submissions only. Accepted work continues. Retries and collection need the controller.", "暂停只影响新提交的任务。已接收的工作会继续执行。重试和收集结果需要控制端在线。").into());
     }
     if spec.each_target && spec.targets.len() > 1 {
-        lines.push(format!(
+        lines.push(ui_format!(
             "Comparison baseline   @{}",
+            "比较基准   @{}",
             a.fleet.label(&spec.targets[0].device)
         ));
     }
@@ -802,31 +1106,79 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
 fn field_style(sheet: &Sheet, line: &str) -> Style {
     let normal = Style::new();
     if matches!(sheet, Sheet::Setup) {
-        if line.starts_with("Enter") {
+        if line.starts_with("Enter") || line.starts_with("I ") {
             return normal.fg(BLUE).bold();
         }
-        if line.contains("Signed in") {
+        if line.contains("已登录")
+            || line.starts_with("Skill 和 MCP 已就绪")
+            || line.contains("Signed in")
+            || line.starts_with("Skill and MCP ready")
+        {
             return normal.fg(MINT);
         }
-        if line.contains("Missing") || line.contains("failed") || line.contains("Sign in") {
+        if line.contains("未安装")
+            || line.contains("失败")
+            || line.contains("请登录")
+            || line.contains("Missing")
+            || line.contains("failed")
+            || line.contains("Sign in")
+        {
             return normal.fg(SUN);
         }
     }
-    if matches!(sheet, Sheet::Invitation(_) | Sheet::Agents) {
+    if matches!(sheet, Sheet::Invitation(_)) {
+        return if line.starts_with("V ")
+            || line.starts_with("所有者   ")
+            || line.starts_with("Owner   ")
+        {
+            normal.fg(BLUE).bold()
+        } else if line.starts_with("Clipboard unavailable")
+            || line.starts_with("剪贴板不可用")
+            || line.starts_with("邀请已过期")
+            || line.starts_with("Invitation expired")
+        {
+            normal.fg(SUN).bold()
+        } else {
+            normal
+        };
+    }
+    if matches!(sheet, Sheet::Agents) {
         return normal;
     }
-    if matches!(sheet, Sheet::Fleet(_)) && line.starts_with('›') {
+    if matches!(
+        sheet,
+        Sheet::Fleet(_) | Sheet::Nearby(_) | Sheet::Device(_) | Sheet::Request(_)
+    ) && line.starts_with('›')
+    {
         return normal.bg(SELECTED).bold();
     }
-    if matches!(sheet, Sheet::Page(title, _) if title == "Usage") {
-        if line.ends_with("·   available") {
+    if matches!(sheet, Sheet::Page(title, _) if title == "Usage" || title == "用量") {
+        if line.ends_with(ui_text!("·   available", "·   可用")) {
             return normal.fg(MINT).bold();
         }
-        if line.ends_with("·   unknown") {
+        if line.ends_with(ui_text!("·   unknown", "·   未知")) {
             return normal.fg(DIM);
         }
     }
     if [
+        "无沙箱",
+        "没有沙箱",
+        "不限制",
+        "不限次数",
+        "不限时",
+        "无限制",
+        "所有顶层",
+        "所有可用",
+        "已用完",
+        "已过期",
+        "已撤销",
+        "无法连接",
+        "不可用",
+        "无法访问",
+        "失败   ",
+        "已取消   ",
+        "未获授权",
+        "没有剩余",
         "unlimited",
         "uncapped",
         "no sandbox",
@@ -862,6 +1214,12 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         return normal.fg(DIM);
     }
     if [
+        "调用方 @",
+        "项目 ",
+        "规划器 ",
+        "设备   ",
+        "可用 CLI",
+        "实验 ",
         "Caller @",
         "@",
         "Mission ",
@@ -876,6 +1234,15 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         return normal.fg(BLUE).bold();
     }
     if [
+        "  授权   ",
+        "  允许的文件",
+        "传输   ",
+        "共享   ",
+        "参数 ",
+        "输出 ",
+        "尝试次数 ",
+        "退出码  0",
+        "已完成   ",
         "  Grant   ",
         "  Permitted files",
         "Transfer   ",
@@ -895,12 +1262,27 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
 }
 
 fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
-    // Manual selection across wrapped lines must not pick up borders,
-    // indentation or text from the workspace behind the dialog.
-    let (w, pad, borders) = if matches!(sheet, Sheet::Invitation(_)) {
-        (area.width, 0, Borders::TOP | Borders::BOTTOM)
+    let pairing = matches!(
+        sheet,
+        Sheet::Invitation(_)
+            | Sheet::Nearby(_)
+            | Sheet::PairRequest(_)
+            | Sheet::Confirm(_, _, Work::Join(..))
+    );
+    let revealed = matches!(sheet, Sheet::Invitation(p) if p.revealed && !p.expired());
+    let (w, pad) = if pairing {
+        let margin = if area.width >= 68 { 8 } else { 4 };
+        let w = area.width.saturating_sub(margin).min(88);
+        (w, if w >= 76 { 3 } else { 2 })
     } else {
-        (area.width.saturating_sub(4).min(94), 3, Borders::ALL)
+        (area.width.saturating_sub(4).min(94), 3)
+    };
+    // Dragging over several rows must select only the token and whitespace.
+    // Suppress the workspace and vertical edges only while explicitly revealed.
+    let borders = if revealed {
+        Borders::TOP | Borders::BOTTOM
+    } else {
+        Borders::ALL
     };
     let inner = usize::from(w.saturating_sub(2 * pad)).max(1);
     let (title, lines, hint) = sheet_lines(a, sheet, inner);
@@ -944,7 +1326,7 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
         w.saturating_sub(2 * pad),
         h.saturating_sub(5),
     );
-    f.render_widget(Clear, panel);
+    f.render_widget(Clear, if revealed { area } else { panel });
     f.render_widget(
         Block::bordered()
             .bg(PANEL)
@@ -966,12 +1348,20 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
         r,
     );
     let hint = if a.exit_at.is_some() {
-        "Press Ctrl+C again to exit".into()
+        ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出").into()
     } else if more && sheet.requires_full_review() {
         if w < 50 {
-            "Read to end   ↓/End   Esc Back".into()
+            ui_text!(
+                "Read to end   ↓/End   Esc Back",
+                "请读到末尾   ↓/End   Esc 返回"
+            )
+            .into()
         } else {
-            "Read to end   ↓ / PgDn / End    Esc Cancel".into()
+            ui_text!(
+                "Read to end   ↓ / PgDn / End    Esc Cancel",
+                "请读到末尾   ↓ / PgDn / End    Esc 取消"
+            )
+            .into()
         }
     } else if more && hint.width() + 8 <= usize::from(w) {
         format!("{hint}   ↓")
@@ -986,20 +1376,30 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
 }
 
 pub(super) fn draw(f: &mut Frame, a: &mut Live) {
+    let area = f.area();
+    a.review_end_visible = false;
+    a.too_small = area.width < 40 || area.height < 14;
+    if !a.too_small
+        && let Some(Sheet::Appearance(menu)) = &a.sheet
+    {
+        menu.draw(f, a.theme, a.exit_at.is_some());
+        return;
+    }
     workspace(f, a);
-    a.theme.apply(f.buffer_mut());
+    a.display_theme().apply(f.buffer_mut());
 }
 
 fn workspace(f: &mut Frame, a: &mut Live) {
     let area = f.area();
-    a.review_end_visible = false;
-    a.too_small = area.width < 40 || area.height < 14;
     if a.too_small {
         f.render_widget(
             Paragraph::new(if a.exit_at.is_some() {
-                "Press Ctrl+C again to exit"
+                ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
             } else {
-                "Sundancer   ·   resize to 40 × 14"
+                ui_text!(
+                    "Sundancer   ·   resize to 40 × 14",
+                    "Sundancer   ·   请调至 40 × 14"
+                )
             })
             .wrap(Wrap { trim: false }),
             area,
@@ -1035,8 +1435,15 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         f,
         r,
         top,
-        Line::from(format!("{count} device{}", if count == 1 { "" } else { "s" }).fg(DIM))
-            .right_aligned(),
+        Line::from(
+            if super::language::chinese() {
+                format!("{count} 台设备")
+            } else {
+                format!("{count} device{}", if count == 1 { "" } else { "s" })
+            }
+            .fg(DIM),
+        )
+        .right_aligned(),
     );
     let mut main = Rect::new(r.x, top + 2, r.width, footer - top - 2);
     a.wide = r.width >= 96;
@@ -1057,6 +1464,54 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         main.width -= 36;
     }
     let mut body = main;
+    if let Some(id) = &a.new_peer
+        && a.idle()
+        && a.task.is_none()
+    {
+        let msg = if body.width >= 54 {
+            ui_format!(
+                "Enter   Set up @{}   ·   Name and check   ·   Esc Skip",
+                "Enter   设置 @{}   ·   命名并检查   ·   Esc 跳过",
+                a.fleet.label(id)
+            )
+        } else {
+            ui_format!(
+                "Enter Set up @{}   Esc Skip",
+                "Enter 设置 @{}   Esc 跳过",
+                a.fleet.label(id)
+            )
+        };
+        row(f, body, 0, Line::from(msg.fg(BLUE).bold()).bg(PANEL));
+        body.y += 1;
+        body.height -= 1;
+    }
+    if let Some(message) = a.alerts.notice()
+        && body.height >= 8
+    {
+        let hint = "  /alerts";
+        let text = preview(
+            &message,
+            usize::from(body.width).saturating_sub(hint.width()),
+        );
+        row(
+            f,
+            body,
+            0,
+            Line::from(vec![text.fg(SUN).bold(), hint.fg(BLUE)]).bg(PANEL),
+        );
+        body.y += 1;
+        body.height -= 1;
+    }
+    if let Some(change) = a.availability.changes(&a.fleet) {
+        row(
+            f,
+            body,
+            0,
+            Line::from(vec![change.fg(BLUE).bold(), "   /fleet".fg(DIM)]),
+        );
+        body.y += 1;
+        body.height -= 1;
+    }
     if let Some(notice) = a.availability.notice(&a.fleet) {
         let hint = "  /grants";
         let message = preview(
@@ -1072,6 +1527,11 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         body.y += 1;
         body.height -= 1;
     }
+    if let Some(stream) = &mut a.stream
+        && !compact
+    {
+        stream.draw(f, &mut body);
+    }
     let waiting;
     let note = if let Some(join) = &a.join_wait {
         let ms = join
@@ -1080,18 +1540,41 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             .max(0);
         let seconds = (ms as u64).div_ceil(1000);
         waiting = if join.stop.is_some() {
-            format!("Waiting for the fleet owner   ·   {seconds}s left   ·   Esc Stop waiting")
+            ui_format!(
+                "Waiting for the fleet owner   ·   {seconds}s left   ·   Esc Stop waiting",
+                "等待设备组所有者   ·   剩余 {seconds} 秒   ·   Esc 停止等待"
+            )
         } else {
-            "Stopping pairing request…".into()
+            ui_text!("Stopping pairing request…", "正在停止配对申请…").into()
         };
+        &waiting
+    } else if a.stream.is_some() && !a.error && !compact {
+        ""
+    } else if let Some((_, id)) = &a.access_hint
+        && a.idle()
+        && a.task.is_none()
+        && a.new_peer.is_none()
+        && !a.error
+    {
+        waiting = ui_format!(
+            "Enter   /request @{}   ·   Script permission needed   ·   Esc Skip",
+            "Enter   /request @{}   ·   需要脚本授权   ·   Esc 跳过",
+            a.fleet.label(id)
+        );
         &waiting
     } else if let Some(sheet) = a.deferred.front()
         && a.note.is_empty()
     {
         if matches!(sheet, Sheet::Invitation(_)) {
-            "Invitation ready. Finish editing or clear the line with Ctrl+U to view it."
+            ui_text!(
+                "Invitation ready. Finish editing or clear the line with Ctrl+U to view it.",
+                "邀请已就绪。请完成编辑，或用 Ctrl+U 清空输入后查看。"
+            )
         } else {
-            "Result ready. Finish editing or clear the line with Ctrl+U to view it."
+            ui_text!(
+                "Result ready. Finish editing or clear the line with Ctrl+U to view it.",
+                "结果已就绪。请完成编辑，或用 Ctrl+U 清空输入后查看。"
+            )
         }
     } else {
         &a.note
@@ -1162,7 +1645,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             if r.width < 42 {
                 "  Shift+Tab  "
             } else {
-                "  Shift+Tab Switch  "
+                ui_text!("  Shift+Tab Switch  ", "  Shift+Tab 切换  ")
             }
             .fg(BLUE),
         );
@@ -1182,38 +1665,76 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             draft.cursor,
             &draft.mentions,
             match a.compose {
-                Compose::Analyze => "Ask about this run’s results",
-                Compose::FollowUp if r.width < 42 => "Ask with the last answer",
-                Compose::FollowUp => "Ask with the last answer as context",
-                Compose::Plan if r.width < 55 => "Describe a goal",
-                Compose::Plan => "Describe a goal or press ↓ for actions",
+                Compose::Analyze => ui_text!("Ask about this run’s results", "询问本次实验的结果"),
+                Compose::FollowUp if r.width < 42 => {
+                    ui_text!("Ask with the last answer", "带上次回答追问")
+                }
+                Compose::FollowUp => ui_text!(
+                    "Ask with the last answer as context",
+                    "用上次回答作为上下文追问"
+                ),
+                Compose::Plan if a.thread.is_some() => {
+                    ui_text!("Ask your master agent", "询问主 Agent")
+                }
+                Compose::Plan if r.width < 55 => ui_text!("Describe a goal", "描述目标"),
+                Compose::Plan => ui_text!(
+                    "Describe a goal or press ↓ for actions",
+                    "描述目标，或按 ↓ 选择操作"
+                ),
             },
         )
     };
     let label = if a.exit_at.is_some() {
-        "Press Ctrl+C again to exit"
+        ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
     } else if draft.target_ready() {
-        "Enter Submit   Tab Complete   Esc Close"
+        ui_text!(
+            "Enter Submit   Tab Complete   Esc Close",
+            "Enter 提交   Tab 补全   Esc 关闭"
+        )
     } else if draft.open() {
-        "↑↓ Select   Enter/Tab   Esc Close"
+        ui_text!(
+            "↑↓ Select   Enter/Tab   Esc Close",
+            "↑↓ 选择   Enter/Tab   Esc 关闭"
+        )
     } else if !draft.text.is_empty() {
         if r.width < 66 {
-            "Enter Continue   Ctrl+U Clear"
+            ui_text!("Enter Continue   Ctrl+U Clear", "Enter 继续   Ctrl+U 清空")
         } else {
-            "Enter Continue   Ctrl+U Clear   Tab Panel   Ctrl+C×2 Exit"
+            ui_text!(
+                "Enter Continue   Ctrl+U Clear   Tab Panel   Ctrl+C×2 Exit",
+                "Enter 继续   Ctrl+U 清空   Tab 面板   Ctrl+C×2 退出"
+            )
         }
     } else if draft.retry.is_some() {
-        "↑ Edit failed command   / Menu"
+        ui_text!(
+            "↑ Edit failed command   / Menu",
+            "↑ 编辑失败的命令   / 菜单"
+        )
     } else if r.width < 66 && compact {
-        "Tab Chat   ↓ Actions   / Menu"
+        ui_text!(
+            "Tab Chat   ↓ Actions   / Menu",
+            "Tab 对话   ↓ 操作   / 菜单"
+        )
     } else if r.width < 66 {
-        "↓ Actions   Tab Panel   / Menu"
+        ui_text!(
+            "↓ Actions   Tab Panel   / Menu",
+            "↓ 操作   Tab 面板   / 菜单"
+        )
     } else if compact {
-        "Tab Chat   ↓ Actions   / Commands   @ Mention   Ctrl+C×2 Exit"
+        ui_text!(
+            "Tab Chat   ↓ Actions   / Commands   @ Mention   Ctrl+C×2 Exit",
+            "Tab 对话   ↓ 操作   / 命令   @ 引用   Ctrl+C×2 退出"
+        )
     } else if a.wide && a.sidebar {
-        "↓ Actions   Tab Hide panel   / Commands   @ Mention   Ctrl+C×2 Exit"
+        ui_text!(
+            "↓ Actions   Tab Hide panel   / Commands   @ Mention   Ctrl+C×2 Exit",
+            "↓ 操作   Tab 隐藏面板   / 命令   @ 引用   Ctrl+C×2 退出"
+        )
     } else {
-        "↓ Actions   Tab Panel   / Commands   @ Mention   Ctrl+C×2 Exit"
+        ui_text!(
+            "↓ Actions   Tab Panel   / Commands   @ Mention   Ctrl+C×2 Exit",
+            "↓ 操作   Tab 面板   / 命令   @ 引用   Ctrl+C×2 退出"
+        )
     };
     row(
         f,
@@ -1230,7 +1751,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             f,
             r,
             footer + 3,
-            Line::from(AGENTS[a.agent].fg(BLUE)).right_aligned(),
+            Line::from(agent_name(a.agent).fg(BLUE)).right_aligned(),
         );
     }
     if let Some(sheet) = &a.sheet {

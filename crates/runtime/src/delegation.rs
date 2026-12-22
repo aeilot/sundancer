@@ -50,8 +50,8 @@ pub fn allow(
 ) -> Result<Value> {
     let rev = dev.member(peer)?;
     ensure!(
-        peer != dev.id().to_string(),
-        "local decisions do not need a grant"
+        peer != dev.id().to_string() || scope == "analysis",
+        "self grants are only used for pipeline analysis"
     );
     Adapter::named(agent)?;
     ensure!(
@@ -130,6 +130,62 @@ pub(crate) struct Offer {
     pub windows: Vec<Observation>,
     #[serde(default)]
     pub pool_tag: Option<String>,
+    /// Only an authorized caller can ask whether this agent is on PATH.
+    /// This check never starts the CLI or reveals the path or login.
+    #[serde(default)]
+    pub installed: Option<bool>,
+}
+
+impl Offer {
+    /// Use the same subscription mapping for matrix and pipeline decisions.
+    /// A remote worker never chooses a pool name on the controller.
+    pub(crate) fn pool(&self, dev: &Device, agent: &str, peer: &str) -> Result<String> {
+        let local = Adapter::named(agent)?;
+        let controller = dev.id().to_string();
+        let tag = pool_tag(agent, &local.pool, &controller, peer);
+        Ok(
+            if controller == peer || tag.is_some() && tag == self.pool_tag {
+                local.pool
+            } else {
+                format!("{agent}@{peer}")
+            },
+        )
+    }
+
+    pub(crate) fn observe(
+        &self,
+        dev: &Device,
+        agent: &str,
+        peer: &str,
+        quota: &Quota,
+    ) -> Result<String> {
+        let pool = self.pool(dev, agent, peer)?;
+        if peer == dev.id().to_string() {
+            return Ok(pool);
+        }
+        let now = now_ms();
+        let refresh = self
+            .windows
+            .iter()
+            .filter(|w| {
+                agent == "codex"
+                    && w.source == "app-server"
+                    && w.observed_ms <= now
+                    && w.resets_ms.is_none_or(|expiry| expiry > now)
+            })
+            .map(|w| w.observed_ms)
+            .max();
+        let refused = self.windows.iter().any(|w| w.window == "usage");
+        for mut window in self.windows.iter().cloned() {
+            window.pool = pool.clone();
+            window.source = "pilot.offer".into();
+            quota.observe(peer, &window)?;
+        }
+        if let Some(at) = refresh.filter(|_| !refused) {
+            quota.clear_remote_refusal(&pool, peer, at)?;
+        }
+        Ok(pool)
+    }
 }
 
 // The operator can opt two devices into one subscription by setting the
@@ -229,11 +285,13 @@ pub(crate) fn handle(dev: &Device, peer: &str, method: &str, value: Value) -> Re
             let q: Query = params(value)?;
             let (grant_id, remaining) =
                 authorized(&ledger.db, dev, peer, &q.mission_id, &q.agent, q.scope)?;
-            let pool = Adapter::named(&q.agent)?.pool;
+            let adapter = Adapter::named(&q.agent)?;
+            let pool = adapter.pool;
             let windows = public_windows(Quota::open(dev.home())?.windows(&pool)?);
             Ok(json!(Offer {
                 grant_id,
                 remaining,
+                installed: Some(crate::review::installed(&adapter.bin)),
                 pool_tag: pool_tag(&q.agent, &pool, peer, &dev.id().to_string()),
                 windows
             }))

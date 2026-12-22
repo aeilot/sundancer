@@ -102,6 +102,9 @@ fn catalog_and_call_enforce_the_same_read_only_boundary() {
         "cancel_task",
         "start_workflow",
         "start_matrix",
+        "start_pipeline",
+        "cancel_pipeline",
+        "resume_pipeline",
     ];
     for read_only in [false, true] {
         let catalog = rpc(&ctl, read_only, "tools/list", json!({}));
@@ -119,7 +122,7 @@ fn catalog_and_call_enforce_the_same_read_only_boundary() {
                 );
             }
         }
-        assert_eq!(names.len(), if read_only { 10 } else { 14 });
+        assert_eq!(names.len(), if read_only { 14 } else { 21 });
         for name in writes {
             assert_eq!(names.contains(name), !read_only);
         }

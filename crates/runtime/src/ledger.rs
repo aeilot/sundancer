@@ -287,6 +287,39 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    /// Hold the writer lock while an idle worker shuts down so a new
+    /// admission or delegated model call cannot slip past the activity check.
+    /// The callback must not write this ledger or wait for a new worker.
+    pub fn restart_idle_worker(
+        &mut self,
+        store: &sundancer_ignition::Store,
+        stop: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let tx = self.db.transaction_with_behavior(Immediate)?;
+        let pending: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE phase='queued')
+             OR EXISTS(SELECT 1 FROM agent_calls WHERE outcome IS NULL AND deadline_ms>=?1)",
+            [now_ms()],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            !pending,
+            "worker has queued tasks or an active agent call. Wait for them to finish before restarting"
+        );
+        {
+            let mut stmt = tx.prepare("SELECT job FROM attempts WHERE phase='launched'")?;
+            for job in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                ensure!(
+                    !store.status(&job?)?.active(),
+                    "worker has active tasks. Wait for them to finish before restarting"
+                );
+            }
+        }
+        stop()?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn open(home: &Path) -> Result<Self> {
         let root = home.join("runtime");
         private_dir(&root)?;
@@ -975,6 +1008,50 @@ mod tests {
         }
         assert!(valid_name("squares-odd.csv"));
         assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn restart_protects_work_and_excludes_new_admissions_during_stop() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().join("worker");
+        let store = sundancer_ignition::Store::open(&home)?;
+        let mut ledger = Ledger::open(&home)?;
+        let other = Ledger::open(&home)?;
+        other.db.busy_timeout(std::time::Duration::ZERO)?;
+        ledger.db.execute(
+            "INSERT INTO grants(id,peer,member_rev,mission,script,digest,args,created_ms,expires_ms)
+             VALUES ('g','p',1,'m','s',?1,'[]',1,9999999999999)",
+            ["a".repeat(64)],
+        )?;
+        ledger.db.execute_batch(
+            "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,phase)
+             VALUES('p','m','a','t','g','[]','j',1,'queued');",
+        )?;
+        let error = ledger.restart_idle_worker(&store, || panic!("stopped with work queued"));
+        assert!(error.unwrap_err().to_string().contains("queued"));
+        ledger.db.execute_batch(
+            "UPDATE attempts SET phase='cancelled';
+             INSERT INTO agent_grants VALUES ('ag','p',1,'m','claude',1,9999999999999,NULL,'analysis');
+             INSERT INTO agent_calls VALUES ('receipt','ag','digest',1,9999999999999,NULL);",
+        )?;
+        let error = ledger.restart_idle_worker(&store, || panic!("interrupted an agent"));
+        assert!(error.unwrap_err().to_string().contains("agent call"));
+        ledger
+            .db
+            .execute_batch("UPDATE agent_calls SET outcome='{}'")?;
+        let mut stopped = false;
+        ledger.restart_idle_worker(&store, || {
+            let busy = other.db.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+            assert_eq!(
+                busy.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            stopped = true;
+            Ok(())
+        })?;
+        assert!(stopped);
+        other.db.execute_batch("BEGIN IMMEDIATE; ROLLBACK")?;
+        Ok(())
     }
 
     #[test]

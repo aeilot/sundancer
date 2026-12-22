@@ -13,7 +13,13 @@ Enter commands starting with `/` inside Sundancer. In a shell, replace `sundance
 | Missing Codex or Claude Code | [`/setup`](quick-start.md#set-up-local-agents) on the device running the agent | Check the selected executable and press **R** to rescan. If the installer changed `PATH`, reopen Sundancer from a new shell. |
 | Unknown `/start` or `review` | `sundancer --version` on both machines | Check which binary your shell selected. Stop old services before [upgrading](distribution.md#upgrade-a-010-workspace). |
 | Local worker unavailable | `/doctor` and `/jobs` | Start `/node` in the same home. Check job logs if it exits. |
+| No devices in `/pair` | Open `/pair` on both devices and check the LAN allows multicast. Local interfaces and other homes on the same host are excluded from discovery. | Press **M** for a private invitation. Verify the full IDs. Use `/join --via HOST:PORT` if discovery is blocked. |
+| `Invitation only`, a full-width `sd1.` code, or `closed by peer: 0` while joining | Check `sundancer --version` on both machines and the version of each running worker. An older worker may still be serving after a UI upgrade. A connection close alone does not establish that the other person declined. | Use a [manual invitation](quick-start.md#pair-once) or [restart the old worker](#restart-a-worker-after-an-upgrade). |
+| `Request declined by the owner` | The owner rejected this nearby request. | Leave the roster unchanged. Ask the owner before trying again. |
+| `The owner is not accepting requests` | The pairing window may be closed, expired or busy. | Reopen `/pair` on both devices, then confirm the full IDs. If the final receipt went missing, check `/fleet` on both devices first. |
 | Peer missing after a network change | `/fleet` and `/doctor` | [Verify an explicit route](#a-worker-is-unreachable). |
+| Master answer has no running work | `/chat MISSION` and `/plan` | Confirming the question requests one master call. Starting a proposal requires a second approval. Check `/grants` if the program is missing. |
+| A stage is waiting or needs review | `/pipeline ID` or `sundancer pipeline status ID` | [Check the original placement](#a-pipeline-is-waiting). |
 | Waiting for approval | `/sent` on the sender and `/inbox` on the recipient | [Reopen the request](#a-review-is-pending-or-denied). |
 | Run stopped making progress | `/status` or `sundancer matrix status RUN_ID` | [Identify which process stopped](#a-run-stopped-making-progress). |
 | Files verified but no comparison | `/report` | [Check group membership and units](#verified-files-but-no-ratio). |
@@ -25,13 +31,37 @@ The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations
 
 | Observation | What to check |
 | --- | --- |
-| The client lists 5 tools | Verify its executable with `/mcp` and `sundancer --version`. Upgrade and restart the stdio server and workers. Version 1.3 exposes 14 tools or 10 with `--read-only`. |
+| The client lists fewer tools than expected | Check `/mcp` and `sundancer --version`. Restart the stdio server after upgrades. Version 1.4 exposes 21 tools or 14 with `--read-only`. Version 1.3 exposes 14 or 10. |
 | No programs or `DENIED` | Check the caller's full identity, mission, positional arguments, grant expiry and revocation on the worker. A replicated Mission requires committed assignments. |
 | Lost connection while submitting | List tasks on the same worker. Retry with the original controller identity, worker ID, mission, grant, task ID and arguments. |
 | `CONFLICT` or `BUDGET_EXCEEDED` | Inspect the original receipt before choosing another task ID. Only the worker can issue another grant. |
 | A task is absent from `/runs` | Direct tasks appear in `/tasks @arch`. Revoked or expired grants hide previous tasks. The worker operator can still inspect local jobs. |
 | File not found or too large | Use the exact name from `task_status` or the logical path from `list_files`. A program grant cannot open a snapshot. Inline reads stop at 128 KiB. Use `task fetch` for larger outputs. |
 | Digest mismatch | Preserve the receipt and original bytes for inspection. The inline reader returns no content on verification failure. |
+
+## A pipeline is waiting
+
+Read the candidates, attempt IDs and reasons in `sundancer pipeline status ID`. A waiting stage may need a specific GPU, more available capacity or an authorized worker to reconnect. Check `/doctor` and the grant on that worker. For a stopped controller use `sundancer pipeline resume ID` in its original home. Recheck any model stages before supplying `--allow-agents`.
+
+If a stage says `needs_review`, check its original worker and receipt before starting additional work. For a native attempt, use `sundancer task --device DEVICE status --mission MISSION ATTEMPT_ID`. For an analysis request use `sundancer agent result --from DEVICE_ID --id ATTEMPT_ID`. A missing acknowledgement alone cannot establish whether work ran. A new ID can spend budget again. See [recovery rules](pipelines.md).
+
+## Restart a worker after an upgrade
+
+A worker can outlive its terminal. Run these commands on the device that needs the restart, in the same `SUNDANCER_HOME`. Use the new 1.4 executable for both. If you unpacked an archive, use `./sundancer` in place of `sundancer`.
+
+```sh
+sundancer node status
+sundancer restart
+```
+
+The first command reports the running worker's `version`, the invoking binary's `cli_version`, `nearby_pairing` and a managed `job` when recognized. The second command is also available as `sundancer node restart`. Inside the terminal UI, `/restart` shows the workspace, worker and version for confirmation. The command line applies the change immediately.
+
+- An idle default worker started by `/node` or pairing is restarted. Connections can briefly drop. Identity, membership, grants, usage and results stay in the same workspace.
+- If no worker is running, the command starts a default background worker with LAN listening and discovery. Use your original `node serve` command instead if you need custom bind addresses, queues or `--no-mdns`.
+- If tasks are running or queued, or a delegated agent call is in progress, let them finish. Check `/tasks @local` and `/jobs`.
+- An unresponsive, unrecognized or externally managed worker is left alone. Check its supervisor and logs. For a foreground `node serve`, stop it with **Ctrl+C** in its own terminal and restart it with the original options.
+
+Check the status again. For nearby pairing both workers should report `nearby_pairing: true`. This field describes software support. Discovery also needs a usable network interface and multicast. You can still exchange invitations if either worker is older.
 
 ## A worker is unreachable
 

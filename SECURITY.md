@@ -23,13 +23,14 @@ Use the private advisory thread to coordinate reproduction, mitigation, a fix an
 
 | Boundary | Expected behavior |
 | --- | --- |
-| Device pairing | A fleet member can identify other members. Running a script, sharing a snapshot and using an agent each require separate permission. |
-| MCP client | The stdio client inherits its controller's identity and active grants. `--read-only` blocks task starts and cancellation. It still permits access to available results, shared files and metadata. |
+| Device pairing | LAN discovery exposes a device ID, a route and whether the worker supports nearby pairing. Nearby pairing requires the joining device and the fleet owner to confirm. A targeted invitation preapproves one ID. Pairing grants no access to scripts, files or agents. |
+| MCP client | A local client inherits its controller's identity and active grants. `--read-only` permits reading available results, shared files and metadata and blocks starts, resumes and cancellation. Pipeline analysis requires `--allow-agents` and a separate worker grant. |
 | Snapshot reads | A share is bound to a controller and membership revision. It exposes the snapshot's copied files. The MCP file tools exclude external bindings. Revocation cannot recall a received copy. |
 | Script review | An incoming proposal is inert text. The worker chooses the interpreter and resource pool. A grant authorizes its named caller within the approved scope until expiry, revocation or budget exhaustion. |
 | Native execution | Scripts run with the worker account's filesystem and network access. Output filters restrict the files Sundancer returns. They do not isolate a process. |
 | Result collection | Receipts and digests let the controller check the bytes it received. A compromised worker can still return dishonest measurements. |
-| Agent access | The remote device authorizes planning and analysis separately. The selected CLI can send prompts, approved context and summaries to its provider. Review the excerpt before a follow-up. |
+| Mission chat | The chosen local CLI may send the question, recent mission exchanges, device and program metadata and task summaries to its provider. Check the plan, including every analysis question and recipient, before approval. The MCP catalog has no tool to read this transcript or approve a chat proposal. |
+| Agent access | Workers authorize planning and analysis separately. Pipeline analysts receive the reviewed question and direct dependencies' metadata, measurements and prior analysis answers. Treat model replies as untrusted data. |
 | Recovery | A worker may continue previously accepted work offline. Membership changes can take time to reach it. Revocation blocks future starts under that grant and leaves running processes alone. |
 
 A script escaping its approved argument range, a stale identity inheriting a grant, or a remote peer receiving an unrelated file all warrant private reports. A trusted script reading a file that its OS account can access is inherent to native execution.

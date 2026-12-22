@@ -1,0 +1,284 @@
+//! Only this module can dispatch a pipeline step. The driver has already
+//! persisted the exact target, attempt ID and immutable parameters.
+use super::*;
+use crate::{
+    analysis, client,
+    delegation::{Call, MAX_BRIEF, Scope},
+    harness::Harness,
+    report::Measurement,
+};
+use anyhow::Context;
+use serde_json::json;
+use sundancer_beacon::{Dial, wire::Failure};
+use sundancer_pilot::{Outcome, Status, quota::Quota};
+
+const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub(super) enum Next {
+    Poll,
+    Offline,
+    Unsent,
+    Success,
+    Cancelled,
+    Failed(&'static str),
+    Retry(&'static str),
+    Review(&'static str),
+}
+
+pub(super) struct Dispatch<'a> {
+    pub dev: &'a Device,
+    pub db: &'a Pipelines,
+    pub pipeline: &'a Pipeline,
+    pub stage: &'a Stage,
+    pub fresh: bool,
+}
+
+impl Dispatch<'_> {
+    pub async fn step(&self, a: &mut Attempt) -> Next {
+        let connection = Harness::connect(self.dev, &a.target.device, Dial::default()).await;
+        let Ok(h) = connection else {
+            return if self.fresh {
+                Next::Unsent
+            } else {
+                Next::Offline
+            };
+        };
+        let stop = self.db.cancelling(&self.pipeline.spec.id).unwrap_or(true);
+        let result = if stop && self.fresh {
+            Ok(Next::Cancelled)
+        } else if let Some(q) = &self.stage.analysis {
+            self.agent(&h, a, q).await
+        } else {
+            self.task(&h, a, stop).await
+        };
+        h.close().await;
+        match result {
+            Ok(next) => next,
+            Err(e) if e.downcast_ref::<Failure>().is_some_and(|f| !f.retryable) => {
+                Next::Review("worker refused recovery, check the pinned attempt and grant")
+            }
+            Err(_) => Next::Offline,
+        }
+    }
+
+    async fn task(&self, h: &Harness<'_>, a: &mut Attempt, stop: bool) -> Result<Next> {
+        let mission = &self.pipeline.spec.mission;
+        let start = || h.start(mission, &a.id, &a.target.grant, self.stage.args.clone());
+        let mut receipt = if self.fresh {
+            start().await?
+        } else if stop {
+            h.cancel(mission, &a.id).await?
+        } else {
+            match h.status(mission, &a.id).await {
+                Err(e)
+                    if a.state == "dispatching"
+                        && e.downcast_ref::<Failure>()
+                            .is_some_and(|f| f.code == "NOT_FOUND") =>
+                {
+                    // The idempotent task.submit uses exactly the same key.
+                    // Acknowledged tasks never enter this branch.
+                    start().await?
+                }
+                other => other?,
+            }
+        };
+        if receipt["grant"] != a.target.grant || receipt["args"] != json!(self.stage.args) {
+            return Ok(Next::Review(
+                "unexpected arguments or grant on task receipt",
+            ));
+        }
+        let state = receipt["state"].as_str().unwrap_or("unknown").to_owned();
+        a.state = state.clone();
+        if receipt["terminal"] != true {
+            return Ok(Next::Poll);
+        }
+        if let Some(prior) = &a.receipt
+            && (prior["state"] != receipt["state"] || prior["artifacts"] != receipt["artifacts"])
+        {
+            return Ok(Next::Review("worker returned a different terminal receipt"));
+        }
+        a.receipt = Some(receipt.clone());
+        match state.as_str() {
+            "failed" | "timed_out" => return Ok(Next::Retry("task failed or timed out")),
+            "cancelled" => return Ok(Next::Cancelled),
+            "denied" | "blocked" => return Ok(Next::Failed("worker blocked execution")),
+            "succeeded" if receipt["exit_code"] == 0 => {}
+            _ => return Ok(Next::Review("task outcome unknown")),
+        }
+        if receipt["program_digest"] != json!(a.program_digest) {
+            return Ok(Next::Review("unexpected script digest"));
+        }
+        let Ok(items) = client::artifacts(&receipt) else {
+            return Ok(Next::Review("invalid artifact receipt"));
+        };
+        let mut outputs = Vec::new();
+        let mut remaining = FETCH_LIMIT;
+        for name in &self.stage.expect {
+            let Some(item) = items.iter().find(|item| &item.name == name) else {
+                return Ok(Next::Failed("required output missing"));
+            };
+            let Some(left) = remaining.checked_sub(item.size) else {
+                return Ok(Next::Failed(
+                    "expected results exceed the 64 MiB collection limit",
+                ));
+            };
+            remaining = left;
+            let dir = self.db.output_dir(&a.id)?;
+            if let Err(error) = h.worker.fetch(mission, item, &dir).await {
+                if error
+                    .downcast_ref::<Failure>()
+                    .is_some_and(|f| !f.retryable)
+                {
+                    return Ok(Next::Review(
+                        "worker no longer permits this artifact transfer",
+                    ));
+                }
+                if error.is::<client::Interrupted>() || error.is::<tokio::time::error::Elapsed>() {
+                    return Ok(Next::Offline);
+                }
+                return Ok(Next::Review(
+                    "artifact verification failed, dependent stages stopped",
+                ));
+            }
+            if item.name == "benchmark.json" {
+                let measurement = self.db.read(&a.id, item).and_then(|bytes| {
+                    Measurement::check(
+                        &bytes,
+                        &a.id,
+                        receipt["attempt_id"].as_str().unwrap_or_default(),
+                        &self.stage.args,
+                    )
+                });
+                let Ok(benchmark) = measurement else {
+                    return Ok(Next::Failed("invalid benchmark receipt or measurement"));
+                };
+                receipt["benchmark"] = json!(benchmark);
+            }
+            outputs.push(item);
+        }
+        // Record only outputs that the operator requested and we verified.
+        receipt["artifacts"] = json!(outputs);
+        receipt["verified"] = json!(true);
+        a.receipt = Some(receipt);
+        Ok(Next::Success)
+    }
+
+    /// Only structured evidence and explicitly linked, validated answers
+    /// cross this boundary. Raw logs, arbitrary files, paths and sessions do not.
+    fn brief(&self) -> Result<Value> {
+        let mut inputs = Vec::new();
+        for dep in &self.stage.needs {
+            let prior = self.pipeline.stages[dep]
+                .attempts
+                .last()
+                .context("missing prior attempt")?;
+            let r = prior.receipt.as_ref().context("missing prior result")?;
+            let files: Vec<_> = r["artifacts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| json!({"name":f["name"],"size":f["size"],"digest":f["digest"]}))
+                .collect();
+            inputs.push(
+                json!({"stage":dep,"device":prior.target.device,"agent":prior.target.agent,
+                "script":prior.program_digest,"elapsed_ms":r["metrics"]["elapsed_ms"].as_u64(),
+                "cpu_ms":r["metrics"]["cpu_ms"].as_u64(),"verified_files":files,
+                "benchmark":r["benchmark"],"answer":r["answer"]}),
+            );
+        }
+        let brief = json!({"pipeline":self.pipeline.spec.id,"inputs":inputs});
+        ensure!(brief.to_string().len() <= MAX_BRIEF, "handoff too large");
+        Ok(brief)
+    }
+
+    async fn agent(&self, h: &Harness<'_>, a: &mut Attempt, q: &Analysis) -> Result<Next> {
+        let agent = a.target.agent.as_ref().context("missing agent")?;
+        let remote = a.target.device != self.dev.id().to_string();
+        let result = if self.fresh {
+            let Ok(brief) = self.brief() else {
+                return Ok(Next::Failed("handoff unavailable or larger than 48 KiB"));
+            };
+            let call = Call {
+                id: a.id.clone(),
+                grant_id: a.target.grant.clone(),
+                mission_id: self.pipeline.spec.mission.clone(),
+                agent: agent.clone(),
+                question: q.question.clone(),
+                brief,
+                timeout_secs: q.timeout_secs,
+                handoff: (self.pipeline.stages[&self.stage.id].attempts.len() > 1)
+                    .then_some(Status::Exhausted),
+                scope: Scope::Analysis,
+            };
+            // The local worker already records incoming calls in our own
+            // ledger. Only a remote submission needs a second local receipt.
+            if remote {
+                let pool = self.pipeline.stages[&self.stage.id]
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.target == a.target)
+                    .and_then(|candidate| candidate.pool.as_deref())
+                    .context("missing agent pool on fresh dispatch")?;
+                Quota::open(self.dev.home())?.begin_request(
+                    &a.id,
+                    &self.pipeline.spec.id,
+                    &format!("{agent}@{}", a.target.device),
+                    pool,
+                )?;
+            }
+            match h.worker.call("pilot.submit", json!(call)).await {
+                Err(e) if e.downcast_ref::<Failure>().is_some_and(|f| !f.retryable) => {
+                    let exhausted = e.downcast_ref::<Failure>().is_some_and(|f| {
+                        matches!(f.code.as_str(), "QUOTA_EXHAUSTED" | "BUDGET_EXCEEDED")
+                    });
+                    if remote {
+                        Quota::open(self.dev.home())?.refuse_request(&a.id, exhausted)?;
+                    }
+                    if exhausted {
+                        a.state = "exhausted".into();
+                        return Ok(Next::Retry("agent quota exhausted"));
+                    }
+                    return Err(e);
+                }
+                other => other?,
+            }
+        } else {
+            // Even after a crash between checkpoint and submit, never issue
+            // a second inference. An unknown call needs a human decision.
+            h.worker.call("pilot.result", json!({"id":a.id})).await?
+        };
+        if result["id"] != a.id {
+            return Ok(Next::Review("wrong delegated receipt"));
+        }
+        a.state = result["state"].as_str().unwrap_or("unknown").to_owned();
+        match a.state.as_str() {
+            "pending" => return Ok(Next::Poll),
+            "finished" => {}
+            _ => return Ok(Next::Review("unconfirmed agent outcome")),
+        }
+        let Ok(outcome) = serde_json::from_value::<Outcome>(result["outcome"].clone()) else {
+            return Ok(Next::Review("malformed agent response"));
+        };
+        if &outcome.agent != agent {
+            return Ok(Next::Review("unexpected agent identity"));
+        }
+        if remote {
+            analysis::reconcile_receipt(self.dev.home(), &a.target.device, &a.id, &result)?;
+        }
+        a.receipt = Some(json!({"status":outcome.status,"usage":outcome.usage}));
+        match outcome.status {
+            Status::Exhausted => Ok(Next::Retry("agent quota exhausted")),
+            Status::Failed => Ok(Next::Failed("agent failed")),
+            Status::Completed => {
+                let Some(answer) = outcome.output.filter(analysis::valid_summary) else {
+                    return Ok(Next::Failed("invalid answer schema"));
+                };
+                if answer.to_string().len() > MAX_BRIEF {
+                    return Ok(Next::Failed("answer exceeds 48 KiB"));
+                }
+                a.receipt.as_mut().unwrap()["answer"] = answer;
+                Ok(Next::Success)
+            }
+        }
+    }
+}

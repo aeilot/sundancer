@@ -75,7 +75,7 @@ fn err(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-pub async fn serve(dev: &Device, read_only: bool) -> Result<()> {
+pub async fn serve(dev: &Device, read_only: bool, allow_agents: bool) -> Result<()> {
     let tools = catalog::tools(read_only);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -124,7 +124,7 @@ pub async fn serve(dev: &Device, read_only: bool) -> Result<()> {
                 if let Err(e) = catalog::check(&tools, name, &args, read_only) {
                     err(&id, -32602, &e.to_string())
                 } else {
-                    match call(dev, name, &args).await {
+                    match call(dev, name, &args, allow_agents).await {
                         Ok(v) => ok(
                             &id,
                             json!({"content":[{"type":"text","text":v.to_string()}],
@@ -207,9 +207,38 @@ async fn start(dev: &Device, spec: matrix::Spec, args: &Value, prefix: &str) -> 
     controller::start(dev, &spec, settings, approval.as_ref(), prefix)
 }
 
-async fn call(dev: &Device, name: &str, args: &Value) -> Result<Value> {
+async fn call(dev: &Device, name: &str, args: &Value, allow_agents: bool) -> Result<Value> {
     let home = dev.home();
     match name {
+        "list_activity" => {
+            sundancer_runtime::activity::recent(
+                dev,
+                args["mission"].as_str(),
+                args["limit"].as_u64().unwrap_or(25) as usize,
+            )
+            .await
+        }
+        "preview_pipeline" | "start_pipeline" => {
+            let spec =
+                crate::pipeline::resolve(dev, serde_json::from_value(args["spec"].clone())?)?;
+            if name == "preview_pipeline" {
+                sundancer_runtime::pipeline::preview(dev, &spec).await
+            } else {
+                crate::pipeline::start(dev, spec, allow_agents)
+            }
+        }
+        "pipeline_status" => crate::pipeline::status(dev, &text(args, "id")?),
+        "resume_pipeline" | "cancel_pipeline" => crate::pipeline::resume(
+            dev,
+            &text(args, "id")?,
+            allow_agents,
+            name == "cancel_pipeline",
+        ),
+        "read_pipeline_result" => sundancer_runtime::pipeline::Pipelines::open(home)?.artifact(
+            &text(args, "id")?,
+            &text(args, "stage")?,
+            &text(args, "name")?,
+        ),
         "status" => {
             let runs = Runs::open(home)?;
             let mut list = Vec::new();

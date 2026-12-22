@@ -234,6 +234,36 @@ pub(crate) fn digest_file(path: &Path) -> Result<(String, u64)> {
     Ok((hex, total))
 }
 
+/// Copy an already collected artifact without replacing existing paths.
+/// Read the source through the same regular-file check used for previews.
+pub(crate) fn export_verified(source: &Path, item: &Artifact, into: &Path) -> Result<PathBuf> {
+    ensure!(valid_name(&item.name), "invalid artifact name");
+    fs::create_dir_all(into)?;
+    ensure!(into.symlink_metadata()?.is_dir(), "use a regular directory");
+    let target = into.join(&item.name);
+    let temp = into.join(format!(".sundancer-{}.part", uuid::Uuid::new_v4().simple()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = (|| -> Result<PathBuf> {
+        let input = read_regular(source)?;
+        std::io::copy(&mut input.take(item.size.saturating_add(1)), &mut file)?;
+        file.sync_all()?;
+        let (hash, size) = digest_file(&temp)?;
+        ensure!(
+            size == item.size && hash == item.digest,
+            "artifact digest mismatch"
+        );
+        fs::hard_link(&temp, &target)
+            .context("could not publish result, choose an unused name or directory")?;
+        Ok(target)
+    })();
+    fs::remove_file(&temp)?;
+    result
+}
+
 fn paths(into: &Path, artifact: &Artifact) -> Result<(PathBuf, PathBuf)> {
     ensure!(valid_name(&artifact.name), "invalid artifact name");
     fs::create_dir_all(into)?;
@@ -374,4 +404,42 @@ async fn receive(
         .context(Interrupted)?
         .context(Interrupted)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn local_copy_checks_bytes_and_never_replaces_an_output() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("receipt.csv");
+        let into = temp.path().join("downloads");
+        fs::write(&source, b"col\n42\n")?;
+        let (digest, size) = digest_file(&source)?;
+        let mut artifact = Artifact {
+            name: "out.csv".into(),
+            artifact_id: "file".into(),
+            digest,
+            size,
+        };
+        let target = into.join(&artifact.name);
+        fs::write(&source, b"col\n43\n")?;
+        assert!(export_verified(&source, &artifact, &into).is_err());
+        assert!(!target.exists() && fs::read_dir(&into)?.next().is_none());
+        fs::write(&source, b"col\n42\n")?;
+        artifact.size -= 1;
+        assert!(export_verified(&source, &artifact, &into).is_err());
+        artifact.size += 1;
+        let alias = temp.path().join("link");
+        std::os::unix::fs::symlink(&source, &alias)?;
+        assert!(export_verified(&alias, &artifact, &into).is_err());
+        assert_eq!(export_verified(&source, &artifact, &into)?, target);
+        assert_eq!(fs::read(&target)?, b"col\n42\n");
+        fs::write(&target, b"user copy")?;
+        assert!(export_verified(&source, &artifact, &into).is_err());
+        assert_eq!(fs::read(&target)?, b"user copy");
+        assert_eq!(fs::read_dir(&into)?.count(), 1);
+        Ok(())
+    }
 }

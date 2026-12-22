@@ -63,34 +63,102 @@ fn actions_and_panels_leave_a_draft_and_approvals_alone() -> Result<()> {
 }
 
 #[test]
-fn theme_changes_preserve_text_and_mark_the_selected_row_without_color() -> Result<()> {
+fn theme_preview_preserves_the_current_choice_until_accepted() -> Result<()> {
     use ratatui::style::{Color, Modifier};
+    use theme::Mode;
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    let find = |b: &ratatui::buffer::Buffer, text: &str| {
+        (0..b.area.height)
+            .find(|y| row(b, *y).contains(text))
+            .unwrap()
+    };
+    let before = draw(&mut app, 80, 22);
     type_text(&mut app, "/theme");
     key(&mut app, Enter);
     let dark = draw(&mut app, 80, 22);
-    assert!(row(&dark, 3).contains("› Dark"));
-    assert_ne!(dark[(10, 3)].bg, dark[(10, 5)].bg);
+    let current = find(&dark, "› Dark");
+    assert_ne!(dark[(10, current)].bg, dark[(10, current + 1)].bg);
+    key(&mut app, Down);
+    let light = draw(&mut app, 80, 22);
+    assert_ne!(
+        light[(10, find(&light, "› Light"))].bg,
+        light[(10, current)].bg
+    );
+    assert_ne!(light[(0, 0)].bg, dark[(0, 0)].bg);
+    assert_eq!(app.theme.mode, Mode::Dark);
+    key(&mut app, Esc);
+    assert_eq!(before, draw(&mut app, 80, 22));
+    app.submit("/theme".into())?;
     key(&mut app, Down);
     key(&mut app, Enter);
-    assert_eq!(app.theme.mode, theme::Mode::Light);
+    assert_eq!(app.theme.mode, Mode::Light);
+    assert_eq!(draw(&mut app, 80, 22)[(0, 0)].bg, light[(0, 0)].bg);
     app.submit("/theme".into())?;
-    assert!(row(&draw(&mut app, 80, 22), 5).contains("› Light"));
     key(&mut app, Down);
-    key(&mut app, Enter);
-    assert_eq!(app.theme.mode, theme::Mode::Mono);
-    app.submit("/theme".into())?;
     let mono = draw(&mut app, 80, 22);
-    assert!(row(&mono, 7).contains("› Monochrome"));
-    assert!(mono[(10, 7)].modifier.contains(Modifier::REVERSED));
+    let selected = find(&mono, "› Monochrome");
+    assert!(mono[(10, selected)].modifier.contains(Modifier::REVERSED));
     assert!(
         mono.content
             .iter()
             .all(|c| c.bg == Color::Reset && c.fg == Color::Reset)
     );
-    key(&mut app, Esc);
+    key(&mut app, Enter);
+    assert_eq!(app.theme.mode, Mode::Mono);
     assert!(app.submit("/theme extra".into()).is_err());
+    assert_eq!(app.theme.mode, Mode::Mono);
+    assert_eq!(Mode::saved(app.dev.home()), None);
+    assert!(app.idle() && app.task.is_none());
+    Ok(())
+}
+
+#[test]
+fn theme_picker_resizes_and_only_saves_an_explicit_choice() -> Result<()> {
+    use theme::Mode;
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    app.submit("/theme mocha".into())?;
+    app.submit("/theme".into())?;
+    key(&mut app, End);
+    for (w, h) in [(40, 14), (77, 16), (78, 17), (110, 27)] {
+        let buffer = draw(&mut app, w, h);
+        for text in [
+            "› Rosé Pine Dawn",
+            "/theme rose-pine-dawn",
+            "3 attempts left",
+            "S Save",
+            "Esc",
+        ] {
+            assert!(
+                (0..h).any(|i| row(&buffer, i).contains(text)),
+                "{w}×{h}: {text}"
+            );
+        }
+    }
+    draw(&mut app, 34, 10);
+    key(&mut app, Char('s'));
+    assert_eq!(Mode::saved(app.dev.home()), None);
+    draw(&mut app, 40, 14);
+    key(&mut app, Down);
+    assert_eq!(app.display_theme().mode, Mode::Dark);
+    key(&mut app, Up);
+    key(&mut app, Char('s'));
+    assert!(app.sheet.is_none());
+    assert_eq!(app.theme.mode, Mode::Dawn);
+    assert_eq!(Mode::saved(app.dev.home()), Some(Mode::Dawn));
+    app.submit("/theme nord".into())?;
+    assert_eq!(Mode::saved(app.dev.home()), Some(Mode::Dawn));
+    app.submit("/theme save".into())?;
+    assert_eq!(Mode::saved(app.dev.home()), Some(Mode::Nord));
+    app.submit("/theme save Tokyo Night".into())?;
+    assert_eq!(Mode::saved(app.dev.home()), Some(Mode::Tokyo));
+    assert!(app.submit("/theme save unknown".into()).is_err());
+    assert_eq!(app.theme.mode, Mode::Tokyo);
+    assert_eq!(Mode::saved(app.dev.home()), Some(Mode::Tokyo));
+    app.submit("/theme reset".into())?;
+    app.submit("/theme reset".into())?;
+    assert_eq!(Mode::saved(app.dev.home()), None);
     assert!(app.idle() && app.task.is_none());
     Ok(())
 }
@@ -250,12 +318,23 @@ fn pairing_keeps_copy_feedback_in_the_panel_and_plain_text_free_of_borders() -> 
     assert!(visible(&mut app, "C Copy invitation"));
     assert!(app.task.is_none());
     let check_selection = |app: &mut Live| {
-        for w in [40, 80, 120] {
+        for w in [40, 80, 120, 200] {
+            let masked = draw(app, w, 32);
+            let rows: Vec<_> = (0..32).map(|y| row(&masked, y)).collect();
+            let title = rows.iter().find(|r| r.contains("Pair device")).unwrap();
+            assert!(title.contains('╭') && title.contains('╮'));
+            assert!(title.find('╭').unwrap() >= 2);
+            assert!(rows.iter().all(|r| !r.contains("sd1.")));
+            key(app, Char('v'));
             let screen = draw(app, w, 32);
             let rows: Vec<_> = (0..32).map(|y| row(&screen, y)).collect();
-            let first = rows.iter().position(|r| r.starts_with("sd1.")).unwrap();
+            let first = rows
+                .iter()
+                .position(|r| r.trim_start().starts_with("sd1."))
+                .unwrap();
             let selected = rows[first..].iter().take_while(|r| !r.trim().is_empty());
-            assert!(selected.map(|r| r.trim_end()).collect::<String>() == text);
+            assert!(selected.map(|r| r.trim()).collect::<String>() == text);
+            key(app, Char('v'));
         }
     };
     check_selection(&mut app);
@@ -331,6 +410,7 @@ fn pairing_rejects_modified_or_repeated_copy_keys_and_expires_in_place() -> Resu
         text: "sd1.placeholder".into(),
         expires_ms: i64::MAX,
         copy: CopyStatus::Ready,
+        revealed: false,
     }));
     for modifier in [
         KeyModifiers::ALT,
@@ -368,6 +448,7 @@ fn resize_prompt_prevents_hidden_actions_until_the_screen_recovers() -> Result<(
         text: "sd1.placeholder".into(),
         expires_ms: i64::MAX,
         copy: CopyStatus::Ready,
+        revealed: false,
     }));
     draw(&mut app, 39, 20);
     key(&mut app, Char('c'));
@@ -396,6 +477,10 @@ fn pasted_invitation_is_private_and_control_keys_cannot_confirm_or_repeat_exit()
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
     let other = Device::open(&dir.path().join("other"))?;
+    let local = app.dev.invite(None, 180)?;
+    let error = app.submit(format!("/join {local}")).unwrap_err();
+    assert!(error.to_string().contains("belongs to this device"));
+    assert!(app.sheet.is_none() && app.task.is_none() && app.editor.retry.is_none());
     let invitation = other.invite(None, 180)?;
     app.editor.paste(&invitation)?;
     let draft = draw(&mut app, 100, 25);

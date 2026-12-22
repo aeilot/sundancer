@@ -92,6 +92,11 @@ def readme_example(env):
         ui.expect("Direct tasks")
         ui.expect("Exit code  0")
         ui.expect("check.txt")
+        ui.send("v")
+        ui.expect("select to preview")
+        ui.send("\r")
+        ui.expect("SHA-256")
+        ui.expect("shell syntax OK")
         ui.close_sheet()
         ui.expect("DIRECT TASK")
         ui.expect("succeeded   ·   exit 0")
@@ -201,6 +206,12 @@ def solo(env):
         ctl.expect("matrix-" + trial)
         ctl.expect("Complete", 35)
         command(ctl, "/report", "6 / 6 verified")
+        ctl.close_sheet()
+        command(ctl, "/results run " + trial, "select to preview")
+        ctl.expect("benchmark.json")
+        ctl.send("\r")
+        ctl.expect("SHA-256")
+        ctl.expect('"throughput"')
         ctl.close_sheet()
         command(ctl, "/save quick", "Saved quick")
         command(ctl, "/run quick --offline --id again", "Review plan")
@@ -403,7 +414,7 @@ def conversation_layout(ctl, capture):
     dark = surfaces()
     if capture:
         ctl.capture(capture)
-    command(ctl, "/theme", "Appearance   /   this session")
+    command(ctl, "/theme", "Appearance   /   Preview")
     ctl.send("\x1b[B\r")
     ctl.expect("Analysis   /   @arch/claude")
     light = surfaces()
@@ -507,13 +518,18 @@ def followup(mac, arch, root, trial, earlier, capture):
         ctl.expect("Ask about this run")
         ctl.send("\x1b[Z")
         ctl.expect("Ask with the last answer")
+        command(ctl, "/chat bench", "Ask your master agent")
+        ctl.send("\x1b[Z")
+        ctl.settle()
+        assert "Ask your master agent" in ctl.screen() and "全部通过验证" not in ctl.screen()
+        command(ctl, "/chat off", "全部通过验证")
         ctl.exit_twice()
     assert launches(mac) == 2 and launches(arch) == 1
     assert json.loads(checked(mac, "matrix", "status", trial))["attempts"] == 8
     print("Run focus, local notes and conversation restored. Approved excerpt delivered without raw files.", flush=True)
 
 
-def theme_defaults(env):
+def theme_defaults(env, capture=None):
     for extra, background in [
         (dict(NO_COLOR="1"), None),
         (dict(COLORFGBG="0;15"), "#ffffff"),
@@ -530,6 +546,64 @@ def theme_defaults(env):
                 ui.settle()
                 assert ui.styles[0][0][1] is None
             ui.exit_twice()
+
+
+    home = Path(env["SUNDANCER_HOME"])
+    default = home / "terminal-theme"
+    truecolor = dict(env, COLORTERM="truecolor")
+    with Terminal(truecolor) as ui:
+        ui.expect("Mission Control")
+        ui.resize(102, 21)
+        command(ui, "/theme", "Appearance   /   Preview")
+        ui.send("\x1b[6~\x1b[B")
+        ui.expect("› Catppuccin Mocha")
+        ui.expect("/theme mocha")
+        ui.settle()
+        assert ui.styles[0][0][1] == "#1e1e2e" and not default.exists()
+        if capture:
+            ui.capture(capture.with_name(capture.stem + "-themes.svg"))
+        ui.close_sheet()
+        assert ui.styles[0][0][1] == "#10141b" and not default.exists()
+        command(ui, "/theme nord", "Sundancer")
+        ui.settle()
+        assert ui.styles[0][0][1] == "#242933" and not default.exists()
+        command(ui, "/theme", "› Nord")
+        ui.resize(40, 14)
+        ui.expect("3 attempts left")
+        ui.send("\x1b[B")
+        ui.expect("› Tokyo Night")
+        ui.send("s")
+        ui.expect("Saved Tokyo Night")
+        assert default.read_text().strip() == "tokyo-night"
+        ui.exit_twice()
+
+    for override, bg in [
+        (dict(COLORFGBG="0;15"), "#171a29"),
+        (dict(NO_COLOR="1"), None),
+        (dict(TERM="dumb"), None),
+        (dict(SUNDANCER_THEME="catppuccin-latte"), "#eff1f5"),
+    ]:
+        with Terminal(dict(truecolor, **override)) as ui:
+            ui.expect("Mission Control")
+            ui.settle()
+            assert ui.styles[0][0][1] == bg
+            if override.get("NO_COLOR"):
+                command(ui, "/theme", "› Monochrome")
+                ui.send("\x1b[B")
+                ui.expect("› Midnight")
+                ui.settle()
+                assert ui.styles[0][0][1] == "#000000"
+                ui.close_sheet()
+                assert all(fg is None and bg is None for row in ui.styles for fg, bg, _ in row)
+            ui.exit_twice()
+    with Terminal(truecolor) as ui:
+        ui.expect("Mission Control")
+        command(ui, "/theme reset", "Workspace theme reset")
+        ui.settle()
+        assert not default.exists() and ui.styles[0][0][1] == "#10141b"
+        ui.exit_twice()
+    assert launches(env) == 0
+    print("Theme preview, cancellation, saved workspace preference and startup overrides passed.")
 
 
 def command_editing(env, root):
@@ -669,12 +743,14 @@ fi
 
 def agent_setup(root):
     """Run only fixture executables, including the package manager and login."""
+    root = root.resolve()
     tools = root / "setup bin"
     tools.mkdir(mode=0o700)
     env = dict(HOME=str(root), SUNDANCER_HOME=str(root / "setup"),
                TERM="xterm-256color", PATH=str(tools),
                ANTHROPIC_API_KEY="fixture", OPENAI_API_KEY="fixture")
     log = root / "setup.log"
+    skill = root / ".codex/skills/sundancer/SKILL.md"
 
     def fixture(name, script):
         path = tools / name
@@ -689,10 +765,19 @@ case "$*" in
   *) exit 90 ;;
 esac
 ''')
+    env["SUNDANCER_FIXTURE_SERVERS"] = str(root / "servers.json")
     fixture("candidate", r'''
 case "$*" in
   --version) echo 'codex-cli 0.160.0' ;;
   'login status') echo "private account" >&2; test -f "$HOME/logged-in" ;;
+  'mcp list --json') if test -f "$SUNDANCER_FIXTURE_SERVERS"; then /bin/cat "$SUNDANCER_FIXTURE_SERVERS"; else echo '[]'; fi ;;
+  'mcp add sundancer '*)
+      test "$4" = --env && test "$5" = "SUNDANCER_HOME=$SUNDANCER_HOME" || exit 94
+      test "$6" = -- && test -x "$7" && test "$8" = mcp || exit 95
+      test "$#" = 8 || { test "$#" = 9 && test "$9" = --read-only; }
+      mode=""
+      if test "$#" = 9; then mode=',"--read-only"'; fi
+      printf '[{"name":"sundancer","enabled":true,"transport":{"type":"stdio","command":"%s","args":["mcp"%s],"env":{"SUNDANCER_HOME":"%s"}}}]' "$7" "$mode" "$SUNDANCER_HOME" > "$SUNDANCER_FIXTURE_SERVERS" ;;
   login) test -t 0 && test -t 1 || exit 92
          echo "Finish fixture login"
          read -r reply
@@ -715,6 +800,9 @@ test -t 0 && test -t 1 || exit 93
         ui.expect("Review installation with npm")
         ui.expect("Signed in")
         assert "private@example.org" not in ui.screen()
+        ui.send("i")
+        ui.settle()
+        assert "Connect Codex" not in ui.screen() and not skill.exists()
         ui.send("\r")
         ui.expect("npm install --global @openai/codex")
         ui.resize(40, 14)
@@ -749,16 +837,66 @@ test -t 0 && test -t 1 || exit 93
         ui.expect("Finish fixture login")
         ui.send("ok\r")
         ui.expect("Use Codex as the master agent")
+        ui.expect("Install Skill + MCP")
+        ui.send("O")
+        ui.expect("Connect Codex")
+        ui.expect("read-only")
+        ui.close_sheet()
+        ui.expect("Use Codex as the master agent")
+        assert not skill.exists() and "codex mcp" not in log.read_text()
+
+        # A CLI change after review must invalidate that approval.
+        ui.send("i")
+        ui.expect("Connect Codex")
+        ui.send("\x1b[F")
+        ui.expect("Y Connect")
+        with (tools / "codex").open("a") as executable:
+            executable.write("\n")
+        ui.send("y")
+        ui.expect("Connection failed")
+        assert not skill.exists() and "codex mcp" not in log.read_text()
+
+        ui.send("I")
+        ui.expect("Connect Codex")
+        ui.expect("full")
+        ui.resize(40, 14)
+        ui.expect("Read to end")
+        ui.send("y")
+        ui.settle()
+        assert not skill.exists() and "codex mcp" not in log.read_text()
+        ui.send("\x1b[F")
+        ui.expect("Y Connect")
+        ui.send("Y")
+        ui.expect("Skill and MCP ready")
+        assert "name: sundancer" in skill.read_text()
+        ui.resize(120, 34)
+        ui.expect("Use Codex as the master agent")
         ui.send("\r")
         ui.expect("Pilot   ·   Codex")
         ui.exit_twice()
-    with Terminal(env) as ui:
+    alternate = root / "read-only codex"
+    with Terminal(dict(env, CODEX_HOME=str(alternate), SUNDANCER_FIXTURE_SERVERS=str(root / "other-servers.json"))) as ui:
         command(ui, "/agents", "Master agent")
         ui.expect("› Codex")
         ui.send("s")
         ui.expect("Use Codex as the master agent")
+        ui.send("o")
+        ui.expect("Connect Codex")
+        ui.expect("read-only")
+        ui.send("\x1b[F")
+        ui.expect("Y Connect")
+        ui.send("y")
+        ui.expect("Skill and MCP ready")
+        assert (alternate / "skills/sundancer/SKILL.md").read_bytes() == skill.read_bytes()
         ui.send("\x1b[B")
         ui.expect("Use Claude Code as the master agent")
+        assert "Skill and MCP ready" not in ui.screen()
+        ui.send("o")
+        ui.expect("Connect Claude Code")
+        ui.expect("read-only")
+        ui.close_sheet()
+        ui.expect("Use Claude Code as the master agent")
+        assert not (root / ".claude/skills/sundancer").exists()
         ui.send("r")
         ui.expect("Use Claude Code as the master agent")
         ui.close_sheet()
@@ -766,10 +904,15 @@ test -t 0 && test -t 1 || exit 93
     calls = log.read_text().splitlines()
     assert calls.count("npm install --global @openai/codex") == 1
     assert calls.count("codex login") == 2  # First cancelled, then explicitly retried.
+    add = f"codex mcp add sundancer --env SUNDANCER_HOME={root / 'setup'} -- {BIN} mcp"
+    assert calls.count(add) == 1, calls
+    assert calls.count(add + " --read-only") == 1, calls
+    assert calls.count("codex mcp list --json") == 4
     assert set(calls) <= {"claude --version", "claude auth status", "codex --version",
+                          "codex mcp list --json", add, add + " --read-only",
                           "codex login status", "codex login", "npm install --global @openai/codex"}
     assert launches(env) == 0
-    print("Passive discovery, reviewed installation, sign-in and agent selection passed.")
+    print("Passive discovery, reviewed installation, sign-in, Skill + MCP and agent selection passed.")
 
 
 def test(root, capture=None):
@@ -780,7 +923,7 @@ def test(root, capture=None):
         env["COLORTERM"] = "truecolor"
     mac = dict(env, SUNDANCER_HOME=str(root / "mac"))
     arch = dict(env, SUNDANCER_HOME=str(root / "arch"))
-    theme_defaults(dict(env, SUNDANCER_HOME=str(root / "themes")))
+    theme_defaults(dict(env, SUNDANCER_HOME=str(root / "themes")), capture)
     command_editing(dict(env, SUNDANCER_HOME=str(root / "editing")), root)
     readme_example(dict(env, SUNDANCER_HOME=str(root / "readme")))
     direct_tasks(dict(env, SUNDANCER_HOME=str(root / "direct")), root)
@@ -808,7 +951,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--capture", type=Path, help="save truecolor conversation SVGs as PATH and PATH-light.svg")
+    parser.add_argument("--capture", type=Path, help="save the conversation, light variant and theme preview as SVG files")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sundancer-v1-") as tmp:
         test(Path(tmp), args.capture)

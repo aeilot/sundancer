@@ -2,6 +2,10 @@
 
 Runtime coordinates approved tasks and workflows across devices. [Beacon](../beacon/README.md) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell, terminal UI and MCP server.
 
+## Mission chat and pipelines
+
+The [conversation](src/conversation/mod.rs) stores a mission's private exchanges and resolves proposals against current grants. Only approval starts a [pipeline](src/pipeline/mod.rs). Its controller records each selected worker and attempt before sending a request. It can choose a different eligible device before dispatch and resumes an acknowledged task on the same device. [Activity](src/activity.rs) joins local pipeline and matrix history with authorized worker task lists. See the [two-device example](../../docs/pipelines.md).
+
 ## Direct tasks
 
 [Harness](src/harness.rs) connects to a single local or remote worker. Its direct ID `direct-TASK-1` maps to one durable attempt for the authenticated caller and mission. The worker records a new attempt and charges its grant in the same transaction. The task runs under the same admission checks and pool limits as matrix work. A replay cannot change the grant or arguments. Direct submission to a replicated mission is refused.
@@ -15,6 +19,8 @@ For a first run without an agent, see the [v1 walkthrough](../../docs/quick-star
 Use the same revision on both machines. The example uses a Mac as controller and worker, and an Arch workstation as the other worker. Use a private directory per device. Never copy an identity between machines.
 
 ### Start the workers
+
+If you started a default background worker from the terminal, run `sundancer node status` on that device to compare versions. Use `sundancer restart` or confirm `/restart` in the terminal to replace it after active work finishes. The foreground workers below use custom options. Stop each with **Ctrl+C** in its own terminal and reuse its original command. [Restart details](../../docs/troubleshooting.md#restart-a-worker-after-an-upgrade)
 
 Build once on each device. Set the same environment variables in its management terminal and worker terminal. Omitting `SUNDANCER_HOME` uses `~/.sundancer`.
 
@@ -49,7 +55,7 @@ sundancer remote --to "$ARCH" --via "$ARCH_ADDR" --no-mdns ping
 sundancer remote --to "$ARCH" --no-mdns ping
 ```
 
-You can also use `/pair` on the owner, paste the invitation into Sundancer on the other device, and check `/fleet` before `/approve`. For an explicit address, type `/join --via HOST:PORT ` and paste the invitation. Use `/route @arch HOST:PORT` on the controller to authenticate and remember a new address after a network change. A run started without a fixed `--route` reads this cache on reconnect. A fixed route continues to use the original address.
+For nearby pairing, open `/pair` on both devices, select the owner from the joining device and verify both identities. Press **R** on the owner to review the request. For a manual invitation use **M**, then `/join --via HOST:PORT ` on the joining device and paste the invitation. Use `/route @arch HOST:PORT` on the controller to authenticate and remember a new address after a network change. A run started without a fixed `--route` reads this cache on reconnect. A fixed route continues to use the original address.
 
 An untargeted invitation requires manual approval. Invitations are single-use and expire within ten minutes. Only the fleet owner signs membership changes. Peers learn about removals when they receive the updated roster. Rejoining invalidates earlier grants.
 

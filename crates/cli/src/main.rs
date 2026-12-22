@@ -1,9 +1,16 @@
+#[macro_use]
+mod i18n;
+mod agents;
+mod chat;
 mod controller;
 mod fleet;
+mod integration;
 mod jobs;
 mod live;
 mod mcp;
 mod net;
+mod node;
+mod pipeline;
 mod reviews;
 mod tasks;
 use clap::Parser;

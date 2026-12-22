@@ -34,7 +34,7 @@ pub(super) fn receipt(decision: &Value, fleet: &Fleet) -> String {
     for step in decision["steps"].as_array().into_iter().flatten() {
         let name = speaker(fleet, step["agent"].as_str().unwrap_or_default());
         let status = step["status"].as_str().unwrap_or_default();
-        labels.push(format!("{name} {status}"));
+        labels.push(format!("{name} {}", super::language::state(status)));
         if let Ok(usage) = serde_json::from_value::<Usage>(step["usage"].clone()) {
             total += usage.total();
         } else {
@@ -46,10 +46,11 @@ pub(super) fn receipt(decision: &Value, fleet: &Fleet) -> String {
     let unit = if complete {
         "tokens"
     } else {
-        "reported tokens · partial"
+        ui_text!("reported tokens · partial", "个已上报的 Token · 部分数据")
     };
-    let mut message = format!(
+    let mut message = ui_format!(
         "{}   ·   {count} handoff{plural}   ·   {total} {unit}",
+        "{}   ·   切换 {count} 次   ·   {total} {unit}",
         labels.join(" → ")
     );
     for reason in decision["skipped"]
@@ -58,7 +59,10 @@ pub(super) fn receipt(decision: &Value, fleet: &Fleet) -> String {
         .flatten()
         .filter_map(Value::as_str)
     {
-        message.push_str(&format!("   ·   Skipped {reason}"));
+        message.push_str(&ui_format!(
+            "   ·   Skipped {reason}",
+            "   ·   已跳过 {reason}"
+        ));
     }
     message
 }
@@ -109,7 +113,7 @@ impl Chat {
                 Some(details) => {
                     reader.add(
                         "",
-                        &format!("Analysis   /   {agent}"),
+                        &ui_format!("Analysis   /   {agent}", "分析   /   {agent}"),
                         Style::new().fg(MINT).bold(),
                     );
                     reader.add("", &entry.text, Style::new().bold());
@@ -117,9 +121,9 @@ impl Chat {
                 }
                 None => {
                     let label = match entry.kind.as_str() {
-                        "design" => "Design",
-                        "plan" => "Plan",
-                        _ => "Analysis",
+                        "design" => ui_text!("Design", "设计"),
+                        "plan" => ui_text!("Plan", "计划"),
+                        _ => ui_text!("Analysis", "分析"),
                     };
                     let color = if completed { MINT } else { SUN };
                     reader.add(
@@ -154,6 +158,168 @@ impl Chat {
             page_size: 1,
         });
         Ok(())
+    }
+
+    pub(super) fn mission(
+        current: &mut Option<Self>,
+        mission: &str,
+        timeline: &Value,
+        fleet: &Fleet,
+    ) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let key = format!("mission/{mission}");
+        let mut h = DefaultHasher::new();
+        timeline.hash(&mut h);
+        let revision = h.finish() as i64;
+        let same = current.as_ref().filter(|c| c.run == key);
+        if same.is_some_and(|c| c.revision == revision) {
+            return;
+        }
+        let mut reader = Reader::new(String::new());
+        for turn in timeline["turns"].as_array().into_iter().flatten() {
+            let field = |k: &str| turn[k].as_str().unwrap_or_default();
+            if !reader.blocks.is_empty() {
+                reader.add("", "", Style::new());
+            }
+            reader.question(field("question"));
+            reader.anchor = reader.blocks.len();
+            reader.heading(&ui_format!(
+                "Master   /   {}",
+                "主 Agent   /   {}",
+                field("agent")
+            ));
+            if field("state") == "thinking" {
+                reader.add("", ui_text!("Thinking…", "正在处理…"), Style::new().fg(DIM));
+            }
+            for line in field("answer").lines() {
+                reader.add("", line, Style::new().bold());
+            }
+            let id = field("id");
+            match field("state") {
+                "review" => reader.add(
+                    "",
+                    ui_text!(
+                        "Awaiting approval   ·   /plan   ·   /dismiss",
+                        "等待批准   ·   /plan   ·   /dismiss"
+                    ),
+                    Style::new().fg(SUN),
+                ),
+                "accepted" if turn["progress"].is_null() => reader.add(
+                    "",
+                    &ui_format!(
+                        "Accepted. Use /plan {id} to recover the launch.",
+                        "已接受。用 /plan {id} 恢复启动。"
+                    ),
+                    Style::new().fg(SUN),
+                ),
+                "declined" => reader.add(
+                    "",
+                    ui_text!("Declined   ·   no work started", "已拒绝   ·   未启动任务"),
+                    Style::new().fg(DIM),
+                ),
+                _ => {}
+            }
+            if let Some(id) = turn["request_device"].as_str()
+                && fleet.members.contains_key(id)
+            {
+                reader.add(
+                    "",
+                    &ui_format!(
+                        "Request access   ·   /request @{}",
+                        "申请授权   ·   /request @{}",
+                        fleet.label(id)
+                    ),
+                    Style::new().fg(SUN),
+                );
+            }
+            if turn["plan"].is_null() {
+                continue;
+            }
+            let report = &turn["progress"];
+            if let Some(state) = report["state"].as_str() {
+                let (label, color) = match state {
+                    "succeeded" => (ui_text!("Complete", "已完成"), MINT),
+                    "running" | "waiting" | "pending" if turn["controller_active"] == false => {
+                        (ui_text!("Controller stopped", "控制端已停止"), SUN)
+                    }
+                    "running" | "waiting" | "pending" => (super::language::state(state), BLUE),
+                    _ => (super::language::state(state), SUN),
+                };
+                reader.add(
+                    "",
+                    &format!("{label}   ·   /pipeline {id}"),
+                    Style::new().fg(color),
+                );
+                if turn["cancel_requested"] == true {
+                    reader.add(
+                        "",
+                        ui_text!("Cancellation requested", "已请求取消"),
+                        Style::new().fg(SUN),
+                    );
+                }
+            } else {
+                reader.add("", id, Style::new().fg(DIM));
+            }
+            for step in report["stages"].as_array().into_iter().flatten() {
+                let get = |k: &str| step[k].as_str().unwrap_or_default();
+                let device = step["device"]
+                    .as_str()
+                    .map(|d| format!("@{}", fleet.label(d)))
+                    .unwrap_or_default();
+                let stage = get("id");
+                let state = get("state");
+                let color = match state {
+                    "succeeded" => MINT,
+                    "running" => BLUE,
+                    "pending" => DIM,
+                    _ => SUN,
+                };
+                reader.add(
+                    "  ",
+                    &format!(
+                        "{stage}   {device} {}   ·   {}",
+                        get("agent"),
+                        super::language::state(state)
+                    ),
+                    Style::new().fg(color),
+                );
+                if state != "succeeded" {
+                    reader.add("    ", get("reason"), Style::new().fg(DIM));
+                }
+                let bench = &step["benchmark"];
+                if let Some(value) = bench["throughput"].as_f64() {
+                    reader.add(
+                        "    ",
+                        &format!("{value:.3} {}", bench["unit"].as_str().unwrap_or_default()),
+                        Style::new().bold(),
+                    );
+                }
+                if let Some(answer) = step["answer"]["summary"].as_str() {
+                    reader.add("    ", answer, Style::new().bold());
+                }
+                for file in step["artifacts"].as_array().into_iter().flatten() {
+                    reader.add(
+                        "    ",
+                        &ui_format!(
+                            "Verified   {}   ·   {} bytes   /results",
+                            "已校验   {}   ·   {} 字节   /results",
+                            file["name"].as_str().unwrap_or_default(),
+                            file["size"]
+                        ),
+                        Style::new().fg(DIM),
+                    );
+                }
+            }
+        }
+        *current = Some(Self {
+            run: key,
+            revision,
+            reader,
+            position: same.map_or(0, |c| c.position),
+            page_size: 1,
+            follow: same.is_none_or(|c| c.follow),
+            has_reply: false,
+        });
     }
 
     pub(super) fn page(&mut self, down: bool) {
@@ -203,7 +369,7 @@ impl Chat {
             let hint = if area.width < 56 {
                 "PgUp/PgDn"
             } else {
-                "PgUp/PgDn Scroll    Home/End"
+                ui_text!("PgUp/PgDn Scroll    Home/End", "PgUp/PgDn 滚动    Home/End")
             };
             let bar = Rect::new(area.x, area.bottom() - 1, area.width, 1);
             frame.render_widget(Line::from(hint.fg(DIM)), bar);
@@ -250,13 +416,17 @@ impl Reader {
     }
 
     fn question(&mut self, text: &str) {
-        self.add(" › You  ", text, Style::new().bg(PROMPT));
+        self.add(
+            ui_text!(" › You  ", " › 你  "),
+            text,
+            Style::new().bg(PROMPT),
+        );
     }
 
     fn points(&mut self, details: AnalysisDetails) {
         for (label, prefix, points) in [
-            ("Findings", "•  ", details.findings),
-            ("Next steps", "→  ", details.next_steps),
+            (ui_text!("Findings", "发现"), "•  ", details.findings),
+            (ui_text!("Next steps", "下一步"), "→  ", details.next_steps),
         ] {
             if points.is_empty() {
                 continue;
@@ -269,7 +439,10 @@ impl Reader {
     }
 
     pub(super) fn history(scope: &str, entries: Vec<Entry>, fleet: &Fleet) -> Self {
-        let mut page = Self::new(format!("Conversation   /   {scope}"));
+        let mut page = Self::new(ui_format!(
+            "Conversation   /   {scope}",
+            "对话   /   {scope}"
+        ));
         for entry in entries {
             let name = entry
                 .agent
@@ -288,7 +461,7 @@ impl Reader {
                 page.question(&question);
             }
             if let Some(details) = entry.details {
-                page.heading("Summary");
+                page.heading(ui_text!("Summary", "摘要"));
                 page.add("", &entry.text, Style::new().bold());
                 page.points(details);
             } else {
@@ -374,11 +547,14 @@ impl Reader {
         }
         let footer = Rect::new(left, area.bottom() - 2, width, 1);
         let hint = if exiting {
-            "Press Ctrl+C again to exit"
+            ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
         } else if width >= 66 {
-            "↑↓ Scroll    PgUp/PgDn Page    Home/End    Esc Back"
+            ui_text!(
+                "↑↓ Scroll    PgUp/PgDn Page    Home/End    Esc Back",
+                "↑↓ 滚动    PgUp/PgDn 翻页    Home/End    Esc 返回"
+            )
         } else {
-            "↑↓ Scroll   Esc Back"
+            ui_text!("↑↓ Scroll   Esc Back", "↑↓ 滚动   Esc 返回")
         };
         let range = format!("{}–{end} / {total}", *scroll + 1);
         frame.render_widget(Line::from(hint.fg(BLUE)), footer);

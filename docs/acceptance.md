@@ -1,6 +1,29 @@
-# Sundancer v1.3 验收手册
+# Sundancer 验收手册
 
 先验证一个 Agent 会话能否在多台设备上使用已授权的程序和文件，关闭后从另一会话核对结果。再验证实验工作流、故障恢复与可选模型调用。原生进程使用当前用户的权限，只批准你已审阅的程序。
+
+## v1.4 本地验证记录
+
+2026 年 12 月 22 日 UTC，在 Apple Silicon Mac 上验证 1.4.0 发布候选版。使用独立工作空间和本地安装包。Linux 测试在容器中进行，x86-64 程序由 ARM64 主机模拟执行。尚未验证独立 Arch 主机、跨物理网络的组播或 CUDA。
+
+| 范围 | 通过条件与结果 |
+| --- | --- |
+| 构建与测试 | macOS ARM64 与断网 Linux ARM64 容器各通过 181 项 Rust 测试，均无跳过。另通过格式、严格 Clippy、Rust API 文档和本地链接检查 |
+| [终端主题](tui.md#主题与可读性) | 验证 13 套主题的预览、撤销和工作空间偏好。12 套彩色主题的测试色对在真彩色下最低对比度为 4.985∶1，在标准 xterm 256 色下为 4.559∶1。单色模式另验焦点与状态 |
+| [工作空间](../dev/v1/workspace.py) | 在两个临时工作节点间申请并批准一次脚本运行，启动前替换原文件，结果仍来自审阅过的源码。Mac 分别调度 Linux x86-64 与 ARM64 执行[同一份 CSV 示例](#两台设备跑一次-csv)，下载内容和摘要一致。复核跨项目通知、离开期间的结果、上次对话、授权耗尽、日志和文件下载 |
+| [回答预览](../dev/v1/streaming.py)与[语言](../dev/v1/language.py) | 用受控 CLI 事件分段返回回答。输入中的草稿保留，单独的推理事件不进入界面，最终回答只保存一次。验证中英文、自动选取、窄屏和确认页 |
+| [工作节点重启](../dev/v1/restart.py) | 验证启动、离线时替换旧版托管进程、任务忙时拒绝、前台进程和同名前缀无关作业保护。另一终端先重启后，原来的确认失效。另测排队、有受托模型调用及停机时并发接单 |
+| [主对话](pipelines.zh-CN.md) | 从 `/chats` 找回待审批的计划。主 Agent 提议两项 CPU 任务，确认后两个 Worker 实际执行，远端分析接收两份已核验的测量，主对话中可追问。重复批准不重复执行，跨 Mission 查不到原问答 |
+| [Agent 接入](mcp.zh-CN.md) | 真实 Codex 和 Claude Code 各验证完整、只读和允许分析三种注册，确认 21、14、21 个工具并安全卸载。两款 CLI 均调用 `list_devices` 并收到真实测试身份。模型服务使用回环固定回复，未验证线上推理质量或账单 |
+| 局域网与授权 | 两个独立 Linux 终端通过 mDNS 发现。拒绝后名册未变，确认后可双向查询资源，未自动授予任务权限。手动邀请仍可用，首次运行与离线复跑共核验 24 个样本 |
+| [配对兼容](../dev/v1/nearby.py) | Linux ARM64 和 x86-64 均通过。第二个工作空间只发现对端。分别验证拒绝和直接关闭窗口、识别旧版后台 Worker，以及 1.3.0 与 1.4.0 互换邀请方后的手动配对。在 40、80、120 和 200 列宽度下检查邀请弹窗、默认隐藏与手动选取 |
+| 调度与恢复 | 测过多级依赖、设备离线前后的选址、同一授权最后一次的竞争、控制器和 Worker 重启、取消、模型额度耗尽后的交接、用量去重及产物被更改后的拒绝读取 |
+| 跨平台 | 原生 Mac 控制端分别调用 Linux ARM64 与 x86-64 程序。每轮完成两项并行测量和一项依赖任务，重连后可通过只读 MCP 复核。文档示例通过 MCP 和 CLI 重放，每轮仅启动同一份检查作业 |
+| Linux 安装包 | 解包后的 ARM64 与 x86-64 程序分别通过[多阶段任务](../dev/v1/pipeline.py)、[主对话](../dev/v1/chat.py)、工作空间、预览、语言、重启、v1 和 M6 终端验收，共 16 轮。两端另在断网环境中接管 1.3.0 后台工作节点 |
+| [控制器中断](../dev/v1/portable.py) | 原生 Mac 和 Linux ARM64 执行端接收 100 个首轮任务后，主动停止控制器。两端各自完成 50 个任务，恢复后追加 12 次复测。合计 112 次执行、112 份已校验样本，模型请求为零 |
+| GPU | Apple M4 实机通过 Metal 计算、CPU 参考值和 SHA-256 校验。矩阵的 50 个样本覆盖 10 组输入。单独验证了多阶段调度对 GPU 厂商的筛选 |
+| 安装包 | 核对三个压缩包的架构、执行权限、内置文档、示例和校验值。在 Mac 上从工作区用 Cargo 安装，另离线安装 npm 包和 wheel。用 npm 入口复验旧工作节点重启，Cargo 入口复验主对话和授权。校验两种 Linux 架构的 Arch、Debian、RPM 包与原程序和示例内容一致。另在断网 Arch x86-64 容器内用 `pacman` 安装并连续两次重启。镜像默认忽略 `/usr/share/doc`，另用容器内临时配置验证文档安装。所有安装均在临时目录或容器内 |
+| 升级 | 分别从 0.1.0、1.0.0、1.1.0、1.2.0 和 1.3.0 升级。每次保留身份、授权、剩余次数和三份旧结果，复跑新增三份。1.1 及以上的已保存分析可以完整读回。错误校验值不会替换原程序。1.3.0 保留正在运行的后台进程，原位替换程序后用安装器给出的命令完成重启 |
 
 ## v1.3 本地验证记录
 
@@ -49,7 +72,21 @@ python3 -B dev/check_docs.py
 python3 -B examples/agent.py ./target/debug/sundancer
 python3 dev/m6/terminal.py
 python3 dev/v1/terminal.py
+python3 -B dev/v1/pipeline.py
+python3 -B dev/v1/chat.py
+python3 -B dev/v1/workspace.py
+python3 -B dev/v1/streaming.py
+python3 -B dev/v1/language.py
+python3 -B dev/v1/restart.py
 ```
+
+在 macOS 上用 `SUNDANCER_NATIVE_BIN` 和 `SUNDANCER_BIN` 指向同一个解压后的绝对路径，可直接测试待分发的本机程序。要复验 1.3.0 后台工作节点的升级，另运行 `python3 -B dev/v1/restart.py --legacy-bin /path/to/1.3.0/sundancer`，旧程序须来自已核验的同平台安装包。这一测试使用临时工作空间，不操作日常使用的工作节点。
+
+### 主对话与多阶段计划
+
+- [`dev/v1/pipeline.py`](../dev/v1/pipeline.py) 读取[三阶段示例](../examples/pipeline.json)。缩窄终端，在读完前按 **Y** 不应创建计划。审阅后改写磁盘文件，再确认，控制器仍应执行原计划。重开终端，检查 `/activity bench` 中只显示一份计划，查看三个子任务的收据和文件。
+- [`dev/v1/chat.py`](../dev/v1/chat.py) 使用两份临时身份、真实 CPU 脚本和固定模型回复。确认提问后退出，从 `/chats` 回到原对话，再用 `/plan` 确认。核对前置任务、远端分析和后续问答。固定回复程序根据两份真实测量计算差值，并检查主对话中的设备名和结果能否对应。拒绝不在授权目录中的参数、命令和授权 ID。可用 `python3 -B dev/v1/chat.py --capture target/mission-chat.svg` 保存临时工作空间的终端画面。
+- 将 `SUNDANCER_BIN` 设为 Linux 静态程序的绝对路径后，运行 `python3 -B dev/v1/nearby.py` 验证真实组播、同机工作空间过滤、请求去重、双方确认和拒绝路径。通过 `python3 -B dev/v1/nearby.py --legacy-bin /path/to/1.3.0/sundancer` 验证旧版 Worker 提示及 1.3.0 和 1.4.0 双向手动邀请。旧程序须来自已核验的安装包。用 `python3 -B dev/v1/pipeline.py --linux` 让本机终端调度 Linux 容器内的 Worker。
 
 ### 本机 Agent 设置
 
@@ -68,10 +105,11 @@ cargo test --locked -p sundancer-cli --bin sundancer live::theme:: -- --nocaptur
 python3 -B dev/v1/terminal.py --capture target/chat.svg
 ```
 
-第一条命令检查深浅主题下的真彩色和 xterm 256 色配色。第二条命令用两个临时 Worker 和固定模型回复回放同一份对话，输出 `target/chat.svg` 和 `target/chat-light.svg`。不带 `--capture` 的常规验收使用 256 色。两种回放均检查以下行为。
+第一条命令检查 12 套彩色主题在真彩色与 256 色下的对比度。第二条命令用两个临时 Worker 和固定模型回复回放同一份对话，输出 `target/chat.svg`、`target/chat-light.svg` 和 `target/chat-themes.svg`。不带 `--capture` 的常规验收使用 256 色回放对话。两种回放均检查以下行为。
 
 - 关闭单任务详情后，侧栏仍能显示完成状态、退出码和结果文件。授权用完后只保留查询入口。
-- 输入区、已发送问题、正文、侧栏和选中项的背景可以区分。单色模式保留焦点标记。
+- 输入区、已发送问题、正文、侧栏和选中项的背景可以区分。单色模式保留焦点标记。检查方向键预览、取消后恢复、保存后重启、环境变量优先级与清除偏好。
+- 验证手动邀请默认隐藏、显式显示、手选纯文本和剪贴板失败后重试。输入本机邀请时应在提交前提示换设备，不应进入确认页。
 - 重新打开已分析的运行，检查 40 × 14 下能读到首尾，回到宽屏后可以继续输入。用 `/runs` 和 **H** 只读查看，核对模型调用数与 Worker 执行次数不变。
 - 默认历史保持摘要格式，`history ID --full` 能读到保存的发现与建议。私人笔记只在本地历史中可见。
 
@@ -82,7 +120,7 @@ python3 -B dev/v1/terminal.py --capture target/chat.svg
 - [双节点示例](../examples/agent.py)读取共享的 `candidate.sh`，提交两项检查，再用只读客户端读取两份校验过的输出。最后显示 `2 verified results, 0 model calls.`。两个节点使用同一操作系统。
 - [MCP 集成测试](../crates/cli/tests/harness.rs)检查默认和只读工具目录、请求重放、参数冲突、额度、撤销、跨调用方拒绝、目录穿越拒绝、脚本失败、二进制输出、大小上限、篡改和取消。执行端还测试列表分页前过滤过期和旧成员授权。
 - [终端测试](../dev/v1/terminal.py)从 README 读取快照与授权命令。核对退出预览后没有启动任务，确认后能从命令行找回结果，并验证排队和运行记录。随后测试单机实验、离线复跑、双机拒绝、重开终端、阶段复测和对话恢复。
-- 使用 [0.1.0、1.0.0 或 1.1.0 与本版的原生安装包](distribution.md#assemble-a-local-release-candidate)在临时目录验证错误校验值、设备身份、授权额度、旧结果和模板复跑。矩阵尝试不应出现在 `task list` 中。
+- 使用[旧版本与本版的原生安装包](distribution.md#assemble-a-local-release-candidate)在临时目录验证错误校验值、设备身份、授权额度、旧结果和模板复跑。运行 `python3 -B dev/v1/upgrade.py OLD_DIR NEW_DIR`，两个目录分别提供压缩包和 `SHA256SUMS`。脚本支持从 0.1.0 和 1.0.0 到 1.3.0 的各次发布升级。矩阵尝试不应出现在 `task list` 中。
 
 ### Docker Compose 隔离网络
 
@@ -165,6 +203,7 @@ target/debug/sundancer job logs collect-long
 在具备 NumPy 和兼容 PyTorch 的 Python 环境里运行。macOS 需要 MPS，Linux 需要 CUDA。脚本不下载模型，不会在缺少 GPU 后端时继续做 CPU 测量。结果目录必须是新路径。
 
 ```sh
+python3 -B dev/v1/pipeline.py --gpu
 python3 dev/m6/accelerator.py --into target/ffn-local
 python3 dev/m6/accelerator.py --verify target/ffn-local/report.json
 ```
@@ -173,7 +212,17 @@ python3 dev/m6/accelerator.py --verify target/ffn-local/report.json
 
 ## 配对前的局域网检查
 
-用这个步骤单独验证 Mac 和 Arch 间的 mDNS 发现。只需两份解压后的 v1.3.0 安装包，无需 GPU、Python 或模型账号。两台机器各用自己的 `SUNDANCER_HOME`。已完成配对也可以重复检查，无需移除成员。
+1.4 使用[附近设备配对](tui.md#首次连接设备)。在两端打开 `/pair`，让加入方选择拥有者，双方核对完整 ID 并分别确认。也可以先按以下步骤单独验证 Mac 和 Arch 间的 mDNS 发现。需要两份对应平台的安装包，无需 GPU、Python 或模型账号。两台机器各用自己的 `SUNDANCER_HOME`。已完成配对也可以重复检查，无需移除成员。
+
+要保留 1.3 的工作空间，在 Mac 和 Arch 分别解压对应的 1.4 压缩包，在各自的解压目录运行以下命令。这里直接使用包里的程序，避免误用 PATH 上的旧版。重开终端后请重新设置同一个测试目录。
+
+```sh
+export SUNDANCER_HOME="$HOME/.sundancer-test-1.4"
+./sundancer --version
+./sundancer
+```
+
+两端均应显示 `sundancer 1.4.0`。在新工作空间打开 `/pair` 后应看到附近设备列表。若沿用旧工作空间，请在对应的设备和原来的 `SUNDANCER_HOME` 中运行 `./sundancer node status`。如果托管的空闲工作节点仍是旧版，用 `./sundancer restart` 升级。核对返回值中设备 ID 未变、`version` 与 `cli_version` 一致且 `nearby_pairing` 为真。前台和自定义启动方式见[工作节点重启步骤](troubleshooting.md#restart-a-worker-after-an-upgrade)。
 
 1. 在 Mac 的 Sundancer 界面输入 `/node`。看到 `Serving as` 或 `This device is already serving.` 后，打开 `/fleet`，找到标为 `this device` 的完整 ID。让 Worker 保持运行。
 2. 在 Arch 的解压目录中运行下面的命令。若已进入界面，先用 `/quit` 回到原来的 Shell。查询端无需启动 Worker。
@@ -182,15 +231,43 @@ python3 dev/m6/accelerator.py --verify target/ffn-local/report.json
    ./sundancer node discover --seconds 5
    ```
 
-3. 在 JSON 数组中找出 `endpoint` 与 Mac 完整 ID 一致、`addresses` 非空的记录。发现多个节点时，逐个核对 ID。若要验证反方向，在 Arch 运行 `./sundancer` 并输入 `/node`，再从 Mac 的 Shell 运行同一条发现命令。
+3. 在 JSON 数组中找出 `endpoint` 与 Mac 完整 ID 一致、`addresses` 非空的记录。该项的 `nearby_pairing` 应为 `true`，列表里不应出现本机。发现多个节点时，逐个核对 ID。若要验证反方向，在 Arch 运行 `./sundancer` 并输入 `/node`，再从 Mac 的 Shell 运行同一条发现命令。
 
 若返回 `[]`，等几秒后重试。确认对端 Worker 已启动、启用了 mDNS 并监听局域网地址。检查两端的局域网访问权限、无线客户端隔离和组播限制。可用[显式私网地址](tui.md#首次连接设备)继续配对，单独记录发现检查的结果。
 
 完成检查后用 `./sundancer` 重新进入界面。首次使用请按[终端配对步骤](tui.md#首次连接设备)加入并设置昵称。在 Mac 输入 `/doctor @arch`，在 Arch 输入 `/doctor @mac`。将发现、配对、双向连接三项分别记录。
 
+## 两台设备跑一次 CSV
+
+两端使用解压后的 1.4 程序。完成[配对和昵称设置](tui.md#首次连接设备)，在 Mac 上把 Linux 工作节点命名为 `arch`。这个练习直接使用包内的 [squares.sh](../examples/squares.sh)，无需 GPU 或模型账号。
+
+1. **Mac** 在解压目录运行 `./sundancer`。依次输入 `/chat lab` 和 `/request @arch`，按 **Tab** 切换字段。
+
+   | 字段 | 填写内容 |
+   | --- | --- |
+   | 脚本 | `examples/squares.sh` |
+   | 输出文件 | `squares-odd.csv` |
+   | 参数 | `odd` |
+   | 超时 | 保留默认的 `120` 秒 |
+
+2. **Mac** 按 **Enter** 审阅设备、参数和源码。读到末尾，确认只申请一次执行后按 **Y** 发送。
+3. **Arch** 输入 `/review`，检查来源、输出、解释器与完整脚本。确认可信后按 **Y** 批准。此时任务还没开始。
+4. **Mac** 审阅返回的计划并按 **Y** 启动。若中途关闭审阅页，输入 `/plan` 找回。看到计划已接受后可退出两边的终端界面。保持工作节点运行。
+5. **Mac** 用原工作空间重新打开 `./sundancer`，查看 `/alerts` 和 `/results`。选择 `squares-odd.csv`，按 **V** 查看原文，按 **D** 核对路径并确认下载。
+
+![终端显示已核验的 squares-odd.csv 和五行数据](squares-result.png)
+
+表格的 6 条记录包括一行列名和五行数据，最后一行为 `9,81`。Mac 上用 `shasum -a 256 文件路径` 复核，应与预览一致。
+
+```text
+8fcd23d50c81d4a887624eedf916f1378175228b53c0ef1d30fc3b7bb129c667
+```
+
+开发机可在仓库根目录用 Docker 跑同一流程。将 `SUNDANCER_NATIVE_BIN` 和 `SUNDANCER_BIN` 分别设为本机和 Linux 解压后程序的绝对路径，运行 `python3 -B dev/v1/workspace.py --linux`。此测试使用独立身份和回环地址，另在两台实机上确认网络发现。
+
 ## Mac 与 Arch 双机复验
 
-以下步骤验证 Metal 与 CUDA 工作负载、共识分派和断线恢复。只测试局域网发现和配对时，完成[上一节](#配对前的局域网检查)即可。
+以下步骤验证 Metal 与 CUDA 工作负载、共识分派和断线恢复。只测试局域网发现和配对时，完成[配对前的局域网检查](#配对前的局域网检查)即可。
 
 ### 1. 准备设备
 
@@ -300,7 +377,7 @@ sundancer quota show
 
 ## 已安装 CLI 的离线验收
 
-macOS 上已有 Codex 和 Claude Code 时，可在仓库根目录执行 `python3 dev/m6/cli.py`。脚本为两款 CLI 分别使用临时配置，限制它们只连接回环测试端口。缺少 `sandbox-exec` 时直接退出。固定回复经过真实 CLI 和 Pilot 解析，测试不读取订阅余额。
+在 macOS 上安装两款 CLI 后，运行 `python3 -B dev/v1/agents.py` 测试注册、重复安装、工作空间绑定和卸载保护。运行 `python3 -B dev/v1/clients.py` 让两款客户端实际调用 MCP，再运行 `python3 -B dev/m6/cli.py` 验证规划、交接和主对话。回答预览测试在客户端收到文本后暂缓完成事件，核对输入草稿、最终记录及未创建作业。临时配置与用户配置隔离。后两项将模型服务限制到回环端口，缺少 `sandbox-exec` 时退出。固定回复经过真实 CLI 和 Pilot 解析，测试不读取订阅余额。
 
 本机通过版本为 Codex CLI 0.166.0 和 Claude Code 2.1.337。每份成功回复包含普通输入 17、缓存读取 5、缓存写入 3、输出 10，合计 35 个模拟 Token。模拟 Codex 额度耗尽后 Claude 接手一次，下一次直接选择 Claude。草稿阶段共 5 次 CLI 请求、4 条用量记录、1 次未报告，草稿没有获准执行。
 

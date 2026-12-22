@@ -1,13 +1,13 @@
-# Protocol Specification · Sundancer 1.3
+# Protocol Specification · Sundancer 1.4
 
-本文描述 Sundancer 1.3 在 Beacon 上使用的帧与方法，网络协议主版本仍为 1。两端请使用同一版本。协议没有跨版本兼容承诺。[MCP](mcp.zh-CN.md) 面向本机受信任的 Agent 客户端，使用 stdio。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
+本文描述 Sundancer 1.4在 Beacon 上使用的帧与方法，网络协议主版本仍为 1。两端请使用相同版本。[MCP](mcp.zh-CN.md) 面向本机可信客户端，使用 stdio。[本机 Worker](../crates/ignition/README.md#local-worker) 的 JSON Lines 可携带本机命令，只对可信本地调用开放。网络执行请求只能引用已登记的授权。数据库约束见[数据模型](data-model.md)。
 
 ## 建立连接
 
 本机用 `sundancer node serve` 启动服务。程序先核对遗留进程、恢复共识组，绑定本机控制端口并原子替换 `runtime/control.json`，再向标准输出写入包含 `endpoint`、`addresses` 和 `mdns` 的一行 JSON。调用方读到这一行就可以向本机发送命令。该文件包含私有凭据，不要在日志里打印或发送给对端。
 
 1. 使用 iroh Minimal、私网直连和各端持久身份。通过 LAN 发现或现有 Tailscale 网络找到地址，再由 QUIC 握手确认 EndpointId。地址、昵称和远端提供的文本均不能证明身份。
-2. `sundancer/pair/1` 只处理 `pair.request`。加入方核对所有者身份，提交 `credential`。通用邀请先返回 `pending: true`，所有者核对并同意后，服务端原子消费邀请并返回签名名册。定向邀请提前绑定加入方 EndpointId。设备加入时不会得到任务、数据或 Agent 权限。
+2. `sundancer/pair/1` 每个连接只处理一种配对方式，每条入站请求的 JSON 上限为 1 KiB。`pair.request` 提交手动邀请凭据，等待时继续使用原凭据。通用邀请等待拥有者批准，定向邀请预先绑定对端身份。`pair.nearby` 只在拥有者的限时窗口内接受请求，使用 QUIC 对端身份。窗口未开放或请求失效时返回 `NOT_READY`，拥有者明确拒绝时返回 `DENIED`。批准后加入端须在同一连接提交 `pair.finish`，拥有者核验本机请求和名册版本后登记成员并返回签名名册。两种方式均不创建执行、数据或模型授权。
 3. `sundancer/node/1` 以 `node.hello` 开始，双方交换 `version`、`max_frame`、`features` 和 `roster`。主版本为 1，服务端返回双方特性的交集。使用双方较小的帧上限。节点检查所有者签名、名册版本及握手身份，拒绝已移除的设备。
 4. 各业务方法再次检查成员关系及对应授权。旧成员重新加入后必须取得新授权。权限更新只对已收到新名册的设备生效。离线期间不能假定已得知其他节点的撤销。
 
@@ -37,11 +37,15 @@
 
 `task.submit` 和 `mission.assign` 均支持可选的 `queue`，例如 `{"run":"first","slots":1}`。目标 Worker 按原发送者、Mission 和运行限制本机并行数。相同尝试 ID 不允许更换队列，同一队列不允许更改额度。`task.status` 回传队列信息，控制器核对任务、尝试、参数、授权和额度后再计算接单进度。普通请求可省略此字段。
 
+## 本机工作节点状态
+
+`worker.status` 仅在使用本机控制凭据的回环通道上提供，返回设备 ID、PID、版本和附近配对能力。远程设备的能力查询不包含 PID。旧版缺少该方法时，本机命令会检查能力、启动记录和托管作业。重启由[工作节点所在设备](tui.md#重启工作节点)管理，局域网协议没有远程重启方法。
+
 ## 方法与授权边界
 
 | 方法 | 关键输入 | 授权和结果 |
 | --- | --- | --- |
-| `node.capabilities` | 空对象 | 当前成员可读身份、版本、平台、并行度、资源池、解释器可用性和加速器提示。`script_review`、`offline_queue` 与 `task_list` 表明可用能力。不会启动测试脚本 |
+| `node.capabilities` | 空对象 | 当前成员可读身份、版本、平台、并行度、资源池、解释器和 `resources`。后者含 CPU、内存、GPU 厂商提示、负载、队列及运行环境。未知信息留空，不启动测试脚本。`nearby_pairing` 说明协议支持附近配对，当前网络仍需允许组播。`script_review` 表示支持脚本审阅，`single_script` 表示允许没有位置参数的单次脚本 |
 | `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | 保存待审文本，返回 `id, state, digest`。重复提交返回当前决定，同 ID 更改申请内容会被拒绝 |
 | `review.status` | `id` | 仅原发送者及原成员版本可读。已批准状态会重新检查授权。网络没有批准接口 |
 | `grant.list`、`grant.describe` | 空对象或 `mission_id, grant_id` | 仅列出调用方有效的脚本权限，含参数、摘要、输出、剩余次数及到期时间，隐藏主机路径 |
@@ -52,7 +56,7 @@
 | `artifact.fetch` | `mission_id, artifact_id, offset` | 仅限已登记的结果，检查授权、归属及长度 |
 | `snapshot.manifest` | `share_id` | 指定成员的只读分享授权。只返回文件摘要、逻辑路径和外部输入要求，隐藏源端绝对路径 |
 | `snapshot.fetch` | `share_id, digest, offset` | 只允许传输该清单中固定的普通文件对象，不传外部引用的数据 |
-| `pilot.offer` | `mission_id, agent, scope?` | 单独授权后可读剩余调用次数与已记录的窗口，无模型调用 |
+| `pilot.offer` | `mission_id, agent, scope?` | 单独授权后可读剩余次数、窗口和可选的 `installed` 可执行文件提示。不会启动模型 |
 | `pilot.submit` | `id, grant_id, mission_id, agent, question, brief, handoff, timeout_secs, scope?` | 一次分析或规划，按用途单独授权，先登记预算。分析 `brief` 上限 48 KiB，规划清单上限 32 KiB，问题上限 4096 字节，超时上限 600 秒 |
 | `pilot.result` | `id` | 在授权有效期内读取原回执。状态为 `pending`、`finished` 或 `unknown`。不启动推理 |
 

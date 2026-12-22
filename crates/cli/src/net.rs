@@ -21,6 +21,8 @@ pub enum Network {
     /// Inspect this device or serve trusted peers over direct QUIC.
     #[command(subcommand)]
     Node(Node),
+    /// Restart the idle background worker in this workspace.
+    Restart,
     /// Manage a private fleet. Membership alone cannot run a task.
     #[command(subcommand)]
     Fleet(Fleet),
@@ -40,6 +42,19 @@ pub enum Network {
     },
     /// Run or inspect a single granted task without a matrix or model.
     Task(crate::tasks::Command),
+    /// One private master conversation per mission, with reviewed plans and live results.
+    #[command(subcommand)]
+    Chat(crate::chat::Command),
+    /// Schedule a dependency graph on explicitly authorized workers.
+    #[command(subcommand)]
+    Pipeline(crate::pipeline::Command),
+    /// Recent pipelines, matrices and live-grant direct tasks, newest first.
+    Activity {
+        #[arg(long)]
+        mission: Option<String>,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
     /// Contact a paired device using its full EndpointId.
     Remote(Remote),
     /// Pin inputs by content; record large data in place.
@@ -108,6 +123,9 @@ pub enum Network {
         /// Expose discovery, status and reading only. Reject starts and cancellation.
         #[arg(long)]
         read_only: bool,
+        /// Permit explicitly granted, potentially paid pipeline analyses.
+        #[arg(long, conflicts_with = "read_only")]
+        allow_agents: bool,
     },
 }
 
@@ -582,6 +600,10 @@ pub enum GrantCmd {
 
 #[derive(Subcommand)]
 pub enum Node {
+    /// Show the running worker, its version and its managed job ID.
+    Status,
+    /// Replace an idle managed worker with this binary. Start one if stopped.
+    Restart,
     /// Print this device's persistent public identity.
     Id,
     /// Accept pair requests and authorized tasks in the foreground.
@@ -733,6 +755,10 @@ pub fn execute(home: &Path, action: Network) -> Result<()> {
 
 async fn run(dev: Device, action: Network) -> Result<()> {
     let value = match action {
+        Network::Restart | Network::Node(Node::Restart) => {
+            json!(crate::node::restart(&dev, None).await?)
+        }
+        Network::Node(Node::Status) => json!(crate::node::status(&dev).await?),
         Network::Node(Node::Id) => {
             println!("{}", dev.id());
             return Ok(());
@@ -800,7 +826,15 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         }
         Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Task(cmd) => cmd.execute(&dev).await?,
-        Network::Mcp { read_only } => return crate::mcp::serve(&dev, read_only).await,
+        Network::Chat(cmd) => cmd.execute(&dev).await?,
+        Network::Pipeline(cmd) => cmd.execute(&dev).await?,
+        Network::Activity { mission, limit } => {
+            sundancer_runtime::activity::recent(&dev, mission.as_deref(), limit).await?
+        }
+        Network::Mcp {
+            read_only,
+            allow_agents,
+        } => return crate::mcp::serve(&dev, read_only, allow_agents).await,
         Network::Agent(cmd) => {
             use sundancer_runtime::delegation;
             match cmd {

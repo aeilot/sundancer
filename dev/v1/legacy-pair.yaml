@@ -1,0 +1,11 @@
+# Optional overlay for nearby.py --legacy-bin. Do not change the worker's
+# read-only root filesystem or the noexec temporary mount.
+services:
+  mac:
+    volumes:
+      - type: bind
+        source: ${SUNDANCER_LEGACY_BIN:?Set by dev/v1/nearby.py}
+        target: /usr/local/bin/sundancer-old
+        read_only: true
+        bind:
+          create_host_path: false

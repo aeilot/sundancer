@@ -6,83 +6,328 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_INPUT: usize = 16384;
 
-const COMMANDS: &[(&str, &str, bool)] = &[
-    ("run", "Plan an experiment or rerun a workflow", true),
-    ("task", "Review a direct task on one device", true),
-    ("tasks", "Inspect direct tasks and outputs", false),
-    ("cancel", "Review cancellation of a direct task", true),
-    ("mcp", "Connect an existing agent over stdio", false),
+const COMMANDS: &[(&str, &str, &str, bool)] = &[
+    (
+        "run",
+        "Plan an experiment or rerun a workflow",
+        "规划实验或重跑工作流",
+        true,
+    ),
+    (
+        "chat",
+        "Open a mission conversation or use off to leave",
+        "打开项目对话，用 off 退出",
+        true,
+    ),
+    (
+        "chats",
+        "Switch mission chats and find pending plans",
+        "切换对话，查看待审批计划",
+        false,
+    ),
+    (
+        "plan",
+        "Review a proposal in mission chat",
+        "审阅当前对话中的计划",
+        false,
+    ),
+    (
+        "dismiss",
+        "Decline a pending chat proposal",
+        "拒绝待审批的计划",
+        false,
+    ),
+    (
+        "task",
+        "Review a direct task on one device",
+        "在单台设备上审阅任务",
+        true,
+    ),
+    (
+        "tasks",
+        "Inspect direct tasks and outputs",
+        "查看单个任务及其输出",
+        false,
+    ),
+    (
+        "alerts",
+        "Results and pending approvals across missions",
+        "查看各项目的结果和待审批申请",
+        false,
+    ),
+    (
+        "activity",
+        "Browse pipelines, matrices and tasks",
+        "浏览流水线、实验矩阵和单个任务",
+        false,
+    ),
+    (
+        "pipeline",
+        "Review a graph, follow stages or read results",
+        "审阅计划、跟踪各阶段、查看结果",
+        true,
+    ),
+    (
+        "cancel",
+        "Review cancellation of a direct task",
+        "确认取消单个任务",
+        true,
+    ),
+    (
+        "mcp",
+        "Connect an existing agent over stdio",
+        "通过 stdio 接入已有 Agent",
+        false,
+    ),
     (
         "start",
         "Review a first CPU experiment with no model calls",
+        "预览首个 CPU 实验，不调用模型",
         false,
     ),
     (
         "doctor",
         "Check device connections and available interpreters",
+        "检查连接和可用的解释器",
         false,
     ),
     (
         "design",
         "Draft a script and matrix for selected devices",
+        "为所选设备起草脚本和实验矩阵",
         true,
     ),
-    ("send", "Share an existing script or draft for review", true),
-    ("inbox", "Pending script requests for this device", false),
+    (
+        "send",
+        "Share an existing script or draft for review",
+        "分享本地脚本或草稿，供对方审阅",
+        true,
+    ),
+    (
+        "inbox",
+        "Pending script requests for this device",
+        "查看本机待审的脚本申请",
+        false,
+    ),
     (
         "review",
         "Read a request and choose local permissions",
+        "阅读申请，选择本地授权范围",
         false,
     ),
-    ("decline", "Decline a pending script request", false),
-    ("sent", "View recent deliveries", false),
-    ("launch", "Resume a delivery and check approvals", true),
-    ("control", "Toggle Mission Control", false),
-    ("theme", "Choose dark, light or monochrome", false),
-    ("runs", "Switch runs or read a saved answer", false),
-    ("watch", "Switch to a run or @mission", true),
-    ("status", "Read progress without inference", false),
-    ("history", "Read full answers and local notes", false),
-    ("note", "Save a private note on the current run", true),
-    ("followup", "Ask with the last question and summary", true),
-    ("report", "Verify results and compare measurements", false),
-    ("pause", "Hold new samples", false),
-    ("resume", "Continue this experiment", false),
-    ("save", "Save current configuration as a workflow", true),
-    ("workflows", "List saved workflows", false),
-    ("analyze", "Ask a question about verified results", true),
-    ("agents", "Choose the master agent", false),
+    (
+        "decline",
+        "Decline a pending script request",
+        "拒绝待审的脚本申请",
+        false,
+    ),
+    (
+        "sent",
+        "View recent deliveries",
+        "查看最近发送的申请",
+        false,
+    ),
+    (
+        "launch",
+        "Resume a delivery and check approvals",
+        "继续检查之前提交的申请",
+        true,
+    ),
+    ("control", "Toggle Mission Control", "切换控制面板", false),
+    (
+        "theme",
+        "Preview a theme or save a default",
+        "预览主题或保存为默认",
+        false,
+    ),
+    (
+        "language",
+        "Interface language / 界面语言",
+        "界面语言 / Language",
+        false,
+    ),
+    (
+        "runs",
+        "Switch runs or read a saved answer",
+        "切换实验或查看已保存的回答",
+        false,
+    ),
+    (
+        "watch",
+        "Switch to a run or @mission",
+        "切换到指定实验或 @mission",
+        true,
+    ),
+    (
+        "status",
+        "Read progress without inference",
+        "查看进度，不调用模型",
+        false,
+    ),
+    (
+        "history",
+        "Read full answers and local notes",
+        "阅读完整回答和本地笔记",
+        false,
+    ),
+    (
+        "note",
+        "Save a private note on the current run",
+        "为当前实验保存私密笔记",
+        true,
+    ),
+    (
+        "followup",
+        "Ask with the last question and summary",
+        "带上次问题和摘要追问",
+        true,
+    ),
+    (
+        "report",
+        "Verify results and compare measurements",
+        "校验结果并比较测量数据",
+        false,
+    ),
+    ("pause", "Hold new samples", "暂停调度新样本", false),
+    ("resume", "Continue this experiment", "继续本次实验", false),
+    (
+        "save",
+        "Save current configuration as a workflow",
+        "将当前配置保存为工作流",
+        true,
+    ),
+    (
+        "workflows",
+        "List saved workflows",
+        "查看已保存的工作流",
+        false,
+    ),
+    (
+        "analyze",
+        "Ask a question about verified results",
+        "针对已校验的结果提问",
+        true,
+    ),
+    ("agents", "Choose the master agent", "选择主 Agent", false),
     (
         "setup",
-        "Check, install or sign in to Codex and Claude Code",
+        "Set up Codex or Claude Code, including Skill + MCP",
+        "配置 Codex 或 Claude Code、Skill 和 MCP",
         false,
     ),
-    ("refresh", "Read Codex limits without inference", false),
-    ("usage", "Observed quotas and token usage", false),
-    ("fleet", "Devices, identity and pairing requests", false),
-    ("node", "Start local worker", false),
-    ("pair", "Create a one-time invitation", false),
-    ("join", "Paste an invitation", true),
-    ("approve", "Approve a pending device", true),
-    ("reject", "Decline a pending device", true),
+    (
+        "refresh",
+        "Read Codex limits without inference",
+        "查询 Codex 额度，不调用模型",
+        false,
+    ),
+    (
+        "usage",
+        "Observed quotas and token usage",
+        "查看已知额度和 Token 用量",
+        false,
+    ),
+    (
+        "request",
+        "Request a one-run script grant",
+        "申请脚本单次运行权限",
+        false,
+    ),
+    (
+        "device",
+        "Inspect a paired device, worker and access",
+        "查看已配对设备、工作节点和权限",
+        false,
+    ),
+    (
+        "fleet",
+        "Devices, identity and pairing requests",
+        "管理设备、身份和配对申请",
+        false,
+    ),
+    (
+        "restart",
+        "Review a restart of the local background worker",
+        "确认重启本机后台工作节点",
+        false,
+    ),
+    ("node", "Start local worker", "启动本机工作节点", false),
+    (
+        "pair",
+        "Find nearby devices or copy an invitation",
+        "查找附近设备或复制邀请",
+        false,
+    ),
+    ("join", "Paste an invitation", "粘贴配对邀请", true),
+    ("approve", "Approve a pending device", "批准设备加入", true),
+    ("reject", "Decline a pending device", "拒绝设备加入", true),
     (
         "route",
         "Verify a private address for a paired device",
+        "为已配对设备验证私有地址",
         true,
     ),
-    ("name", "Give a paired device a short name", true),
-    ("grants", "List available programs on paired devices", false),
+    (
+        "name",
+        "Give a paired device a short name",
+        "设置设备的本地昵称",
+        true,
+    ),
+    (
+        "grants",
+        "List available programs on paired devices",
+        "查看已配对设备上的可用程序",
+        false,
+    ),
     (
         "drafts",
         "Review local drafts without calling a model",
+        "审阅本地草稿，不调用模型",
         false,
     ),
-    ("draft", "Ask a local CLI for a script to review", true),
-    ("grant", "Approve a local script for a controller", true),
-    ("revoke", "Revoke a script grant on this device", true),
-    ("jobs", "Local processes and CPU time", false),
-    ("help", "Shortcuts and examples", false),
-    ("quit", "Leave jobs running and close", false),
+    (
+        "draft",
+        "Ask a local CLI for a script to review",
+        "让本地 CLI 生成待审脚本",
+        true,
+    ),
+    (
+        "grant",
+        "Approve a local script for a controller",
+        "为控制端授权本地脚本",
+        true,
+    ),
+    (
+        "revoke",
+        "Revoke a script grant on this device",
+        "撤销本机的脚本授权",
+        true,
+    ),
+    (
+        "results",
+        "Browse verified files and download a copy",
+        "查看已校验文件，下载副本",
+        false,
+    ),
+    (
+        "logs",
+        "Read local job output or --stderr",
+        "阅读本机作业日志或 --stderr",
+        true,
+    ),
+    (
+        "jobs",
+        "Local processes and CPU time",
+        "查看本机进程和 CPU 时间",
+        false,
+    ),
+    ("help", "Shortcuts and examples", "快捷键和示例", false),
+    (
+        "quit",
+        "Leave jobs running and close",
+        "退出界面，保留后台作业",
+        false,
+    ),
 ];
 
 #[derive(Clone)]
@@ -145,6 +390,8 @@ impl Editor {
                 Some(
                     "/start"
                         | "/tasks"
+                        | "/request"
+                        | "/device"
                         | "/doctor"
                         | "/run"
                         | "/watch"
@@ -172,9 +419,14 @@ impl Editor {
             let mut matches: Vec<_> = COMMANDS
                 .iter()
                 .filter(|(n, ..)| n.starts_with(query))
-                .map(|(name, detail, needs_args)| OptionRow {
+                .map(|(name, detail, zh, needs_args)| OptionRow {
                     name: name.to_string(),
-                    detail: detail.to_string(),
+                    detail: if super::language::chinese() {
+                        *zh
+                    } else {
+                        *detail
+                    }
+                    .to_string(),
                     kind: None,
                     needs_args: *needs_args,
                 })
@@ -311,7 +563,10 @@ impl Editor {
                 .iter()
                 .any(|(name, ..)| cmd.strip_prefix('/') == Some(*name))
         }) {
-            anyhow::bail!("Paste one command at a time. Nothing was submitted.");
+            anyhow::bail!(ui_text!(
+                "Paste one command at a time. Nothing was submitted.",
+                "请一次粘贴一条命令。未提交任何内容。"
+            ));
         }
         let mut value = value.replace("\r\n", "\n").replace(['\r', '\n', '\t'], " ");
         value.retain(|c| !c.is_control() && (!raw_invite || !c.is_whitespace()));
@@ -330,7 +585,10 @@ impl Editor {
         let current = self.menu.as_ref().map_or(self.text.len(), |s| s.len() + 1);
         ensure!(
             current + prefix.len() + value.len() <= MAX_INPUT,
-            "Paste too long. Input unchanged."
+            ui_text!(
+                "Paste too long. Input unchanged.",
+                "粘贴内容太长。已保留原输入。"
+            )
         );
         self.edit_menu();
         self.mention = None;
@@ -499,7 +757,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
         }
         "/send" => !first && device,
         "/route" => first && device && row.name != "local",
-        "/name" | "/task" | "/tasks" | "/cancel" => first && device,
+        "/request" | "/device" | "/name" | "/task" | "/tasks" | "/cancel" => first && device,
         "/grant" => !first && words.next().is_none() && device,
         "/run" if !first => device,
         "/run" | "/watch" | "/history" | "/status" | "/pause" | "/resume" | "/report" => {

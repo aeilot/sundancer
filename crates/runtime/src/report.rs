@@ -477,6 +477,62 @@ impl Runs {
 
     /// Only inlined bytes checked against this run's own receipt may enter
     /// a model prompt or an MCP response. Untracked files are never visited.
+    /// A bounded manifest from receipt rows, without opening every output.
+    pub fn result_page(&self, run: &str, offset: u32) -> Result<Vec<(String, Artifact)>> {
+        let mut stmt = self.db().prepare(
+            "SELECT r.task,f.value FROM run_receipts r JOIN run_tasks t USING(run,task),
+                 json_each(r.receipt,'$.artifacts') f
+             WHERE r.run=?1 AND t.state='valid' ORDER BY t.position, f.key LIMIT 51 OFFSET ?2",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![run, offset])?;
+        let mut page = vec![];
+        while let Some(row) = rows.next()? {
+            let file: Artifact = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            ensure!(crate::valid_name(&file.name), "invalid result name");
+            page.push((row.get(0)?, file));
+        }
+        Ok(page)
+    }
+
+    fn result(&self, run: &str, task: &str, name: &str) -> Result<(PathBuf, Artifact, String)> {
+        let encoded: String = self.db().query_row(
+            "SELECT receipt FROM run_receipts JOIN run_tasks USING(run,task)
+             WHERE run=?1 AND task=?2 AND state='valid'",
+            [run, task],
+            |r| r.get(0),
+        )?;
+        let r: Receipt = serde_json::from_str(&encoded)?;
+        let item = r
+            .artifacts
+            .into_iter()
+            .find(|i| i.name == name && crate::valid_name(&i.name))
+            .context("unknown output for this sample")?;
+        let path = task_dir(&self.settings(run)?.into, task)?.join(name);
+        Ok((path, item, r.device))
+    }
+
+    pub fn result_preview(&self, run: &str, task: &str, name: &str) -> Result<Value> {
+        let (path, item, device) = self.result(run, task, name)?;
+        let bytes = verified_bytes(&path, &item, crate::harness::INLINE_LIMIT)?;
+        Ok(crate::harness::inline(&device, &item, &bytes))
+    }
+
+    pub fn save_result(
+        &self,
+        run: &str,
+        task: &str,
+        name: &str,
+        digest: &str,
+        into: &Path,
+    ) -> Result<PathBuf> {
+        let (source, item, _) = self.result(run, task, name)?;
+        ensure!(
+            item.digest == digest,
+            "file no longer matches the selected receipt"
+        );
+        client::export_verified(&source, &item, into)
+    }
+
     pub fn files(&self, run: &str, path: &Path, mut budget: u64) -> Result<Vec<Value>> {
         ensure!(
             self.run_at(path)? == run,

@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use sundancer_beacon::{Device, wire};
-use sundancer_pilot::{Adapter, Outcome, Status, quota::Quota};
+use sundancer_pilot::{Outcome, Status, quota::Quota};
 use tokio::time::{Instant, sleep, timeout};
 
 pub(super) struct Remote {
@@ -32,7 +32,6 @@ impl Remote {
         planner: Option<&Settings>,
     ) -> Result<Self> {
         let (agent, peer) = name.split_once('@').context("use agent@endpoint")?;
-        let local = Adapter::named(agent)?;
         let dev = Device::open(home)?;
         ensure!(
             peer != dev.id().to_string(),
@@ -50,33 +49,7 @@ impl Remote {
         worker.close().await;
         let offer: Offer = serde_json::from_value(reply?)?;
         ensure!(offer.remaining > 0, "BUDGET_EXCEEDED");
-        let tag = crate::delegation::pool_tag(agent, &local.pool, &dev.id().to_string(), peer);
-        let pool = if tag.is_some() && tag == offer.pool_tag {
-            local.pool
-        } else {
-            name.into()
-        };
-        let now = sundancer_pilot::now_ms();
-        let refresh = offer
-            .windows
-            .iter()
-            .filter(|w| {
-                agent == "codex"
-                    && w.source == "app-server"
-                    && w.observed_ms <= now
-                    && w.resets_ms.is_none_or(|expiry| expiry > now)
-            })
-            .map(|w| w.observed_ms)
-            .max();
-        let refused = offer.windows.iter().any(|w| w.window == "usage");
-        for mut window in offer.windows {
-            window.pool = pool.clone();
-            window.source = "pilot.offer".into();
-            quota.observe(peer, &window)?;
-        }
-        if let Some(at) = refresh.filter(|_| !refused) {
-            quota.clear_remote_refusal(&pool, peer, at)?;
-        }
+        let pool = offer.observe(&dev, agent, peer, quota)?;
         Ok(Self {
             dev,
             peer: peer.into(),

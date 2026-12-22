@@ -62,6 +62,21 @@ impl Runs {
         )?)
     }
 
+    /// Terminal activity for the most recent runs, independent of focus.
+    pub fn finished(&self) -> Result<Vec<(String, String, String)>> {
+        let mut stmt=self.db().prepare(
+            "SELECT json_extract(spec,'$.mission'),id,
+                CASE WHEN EXISTS(SELECT 1 FROM run_tasks WHERE run=r.id AND state='failed') THEN 'failed'
+                     WHEN EXISTS(SELECT 1 FROM run_tasks WHERE run=r.id AND state='blocked') THEN 'needs_review'
+                     ELSE 'succeeded' END
+             FROM (SELECT id,spec FROM runs ORDER BY rowid DESC LIMIT 64) AS r
+             WHERE EXISTS(SELECT 1 FROM run_tasks WHERE run=r.id)
+             AND NOT EXISTS(SELECT 1 FROM run_tasks WHERE run=r.id AND state IN ('pending','active'))")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn select_run(&self, run: &str) -> Result<()> {
         self.spec(run)?;
         self.db()

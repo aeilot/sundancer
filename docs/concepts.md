@@ -19,6 +19,14 @@ A [direct task](mcp.md#follow-one-task) has a user-chosen ID and a single durabl
 
 The owner can grant a program that runs against a snapshot without making the source files readable. Reading copied inputs requires an independent share. Result reads use the task receipt and its live program grant. Both kinds of reads verify length and SHA-256 before returning data.
 
+## Mission chat and dependent tasks
+
+Open [`/chat MISSION`](pipelines.md) to manage several devices from one conversation. A local master CLI can answer a question or propose steps from the active grant catalog. Review the proposal before launching it. Each approved plan runs under its own controller. Reopening the conversation reads the saved turns and their stage progress without requesting another inference.
+
+A pipeline chooses one eligible worker per step, based on the reviewed candidates, available resources, load and observed agent quotas. Dependencies wait for verified results. An explicitly granted analyst can read direct dependencies' summaries. Native steps receive their approved arguments. The controller records each assignment before dispatch and keeps a task attached to its original worker if an acknowledgement goes missing.
+
+Use `sundancer activity --mission bench` to see recent pipelines, matrix runs and accessible worker tasks together. `sundancer pipeline fetch ID STAGE NAME --into DIR` verifies the exported file.
+
 ## Matrix workflows
 
 For a parameter sweep, a separate run controller expands a finite plan, assigns attempts and collects results. Direct tasks and matrix attempts share worker grants, pools and budgets.

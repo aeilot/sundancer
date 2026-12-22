@@ -25,7 +25,11 @@ pub struct Command {
 pub(crate) enum Action {
     /// Show this worker's capabilities, grants, arguments and budgets.
     #[serde(rename = "list_programs")]
-    Programs {},
+    Programs {
+        /// Also list this controller's available analysis grants for a mission.
+        #[arg(long)]
+        mission: Option<String>,
+    },
     /// Start a granted task. Reuse the same ID and arguments after a disconnect.
     #[serde(rename = "start_task")]
     Start {
@@ -105,7 +109,18 @@ impl Action {
     pub(crate) async fn execute(self, dev: &Device, id: &str, dial: Dial) -> Result<Value> {
         let worker = Harness::connect(dev, id, dial).await?;
         let result = match self {
-            Self::Programs {} => worker.programs().await,
+            Self::Programs { mission } => {
+                async {
+                    let mut data = worker.programs().await?;
+                    if let Some(mission) = mission {
+                        data["analysis"] = json!(
+                            sundancer_runtime::conversation::offers(&worker, &mission).await?
+                        );
+                    }
+                    Ok(data)
+                }
+                .await
+            }
             Self::List { mission, offset } => worker.tasks(mission.as_deref(), offset).await,
             Self::Start {
                 mission,

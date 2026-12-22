@@ -56,9 +56,13 @@ cargo build --locked -p sundancer-cli
 python3 -B examples/agent.py ./target/debug/sundancer
 python3 -B dev/m6/terminal.py
 python3 -B dev/v1/terminal.py
+python3 -B dev/v1/pipeline.py
+python3 -B dev/v1/chat.py
 ```
 
 The terminal tests drive real processes through pseudo-terminals. Model responses come from fixtures. The MCP example uses two real loopback workers and no model. For a native controller and Linux worker, build the static Linux binary from the [development lab](crates/runtime/README.md#development-lab) and run `python3 -B dev/v1/mcp.py`. This optional Compose lab replays the [documented requests](docs/mcp.md#follow-one-task) and checks that CLI replay starts no second job. Record which checks used a fixture, container or physical machine.
+
+The [pipeline](dev/v1/pipeline.py) and [mission chat](dev/v1/chat.py) checks use temporary homes, two local workers and real script outputs. With the Linux lab running, add `--linux` to the pipeline check and run `python3 -B dev/v1/nearby.py` for two-party discovery and approval. On a Mac with both client CLIs installed, use `python3 -B dev/v1/agents.py` to verify registration and removal in disposable configurations. `python3 -B dev/v1/clients.py` and `python3 -B dev/m6/cli.py` run the clients against loopback model fixtures. No provider account is required.
 
 ## Preserve the execution contract
 

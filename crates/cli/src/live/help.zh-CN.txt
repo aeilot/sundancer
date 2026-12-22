@@ -1,0 +1,75 @@
+空行按 ↓ 或 Enter   打开操作菜单
+Tab   切换控制面板   ·   Shift+Tab   切换当前实验的消息模式
+/language   选择界面语言   ·   /language en | zh | auto
+/theme   ↑↓ 预览   ·   Enter 本次使用   ·   S 保存为默认   ·   Esc 取消
+/theme NAME   立即应用   ·   /theme save [NAME]   保存到工作区   ·   /theme reset
+/setup   检查 Codex 和 Claude Code   ·   Enter 安装、登录或选择
+I   安装 Skill 与 MCP   ·   O 只读安装   ·   U 移除托管安装
+/agents   选择主 Agent   ·   S 打开本机设置
+PgUp/PgDn   翻阅消息   ·   空行按 Home/End 跳到开头或末尾
+/runs   ↑↓ 选择   ·   Enter 打开   ·   H 保留当前实验并查看历史
+/history   查看完整回答和本地笔记   ·   /usage   查看用量和额度
+
+/chat MISSION   在一个对话中协调多台设备   ·   /chat off 返回实验视图
+/alerts   查看各项目的任务结果和待审批请求
+/chats   切换项目对话、查看待审批计划数量
+/plan [ID]   审阅提案   ·   /dismiss [ID]   拒绝提案
+/request [@name]   请求单次脚本授权，获批后回到对话确认执行计划
+/device [@name]   查看设备   ·   N 改名   G 授权   A 申请   T 任务   R 刷新
+/node   启动本机工作节点   ·   /restart   确认重启本机工作节点
+/mcp   接入你的 Agent   ·   /grants   查看已授权的程序
+/task @arch MISSION GRANT ID [ARG ...]   审阅单个任务
+/tasks @arch   最近任务   ·   /tasks @arch MISSION ID   查看进度和输出
+/results [ID]   查看已校验的结果   ·   /results task   ·   /results run ID
+/logs JOB [--stderr]   查看本机日志末尾   ·   /jobs   查找作业 ID
+/activity [MISSION]   查看流水线、实验矩阵和单个任务
+/pipeline start FILE   启动前审阅 JSON 计划、设备和预算
+/pipeline ID   跟踪阶段   ·   /pipeline read ID STAGE FILE   校验结果文件
+/pipeline resume ID   恢复   ·   /pipeline cancel ID   确认取消
+/cancel @arch MISSION ID   审阅停止单个任务的请求
+/start   试用内置 CPU 实验   ·   /doctor   检查设备
+/pair   两端同时打开。选择所有者，按 Enter 再按 Y。所有者按 R 审核。
+        C 复制私密邀请。M 进入手动配对，V 显示邀请。邀请 5 分钟后失效。
+/join   粘贴邀请   ·   Esc 停止等待批准
+/fleet   ↑↓ 选择申请，Enter 核对完整 ID，Y 批准，N 拒绝
+请与对方设备核对完整 ID。也可以用 /approve PREFIX 或 /reject PREFIX。
+/name @device arch   设置本地昵称
+/route @arch HOST:PORT   验证新地址   ·   /join --via HOST:PORT INVITATION 指定地址配对
+/draft sh @claude GOAL   生成待审脚本，不执行
+/drafts   本地草稿   ·   /drafts ID   审阅已保存的脚本
+/design @codex @local @arch GOAL   设计待审批实验
+/send squares @arch n=1..3 x2 --draft ID   分享核对过的代码
+/send bench @local @arch n=1..3 --script bench.sh --output data.csv
+/inbox   查看待审申请   ·   /review ID   阅读源码   ·   /decline ID   拒绝
+/sent   最近发送记录   ·   /launch ID   重新检查授权
+在各工作节点上审阅脚本，再授权给控制端。
+ /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
+对本地草稿，使用 --draft ID 和 --interpreter 代替 --script。
+/grants here   本机授出的权限   ·   /revoke ID   禁止新请求
+/grants   Enter 看详情   ·   T 起草任务   L 查看任务   A 重新申请已失效的授权
+
+/run compare mib=1..10 x5 --each --expect benchmark.json
+加上 @local @arch 选择设备。省略 --each 可在设备间分配样本。
+加上 --offline 将所有样本排队。等每个工作节点确认收到后再断开连接。
+加上 --top 3 --retest 5，在各设备上将最快的三种组合复测五次。
+/save quick   保存工作流   ·   /run quick x2   重新运行
+/run quick --grant NEW   使用新的已批准授权重新运行
+/pause   等当前任务结束，暂停后续调度   ·   /resume   继续
+/watch ID   切换实验及其对话
+/report   重新校验文件   ·   /analyze QUESTION   请 Pilot 分析
+/status   进度记录   ·   /history   回顾本次对话
+/note TEXT   保存本地笔记   ·   /history @mission-NAME   所有实验
+/followup @arch/claude QUESTION   核对并分享上次的问题和摘要
+
+“新计划”请求生成提案。“分析结果”针对当前实验提问。
+“追问”会一并发送预览中的上一个问题和摘要。
+选择 Agent，发送前逐项核对模型请求。
+确认前请读完预览。按 ↓、PgDn 或 End 翻阅。
+用 ← → Home End 和 Delete 编辑。空行按 ↑ 恢复上次失败的命令。
+每次粘贴一条命令。换行符用于分隔参数，粘贴不会自动提交。
+用 @codex 或 @claude 指定下次调用。自动模式可切换一次提供方。
+/analyze @codex @arch/claude 哪个批次最快？
+远程分析需要先在对方设备执行 sundancer agent allow。
+@arch/claude @mission-ffn 比较两台设备   ·   需要 --scope plan
+监控、等待、重试和生成报告都不会调用模型。
+Esc 关闭面板。Ctrl+U 清空输入。按两次 Ctrl+C 退出。

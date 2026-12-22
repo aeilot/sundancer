@@ -2,11 +2,13 @@
 //!
 //! A remote device never sends a command line. It names a grant that the user
 //! of this device recorded, plus arguments inside that grant's range.
+pub mod activity;
 pub mod analysis;
 mod analysis_remote;
 pub mod client;
 mod consensus;
 pub mod control;
+pub mod conversation;
 pub mod delegation;
 pub mod design;
 pub mod draft;
@@ -15,6 +17,7 @@ pub mod harness;
 pub mod history;
 mod ledger;
 pub mod matrix;
+pub mod pipeline;
 pub mod plan;
 pub mod refine;
 pub mod report;

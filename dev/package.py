@@ -25,6 +25,7 @@ FILES = {
     "LICENSE": "LICENSE",
     "README.md": "docs/quick-start.md",
     "examples/agent.py": "examples/agent.py",
+    "examples/pipeline.json": "examples/pipeline.json",
     "examples/check.sh": "examples/check.sh",
     "examples/squares.sh": "examples/squares.sh",
     "examples/throughput.sh": "examples/throughput.sh",

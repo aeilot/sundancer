@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from threading import Thread
+from threading import Event, Thread
 
 from terminal import BIN, Terminal, checked, node, pair_in_terminals
 
@@ -91,6 +91,19 @@ class Local(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
+        # For the preview test, withhold the actual completion. HTTP has
+        # delivered the text, but the CLI has no authority to finish yet.
+        gate = getattr(self.server, "preview_gate", None)
+        if gate and mime == "text/event-stream":
+            marker = b"event: " + gate[0]
+            first, sep, rest = data.partition(marker)
+            assert sep
+            self.wfile.write(first)
+            self.wfile.flush()
+            gate[1].set()
+            if not gate[2].wait(timeout=30):
+                return
+            data = sep + rest
         self.wfile.write(data)
 
 
@@ -261,6 +274,107 @@ def pair(server, root):
         print("PASS  Real CLI handoff across QUIC. Four attempts before and after both analyses.")
 
 
+def mission_chat(server, root):
+    """Run a real master and analyst CLI against only scripted localhost replies."""
+    ctl = environment(root / "master", server.server_port)
+    peer = environment(root / "analyst", server.server_port)
+    controller, worker = (checked(env, "node", "id") for env in (ctl, peer))
+    program = Path(__file__).resolve().parents[2] / "examples/throughput.sh"
+    server.calls, server.saw_raw, server.refuse = [], [], False
+
+    def run(*args):
+        return json.loads(checked(ctl, *args))
+
+    with node(ctl), node(peer) as address:
+        invite = checked(peer, "fleet", "invite", "--for", controller)
+        checked(ctl, "fleet", "join", "--via", address, "--no-mdns", data=invite + "\n")
+        for env in (ctl, peer):
+            checked(env, "grant", "add", "--mission", "compare", "--id", "cpu", "--peer", controller,
+                    "--script", str(program), "--interpreter", "/bin/sh", "--arg", "1..2",
+                    "--max-runs", "1", "--timeout", "30", "--output", "benchmark.json")
+        checked(peer, "agent", "allow", "--peer", controller, "--mission", "compare",
+                "--scope", "analysis", "--agent", "claude", "--calls", "1")
+        # The controller catalog orders by full ID and lists scripts before
+        # analysts on each worker. The provider only receives numbered options.
+        scripts, analyst = ([0, 1], 2) if controller < worker else ([0, 2], 1)
+        steps = [dict(needs=[], choices=[i], args=["1"], expect=["benchmark.json"],
+                      question="") for i in scripts]
+        steps.append(dict(needs=[0, 1], choices=[analyst], args=[], expect=[], question="Compare."))
+        server.answer = dict(answer="Review two tasks and one delegate.", stages=steps)
+        request = ["chat", "ask", "compare", "private-result-marker compare both workers",
+                   "--request", "first", "--agent", "codex", "--allow-agents"]
+        turn = run(*request)
+        assert turn["state"] == "review" and not run("pipeline", "list")
+        assert run(*request) == turn and server.calls == ["codex"]
+        server.answer = dict(summary="Both samples verified.", findings=[], next_steps=[])
+        run("chat", "approve", "compare", turn["id"], "--allow-agents")
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            result = run("chat", "history", "compare")["turns"][0]["progress"]
+            if result["state"] not in ("pending", "waiting", "running"):
+                break
+            time.sleep(0.25)
+        assert result["state"] == "succeeded", result
+        assert result["stages"][-1]["answer"] == server.answer
+        assert all(s["benchmark"]["throughput"] > 0 for s in result["stages"][:2])
+        server.answer = dict(answer="Both workers finished.", stages=[])
+        follow = run("chat", "ask", "compare", "What finished?", "--agent", "codex")
+        assert follow["state"] == "answered" and follow["plan"] is None
+        assert server.calls == ["codex", "claude", "codex"], server.calls
+        assert server.saw_raw == [True, False, True], server.saw_raw
+        assert len(run("pipeline", "list")) == 1
+        print("PASS  Real Codex master, two CPU tasks, remote Claude Code and one master follow-up.")
+
+
+def preview(server, root):
+    """A real CLI on loopback must not commit a draft or execute any work."""
+    for agent, stop in (("claude", b"content_block_stop"), ("codex", b"response.completed")):
+        env = environment(root / ("preview-" + agent), server.server_port)
+        other = "claude" if agent == "codex" else "codex"
+        env[f"SUNDANCER_{other.upper()}_BIN"] = str(root / "missing")
+        server.calls, server.saw_raw, server.refuse = [], [], False
+        server.answer = dict(answer="Preview from the installed CLI.", stages=[], request_device="")
+        arrived, finish = Event(), Event()
+        with node(env), Terminal(env) as ui:
+            ui.send("/chat preview\r")
+            ui.expect("Ask your master agent")
+            ui.send("What is running?\r")
+            ui.expect("Ask the master agent?")
+            ui.expect(f"one local {agent} call")
+            server.preview_gate = (stop, arrived, finish)
+            try:
+                ui.send("y")
+                deadline = time.monotonic() + 25
+                while not arrived.is_set() and time.monotonic() < deadline:
+                    ui.settle(.1)
+                assert arrived.is_set(), (agent, server.calls, ui.screen())
+                if agent == "claude":
+                    ui.expect("Draft reply", 10)
+                else:
+                    ui.settle(.5)
+                    assert any(label in ui.screen() for label in ("Receiving response", "Draft reply")), ui.screen()
+                ui.send("next message")
+                ui.expect("next message")
+                ui.settle(.4)
+                if agent == "claude":
+                    ui.expect(server.answer["answer"])
+                assert "Master answered" not in ui.screen()
+                assert "request_device" not in ui.screen()
+                assert not json.loads(checked(env, "pipeline", "list"))
+                print("Preview before completion:", agent, "draft" if "Draft reply" in ui.screen() else "progress")
+            finally:
+                finish.set()
+                server.preview_gate = None
+            ui.expect("Master answered", 25)
+            ui.expect(server.answer["answer"])
+            assert "next message" in ui.screen() and "Draft reply" not in ui.screen()
+            ui.exit_twice()
+        turn, = json.loads(checked(env, "chat", "history", "preview"))["turns"]
+        assert turn["state"] == "answered" and turn["answer"] == server.answer["answer"]
+        assert server.calls == [agent] and not json.loads(checked(env, "pipeline", "list"))
+        print(f"PASS  Installed {agent} returned one verified local answer without starting work.")
+
+
 if __name__ == "__main__":
     if not __debug__ or sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").is_file():
         raise SystemExit("Run with assertions on macOS with sandbox-exec. No unrestricted fallback.")
@@ -271,5 +385,7 @@ if __name__ == "__main__":
                 run(server, Path(directory))
                 pair(server, Path(directory))
                 design(server, Path(directory))
+                mission_chat(server, Path(directory))
+                preview(server, Path(directory))
         finally:
             server.shutdown()

@@ -42,6 +42,12 @@ jobs:
         run: python3 -B examples/agent.py target/debug/sundancer
       - run: python3 -B dev/m6/terminal.py
       - run: python3 -B dev/v1/terminal.py
+      - run: python3 -B dev/v1/pipeline.py
+      - run: python3 -B dev/v1/chat.py
+      - run: python3 -B dev/v1/workspace.py
+      - run: python3 -B dev/v1/language.py
+      - run: python3 -B dev/v1/streaming.py
+      - run: python3 -B dev/v1/restart.py
 
   package:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -82,6 +88,11 @@ jobs:
           "$SUNDANCER_BIN" --version
           python3 -B examples/agent.py "$SUNDANCER_BIN"
           python3 -B dev/v1/terminal.py
+      - name: Check discovery and both pairing decisions on an isolated LAN
+        if: runner.os == 'Linux'
+        run: |
+          export SUNDANCER_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
+          python3 -B dev/v1/nearby.py
       - uses: actions/upload-artifact@v4
         with:
           name: kit-${{ matrix.target }}

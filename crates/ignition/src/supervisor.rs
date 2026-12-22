@@ -111,6 +111,11 @@ impl Spec {
         Ok(())
     }
 
+    /// Check the stored launch identity without exposing any command arguments.
+    pub fn matches_job(&self, job: &Job) -> Result<bool> {
+        Ok(self.id == job.id && self.fingerprint()? == job.fingerprint)
+    }
+
     fn fingerprint(&self) -> Result<String> {
         self.validate()?;
         let mut hash = Sha256::new();

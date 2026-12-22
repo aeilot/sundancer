@@ -101,13 +101,21 @@ class Terminal:
 
     def capture(self, path):
         """Export only the current test terminal cells, excluding any PTY history."""
-        assert "sd1." not in self.screen() and "Mission Control" in self.screen()
+        screen = self.screen()
+        preview = "Appearance   /   Preview" in screen
+        # Only the verified public example is eligible for a results capture.
+        sample = ("squares-odd.csv" in screen and "6 records" in screen
+                  and "8fcd23d50c81d4a887624eedf916f1378175228b53c0ef1d30fc3b7bb129c667" in screen)
+        assert "sd1." not in screen and ("Mission Control" in screen or preview or sample)
+        title = "Sundancer theme preview" if preview else "Sundancer terminal after a real two-worker test"
+        if sample:
+            title = "Verified CSV from the Sundancer squares example"
         width, height = 10 * self.cols, 22 * self.rows + 14
         canvas = self.styles[0][0][1] or "#10141b"
         lines = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
             f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title">',
-            '<title id="title">Sundancer terminal after a real two-worker test</title>',
+            f'<title id="title">{title}</title>',
             f'<rect width="{width}" height="{height}" rx="14" fill="{canvas}"/>',
         ]
         for y, styles in enumerate(self.styles):
@@ -240,9 +248,9 @@ class Terminal:
             self.child.kill()
             self.child.wait(timeout=5)
 
-    def exit_twice(self):
+    def exit_twice(self, prompt="again to exit"):
         self.send("\x03")
-        self.expect("again to exit")
+        self.expect(prompt)
         assert self.child.poll() is None
         self.send("\x03")
         deadline = time.monotonic() + 5
@@ -264,6 +272,13 @@ def pair_in_terminals(mac, arch, arch_id=None, terminal=Terminal, via=None, copy
         owner.send("/pair\r")
         owner.expect("Pair device")
         owner.expect("C Copy invitation")
+        owner.send("m")
+        owner.expect("Single use")
+        owner.expect("V Show text")
+        owner.settle()
+        assert "sd1." not in owner.screen()
+        owner.send("v")
+        owner.expect("sd1.")
         owner.settle()
         part = owner.screen().split("sd1.", 1)[1].split("Check the full", 1)[0]
         invitation = "sd1." + "".join(part.split())

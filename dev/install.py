@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -96,7 +97,15 @@ def main():
         parser.error(str(error))
     print(f"Installed {version} at {dest}")
     if args.replace:
-        print("Restart workers and controllers before opening the workspace with the new version.")
+        if tuple(map(int, version.split()[1].split("."))) >= (1, 4, 0):
+            binary = shlex.quote(str(dest.absolute()))
+            print("Reopen controllers with the new executable. Check the worker in the original workspace.")
+            print(f"  {binary} node status")
+            print("To replace an idle default background worker, run")
+            print(f"  {binary} restart")
+            print("Restart custom or foreground workers separately with their original options.")
+        else:
+            print("Restart workers and controllers before opening the workspace with the new version.")
 
 
 if __name__ == "__main__":

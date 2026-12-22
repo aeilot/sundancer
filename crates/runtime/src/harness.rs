@@ -54,7 +54,8 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
     let ledger = Ledger::open(dev.home())?;
     let store = Store::open(dev.home())?;
     let mut stmt = ledger.db.prepare(
-        "SELECT a.mission, a.task, a.grant_id, a.created_ms, a.phase, a.job
+        "SELECT a.mission, a.task, a.grant_id, a.created_ms, a.phase, a.job,
+                (SELECT count(*) FROM artifacts WHERE job=a.job)
          FROM attempts a JOIN grants g ON g.id=a.grant_id
          WHERE a.peer=?1 AND a.attempt='direct-' || a.task || '-1'
            AND g.peer=a.peer AND g.mission=a.mission AND g.member_rev=?2
@@ -84,6 +85,7 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
         tasks.push(json!({
             "mission":row.get::<_,String>(0)?, "task":row.get::<_,String>(1)?,
             "grant":row.get::<_,String>(2)?, "created_ms":row.get::<_,i64>(3)?,
+            "artifact_count":row.get::<_,u32>(6)?,
             "state":state, "terminal":terminal(&state)
         }));
     }
@@ -95,7 +97,7 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
 pub struct Harness<'a> {
     controller: &'a Device,
     device: String,
-    worker: Worker,
+    pub(crate) worker: Worker,
 }
 
 impl<'a> Harness<'a> {
@@ -246,6 +248,26 @@ impl<'a> Harness<'a> {
         Ok(json!({"device":self.device,"mission":mission,"task":task,"files":files}))
     }
 
+    /// Save only the file selected by a local operator. Resolve the current
+    /// receipt again and bind the transfer to the reviewed digest.
+    pub async fn save_result(
+        &self,
+        mission: &str,
+        task: &str,
+        name: &str,
+        digest: &str,
+        size: u64,
+        into: &Path,
+    ) -> Result<std::path::PathBuf> {
+        let item = self
+            .results(mission, task)
+            .await?
+            .into_iter()
+            .find(|a| a.name == name && a.digest == digest && a.size == size)
+            .context("result no longer matches the receipt")?;
+        self.worker.fetch(mission, &item, into).await
+    }
+
     pub async fn read_result(&self, mission: &str, task: &str, name: &str) -> Result<Value> {
         ensure!(valid_name(name), "invalid result name");
         let item = self
@@ -319,7 +341,7 @@ impl<'a> Harness<'a> {
     }
 }
 
-fn inline(device: &str, item: &Artifact, bytes: &[u8]) -> Value {
+pub(crate) fn inline(device: &str, item: &Artifact, bytes: &[u8]) -> Value {
     let (encoding, content) = match std::str::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => ("utf-8", text.to_owned()),
         _ => ("base64", STANDARD.encode(bytes)),

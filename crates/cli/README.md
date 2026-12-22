@@ -12,7 +12,10 @@ The `sundancer-cli` crate builds the `sundancer` executable. It hosts the termin
 | `sundancer node serve` | Starts a foreground network worker. |
 | `sundancer worker` | Handles trusted local JSON Lines requests over standard input and output. |
 | `sundancer mcp` | Serves tools over standard input and output to an existing trusted MCP client. |
-| `sundancer mcp --read-only` | Omits and rejects task starts, cancellation and workflow launches. Authorized data remains readable. |
+| `sundancer mcp --read-only` | Omits and rejects starts, resumes and cancellation. Authorized data remains readable. |
+| `sundancer setup codex --status` | Checks the Skill and MCP integration for Codex. Substitute `claude` for Claude Code. |
+| `sundancer chat history bench` | Reads this controller's mission chat and associated stage progress. |
+| `sundancer activity --mission bench` | Lists recent direct tasks, matrices and pipelines. |
 | `sundancer task --device @arch programs` | Inspects a worker and its grants. Use `task --help` for start, status, cancel, download and file commands. |
 
 The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting each process that should share a workspace. Give every device its own home. A shell command in a different home may see an empty run list or a different device ID.
@@ -38,7 +41,9 @@ If a new shell changes `PATH`, restart Sundancer from that shell. Custom paths s
 
 | Task | Commands |
 | --- | --- |
-| Connect an agent | `/mcp` displays the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |
+| Connect an agent | `/setup` previews full (**I**) or read-only (**O**) registration and managed removal (**U**). `/mcp` shows the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |
+| Manage work in one conversation | `/chat bench` opens a mission. Ask a question, review proposals with `/plan` or decline with `/dismiss`. `/chats` reopens conversations and `/chat off` returns to runs. |
+| Start a reviewed graph | `/pipeline start FILE` previews a [pipeline](../../docs/pipelines.md). Check progress with `/pipeline ID` or `/activity`. |
 | Run one approved program | `/task @arch MISSION GRANT ID [ARG ...]` previews a direct submission. Confirm with **Y**. |
 | Monitor or cancel one task | `/tasks @arch`, `/tasks @arch MISSION ID` and `/cancel @arch MISSION ID`. Cancellation also requires confirmation. |
 | Check a worker | `/node` starts the local worker. `/doctor` checks the fleet. `/doctor @local` checks one device. |
@@ -69,7 +74,7 @@ Use `sundancer matrix resume RUN_ID` to resume work. A job ID belongs to a local
 
 ## Programmatic access
 
-The [MCP server](src/mcp.rs) shares its [direct task operations](src/tasks.rs) with the CLI. Its [catalog](src/mcp/catalog.rs) governs both discovery and dispatch. [Nine direct tools](../../docs/mcp.md#tool-reference) complement `status`, `run_status`, `run_results`, `start_matrix` and `start_workflow`. Starting work can consume grant budget and create persistent background jobs. Reading results can return file contents. Connect only a trusted client. Serving tools does not invoke Pilot.
+The [MCP server](src/mcp.rs) shares its [direct task](src/tasks.rs) and [pipeline](src/pipeline.rs) operations with the CLI. Its [catalog](src/mcp/catalog.rs) governs discovery and dispatch. The [tool reference](../../docs/mcp.md#tool-reference) covers 21 tools, 14 of them available in read-only mode. Starting work can consume grant budget and create persistent background jobs. Analysis stages require `mcp --allow-agents` and a matching worker grant. Reading results can return file contents. Connect only a trusted client.
 
 The [local worker protocol](../ignition/README.md#local-worker) can launch native commands directly. Keep its standard streams private. It is distinct from the [network worker](../beacon/README.md), which checks remote callers through the runtime.
 

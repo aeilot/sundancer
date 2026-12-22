@@ -22,6 +22,8 @@ pub struct Cli {
 pub enum Action {
     #[command(flatten)]
     Network(crate::net::Network),
+    /// Preview or install the bundled skill and MCP server for a local agent.
+    Setup(crate::integration::Setup),
     /// Manage real, trusted native processes on this machine.
     Job(Jobs),
     /// Serve trusted local JSON Lines requests on stdin/stdout. No network listener.
@@ -217,11 +219,15 @@ pub fn home() -> Result<PathBuf> {
 
 pub fn execute(action: Action) -> Result<()> {
     let home = home()?;
-    let store = Store::open(&home)?;
     match action {
+        Action::Setup(setup) => setup.execute(&home),
         Action::Network(action) => crate::net::execute(&home, action),
-        Action::Supervise(start) => ignition::supervise(&store, &start.spec()?),
-        Action::Worker => crate::worker::serve(&store, io::stdin().lock(), io::stdout().lock()),
-        Action::Job(args) => jobs(&store, args),
+        Action::Supervise(start) => ignition::supervise(&Store::open(&home)?, &start.spec()?),
+        Action::Worker => crate::worker::serve(
+            &Store::open(&home)?,
+            io::stdin().lock(),
+            io::stdout().lock(),
+        ),
+        Action::Job(args) => jobs(&Store::open(&home)?, args),
     }
 }

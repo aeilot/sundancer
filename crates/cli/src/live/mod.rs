@@ -1,15 +1,25 @@
 //! Real terminal. Only an explicit planner/analysis action may invoke Pilot.
 mod actions;
+mod alerts;
 mod availability;
 mod clipboard;
+mod conversation;
+mod device;
+mod diagnostics;
 mod direct;
 mod editor;
+mod files;
 mod grants;
+mod language;
+mod nearby;
 mod picker;
+mod pipelines;
 mod reader;
 mod render;
+mod request;
 mod setup;
 mod share;
+mod stream;
 mod theme;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
@@ -52,14 +62,18 @@ enum Compose {
 impl Compose {
     fn label(self) -> &'static str {
         match self {
-            Self::Plan => "New plan",
-            Self::Analyze => "Analyze results",
-            Self::FollowUp => "Follow up",
+            Self::Plan => ui_text!("New plan", "新计划"),
+            Self::Analyze => ui_text!("Analyze results", "分析结果"),
+            Self::FollowUp => ui_text!("Follow up", "追问"),
         }
     }
 }
 
 enum Work {
+    File(files::Action),
+    Device(String, String),
+    Chat(conversation::Action),
+    Pipeline(pipelines::Action),
     Direct(direct::Request),
     Share(share::Action),
     Run(String),
@@ -74,6 +88,10 @@ enum Work {
         Option<sundancer_runtime::history::Excerpt>,
     ),
     Serve,
+    Restart(Option<crate::node::Status>),
+    Explore,
+    CopyNew,
+    JoinNearby(sundancer_beacon::Route, i64, Arc<Notify>),
     Invite(Option<EndpointId>),
     CopyInvitation(String),
     Join(Invitation, Option<String>, Arc<Notify>),
@@ -87,6 +105,11 @@ enum Work {
 }
 
 enum Answer {
+    File(Box<files::View>),
+    Device(Box<device::Profile>),
+    Paired(String, String),
+    NeedAccess(String, String),
+    Pipeline(String),
     Confirm(String, Vec<String>, Work),
     Waiting(String, String),
     Message(String),
@@ -98,6 +121,8 @@ enum Answer {
     Task(Value),
     Picker(picker::Picker),
     Invitation(String),
+    Nearby { manual_only: bool },
+    NewCopy(Pairing),
     InvitationCopied(bool),
 }
 
@@ -111,6 +136,7 @@ struct Pairing {
     text: String,
     expires_ms: i64,
     copy: CopyStatus,
+    revealed: bool,
 }
 
 struct JoinWait {
@@ -125,6 +151,11 @@ impl Pairing {
 }
 
 enum Sheet {
+    File(Box<files::View>),
+    Request(Box<request::Form>),
+    Device(Box<device::Profile>),
+    Appearance(theme::Appearance),
+    Pipeline(String, Vec<String>),
     Fleet(Option<String>),
     PairRequest(String),
     Page(String, Vec<String>),
@@ -133,9 +164,10 @@ enum Sheet {
     Details(picker::Picker),
     Task,
     Invitation(Pairing),
+    Nearby(Box<nearby::Browser>),
     Agents,
     Setup,
-    SetupReview(setup::Request),
+    SetupReview(setup::Action),
     Confirm(String, Vec<String>, Work),
     Plan(Box<Plan>, Vec<String>),
 }
@@ -145,7 +177,7 @@ impl Sheet {
         matches!(
             self,
             Self::Confirm(..) | Self::Plan(..) | Self::PairRequest(_) | Self::SetupReview(_)
-        )
+        ) || matches!(self, Self::Nearby(browser) if browser.reviewing())
     }
 }
 
@@ -170,9 +202,11 @@ struct Live {
     editor: Editor,
     compose: Compose,
     current: Option<String>,
+    thread: Option<String>,
     chat: Option<reader::Chat>,
     direct: Option<direct::Activity>,
     availability: availability::Availability,
+    alerts: alerts::Feed,
     setup: setup::Setup,
     snapshot: Snapshot,
     agent: usize,
@@ -181,6 +215,7 @@ struct Live {
     wide: bool,
     sidebar: bool,
     theme: theme::Theme,
+    language: language::Language,
     sheet: Option<Sheet>,
     deferred: VecDeque<Sheet>,
     scroll: usize,
@@ -188,6 +223,9 @@ struct Live {
     review_end_visible: bool,
     note: String,
     approving: Option<String>,
+    new_peer: Option<String>,
+    access_hint: Option<(String, String)>,
+    stream: Option<stream::Pending>,
     join_wait: Option<JoinWait>,
     error: bool,
     exit_at: Option<Instant>,
@@ -230,50 +268,71 @@ fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
             Availability::Exhausted => "exhausted",
             Availability::Available => "available",
         };
-        lines.push(format!("{agent}   ·   {state}"));
+        lines.push(format!("{agent}   ·   {}", language::state(state)));
         for w in quota.windows(pool)? {
             let stale = w.resets_ms.is_some_and(|t| t <= now);
             let left = match (w.used_pct, stale) {
-                (Some(p), false) => format!("{:.1}% left", 100. - p),
-                _ => "unknown".into(),
+                (Some(p), false) => ui_format!("{:.1}% left", "剩余 {:.1}%", 100. - p),
+                _ => ui_text!("unknown", "未知").into(),
             };
             let reset = match w.resets_ms {
-                Some(_) if stale => "expired".into(),
-                Some(t) => format!("reset in {}m", (t - now + 59_999) / 60_000),
-                None => "reset unknown".into(),
+                Some(_) if stale => ui_text!("expired", "已过期").into(),
+                Some(t) => ui_format!("reset in {}m", "{} 分钟后重置", (t - now + 59_999) / 60_000),
+                None => ui_text!("reset unknown", "重置时间未知").into(),
             };
             lines.push(format!("  {}  {left}  {reset}", w.window));
         }
     }
     let requests = quota.requests(None)?;
     if requests.attempts > 0 {
-        lines.push(format!(
+        lines.push(ui_format!(
             "{} agent requests   ·   {} with usage   ·   {} without usage   ·   {} unresolved",
-            requests.attempts, requests.reported, requests.unreported, requests.unresolved
+            "共 {} 次 Agent 请求   ·   {} 次有用量   ·   {} 次无用量   ·   {} 次状态未明",
+            requests.attempts,
+            requests.reported,
+            requests.unreported,
+            requests.unresolved
         ));
         if requests.unreported + requests.unresolved > 0 {
-            lines.push("Token totals exclude missing reports. Cost is unknown.".into());
+            lines.push(
+                ui_text!(
+                    "Token totals exclude missing reports. Cost is unknown.",
+                    "Token 总数未计入缺失报告。成本未知。"
+                )
+                .into(),
+            );
         }
         for item in quota.unresolved()? {
             if let Some((_, peer)) = item.agent.split_once('@') {
-                lines.push(format!(
+                lines.push(ui_format!(
                     "Check   sundancer agent result --from {peer} --id {}",
+                    "检查   sundancer agent result --from {peer} --id {}",
                     item.id
                 ));
             } else {
-                lines.push(format!("Unresolved   {}   {}", item.agent, item.id));
+                lines.push(ui_format!(
+                    "Unresolved   {}   {}",
+                    "状态未明   {}   {}",
+                    item.agent,
+                    item.id
+                ));
             }
         }
     }
     for (name, counts) in quota.by_agent()? {
-        lines.push(format!(
+        lines.push(ui_format!(
             "{}   ·   {} tokens",
+            "{}   ·   {} 个 Token",
             agent_label(&name),
             counts.total()
         ));
-        lines.push(format!(
+        lines.push(ui_format!(
             "  {} in   {} out   {} cached   {} cache writes",
-            counts.input, counts.output, counts.cached_input, counts.cache_write
+            "  输入 {}   输出 {}   已缓存 {}   写入缓存 {}",
+            counts.input,
+            counts.output,
+            counts.cached_input,
+            counts.cache_write
         ));
     }
     Ok((lines, quota.usage(None)?.total(), quota.turns(None)?))
@@ -282,6 +341,8 @@ fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
 impl Live {
     fn new(dev: Device) -> Result<Self> {
         let (current, preference) = Runs::open(dev.home())?.focus()?;
+        let thread = sundancer_runtime::conversation::Conversation::focus(dev.home())?;
+        let current = if thread.is_some() { None } else { current };
         let agent = match preference.as_str() {
             "codex" => 1,
             "claude" => 2,
@@ -293,6 +354,8 @@ impl Live {
             editor: Editor::default(),
             compose: Compose::Plan,
             current,
+            thread,
+            alerts: alerts::Feed::default(),
             chat: None,
             direct: None,
             availability: availability::Availability::default(),
@@ -304,6 +367,7 @@ impl Live {
             wide: false,
             sidebar: true,
             theme: theme::Theme::default(),
+            language: language::Language::default(),
             sheet: None,
             deferred: VecDeque::new(),
             scroll: 0,
@@ -311,6 +375,9 @@ impl Live {
             review_end_visible: false,
             note: String::new(),
             approving: None,
+            new_peer: None,
+            access_hint: None,
+            stream: None,
             join_wait: None,
             error: false,
             exit_at: None,
@@ -330,18 +397,30 @@ impl Live {
             self.chat = None;
         }
         self.fleet = fleet;
-        if let Some(direct) = &mut self.direct {
-            if self.fleet.members.contains_key(direct.field("device")) {
-                direct.refresh();
-            } else {
-                self.direct = None;
-                if matches!(self.sheet, Some(Sheet::Task)) {
-                    self.sheet = None;
-                }
+        self.new_peer = self
+            .new_peer
+            .take()
+            .filter(|id| self.fleet.members.contains_key(id));
+        self.access_hint = self.access_hint.take().filter(|(m, id)| {
+            self.thread.as_ref() == Some(m) && self.fleet.members.contains_key(id)
+        });
+        if matches!(&self.sheet, Some(Sheet::Device(p)) if !self.fleet.members.contains_key(&p.peer))
+        {
+            self.sheet = None;
+        }
+        if let Some(Sheet::Pipeline(id, lines)) = &mut self.sheet {
+            *lines = pipelines::details(&self.dev, &self.fleet, id)?;
+        }
+        if let Some(direct) = &self.direct
+            && !self.fleet.members.contains_key(direct.field("device"))
+        {
+            self.direct = None;
+            if matches!(self.sheet, Some(Sheet::Task)) {
+                self.sheet = None;
             }
         }
         let missions = runs.missions()?;
-        if self.current.is_none() {
+        if self.current.is_none() && self.thread.is_none() {
             self.current = missions.first().map(|(_, id)| id.clone());
         }
         let (resources, tokens, turns) = usage(&self.dev, &self.fleet)?;
@@ -363,15 +442,25 @@ impl Live {
             }
             Some(Sheet::PairRequest(id)) if !pending.contains(id) => {
                 self.sheet = None;
-                self.note("Request closed. Use /fleet to review the remaining requests.");
+                self.note(ui_text!(
+                    "Request closed. Use /fleet to review the remaining requests.",
+                    "申请已关闭。请用 /fleet 审阅剩余申请。"
+                ));
             }
             _ => {}
         }
         if let Some(peer) = &self.approving {
             if self.fleet.members.contains_key(peer) {
-                self.note("Approved. Device paired. No execution rights granted.");
+                self.paired(peer.clone());
+                self.note(ui_text!(
+                    "Approved. Device paired. No execution rights granted.",
+                    "已批准并完成配对。未授予执行权限。"
+                ));
             } else if !joining.contains(peer) {
-                self.note("Invitation closed. Check membership in /fleet.");
+                self.note(ui_text!(
+                    "Invitation closed. Check membership in /fleet.",
+                    "邀请已关闭。请在 /fleet 中检查成员。"
+                ));
             }
         }
         let mut s = Snapshot {
@@ -383,7 +472,13 @@ impl Live {
             joining,
             ..Default::default()
         };
-        if let Some(run) = &self.current {
+        if let Some(mission) = &self.thread {
+            let db = sundancer_runtime::conversation::Conversation::open(self.dev.home(), mission)?;
+            let timeline = db.timeline(20)?;
+            reader::Chat::mission(&mut self.chat, mission, &timeline, &self.fleet);
+            s.recent = sundancer_runtime::pipeline::Pipelines::open(self.dev.home())?
+                .list(Some(mission), 5)?;
+        } else if let Some(run) = &self.current {
             reader::Chat::refresh(&mut self.chat, &runs, run, &self.fleet)?;
             s.spec = Some(runs.spec(run)?);
             s.summary = Some(runs.summary(run)?);
@@ -411,9 +506,9 @@ impl Live {
         let mut refs = Vec::new();
         for (id, name) in &self.fleet.members {
             let role = if id == &self.dev.id().to_string() {
-                "Device · this machine"
+                ui_text!("Device · this machine", "设备 · 本机")
             } else {
-                "Device · paired"
+                ui_text!("Device · paired", "设备 · 已配对")
             };
             refs.push(OptionRow::reference(
                 name,
@@ -423,12 +518,12 @@ impl Live {
         }
         refs.push(OptionRow::reference(
             "codex",
-            "Agent · Codex",
+            ui_text!("Agent · Codex", "Agent · Codex"),
             MentionKind::Agent,
         ));
         refs.push(OptionRow::reference(
             "claude",
-            "Agent · Claude Code",
+            ui_text!("Agent · Claude Code", "Agent · Claude Code"),
             MentionKind::Agent,
         ));
         for (id, name) in &self.fleet.members {
@@ -436,7 +531,10 @@ impl Live {
                 for agent in ["codex", "claude"] {
                     refs.push(OptionRow::reference(
                         format!("{name}/{agent}"),
-                        "Remote CLI · needs a grant for this decision",
+                        ui_text!(
+                            "Remote CLI · needs a grant for this decision",
+                            "远程 CLI · 需要针对此操作的授权"
+                        ),
                         MentionKind::Agent,
                     ));
                 }
@@ -445,11 +543,13 @@ impl Live {
         for (mission, id) in missions {
             refs.push(OptionRow::reference(
                 format!("mission-{mission}"),
-                format!("Mission · {id}"),
+                ui_format!("Mission · {id}", "项目 · {id}"),
                 MentionKind::Mission,
             ));
         }
         self.editor.references = refs;
+        self.alerts
+            .tick(&self.dev, &s.inbox, self.direct.as_mut(), false)?;
         self.snapshot = s;
         Ok(())
     }
@@ -462,7 +562,7 @@ impl Live {
 
     fn failed(&mut self, e: anyhow::Error) {
         self.approving = None;
-        self.note = format!("{e:#}");
+        self.note = diagnostics::error(&e);
         self.error = true;
     }
 
@@ -474,17 +574,25 @@ impl Live {
                     return Ok(id);
                 }
             }
-            bail!("no run for mission {mission}");
+            bail!(ui_format!(
+                "no run for mission {mission}",
+                "项目 {mission} 暂无实验"
+            ));
         }
         if !args.is_empty() {
             Runs::open(self.dev.home())?.spec(args)?;
             return Ok(args.into());
         }
-        self.current.clone().context("no experiment yet, try /run")
+        self.current.clone().context(ui_text!(
+            "no experiment yet, try /run",
+            "尚无实验，请尝试 /run"
+        ))
     }
 
     fn focus(&mut self, run: String) -> Result<()> {
         Runs::open(self.dev.home())?.select_run(&run)?;
+        sundancer_runtime::conversation::Conversation::select(self.dev.home(), None)?;
+        self.thread = None;
         self.current = Some(run);
         self.compose = Compose::Plan;
         Ok(())
@@ -507,21 +615,35 @@ impl Live {
         let runs = Runs::open(self.dev.home())?;
         let s = runs.summary(&run)?;
         let mut lines = vec![
-            format!(
+            ui_format!(
                 "{}   ·   {} / {} valid   ·   {} pending",
-                s.mission, s.valid, s.tasks, s.pending
+                "{}   ·   {} / {} 有效   ·   {} 项待处理",
+                s.mission,
+                s.valid,
+                s.tasks,
+                s.pending
             ),
-            format!(
+            ui_format!(
                 "{} attempts   ·   {} retried   ·   {} failed   ·   {} blocked",
-                s.attempts, s.retried, s.failed, s.blocked
+                "尝试 {} 次   ·   {} 项已重试   ·   {} 项失败   ·   {} 项受阻",
+                s.attempts,
+                s.retried,
+                s.failed,
+                s.blocked
             ),
         ];
         if let Some(q) = s.offline {
-            lines.push(format!("{} / {} received by workers", q.received, s.tasks));
+            lines.push(ui_format!(
+                "{} / {} received by workers",
+                "工作节点已接收 {} / {}",
+                q.received,
+                s.tasks
+            ));
         }
         for d in s.devices {
-            lines.push(format!(
+            lines.push(ui_format!(
                 "@{}   {} valid   ·   {} active",
+                "@{}   {} 有效   ·   {} 活跃",
                 self.fleet.label(&d.device),
                 d.valid,
                 d.active
@@ -531,12 +653,22 @@ impl Live {
             lines.push(format!("{}   {}", problem["task"], problem["reason"]));
         }
         if s.pending > 0 && !matrix::controller_active(self.dev.home(), &run)? {
-            lines.push(format!(
-                "Controller stopped. Use /resume {run} to reconnect."
+            lines.push(ui_format!(
+                "Controller stopped. Use /resume {run} to reconnect.",
+                "控制端已停止。用 /resume {run} 重新连接。"
             ));
         }
-        lines.push("Last recorded progress   ·   0 model calls".into());
-        self.page(&format!("Progress   /   {run}"), lines);
+        lines.push(
+            ui_text!(
+                "Last recorded progress   ·   0 model calls",
+                "上次记录的进度   ·   不调用模型"
+            )
+            .into(),
+        );
+        self.page(
+            &ui_format!("Progress   /   {run}", "进度   /   {run}"),
+            lines,
+        );
         Ok(())
     }
 
@@ -546,18 +678,50 @@ impl Live {
     }
 
     fn dispatch(&mut self, work: Work) -> Result<()> {
-        ensure!(self.task.is_none(), "finish the current request first");
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first", "请先等待当前请求完成")
+        );
         let passive = matches!(&work, Work::Share(share::Action::Check(_, false)));
         let label = match &work {
-            Work::Direct(_) => "Contacting task worker…",
+            Work::File(files::Action::Open(_)) => ui_text!("Verifying file…", "正在校验文件…"),
+            Work::File(files::Action::Save(..)) => {
+                ui_text!("Downloading and verifying…", "正在下载并校验…")
+            }
+            Work::Device(..) => ui_text!(
+                "Checking worker, programs and recent tasks…",
+                "正在检查工作节点、程序和最近任务…"
+            ),
+            Work::Chat(action) => action.label(),
+            Work::Pipeline(action) => action.label(),
+            Work::Direct(_) => ui_text!("Contacting task worker…", "正在联系任务所在的工作节点…"),
             Work::Share(action) => action.label(),
-            Work::Goal(..) => "Planning with Pilot…",
-            Work::Drafts(_) => "Opening local drafts…",
-            Work::Draft(..) => "Drafting a local script for review…",
-            Work::Analyze(..) => "Analysing verified results…",
-            Work::Serve | Work::Invite(_) => "Checking local node…",
-            Work::CopyInvitation(_) => "Copying invitation…",
-            Work::Route(..) => "Checking the private address…",
+            Work::Goal(..) => ui_text!("Planning with Pilot…", "正在使用 Pilot 规划…"),
+            Work::Drafts(_) => ui_text!("Opening local drafts…", "正在打开本地草稿…"),
+            Work::Draft(..) => ui_text!(
+                "Drafting a local script for review…",
+                "正在起草本地脚本，稍后请审阅…"
+            ),
+            Work::Analyze(..) => ui_text!("Analysing verified results…", "正在分析已校验的结果…"),
+            Work::Restart(None) => {
+                ui_text!("Checking the current worker…", "正在检查当前工作节点…")
+            }
+            Work::Restart(Some(_)) => {
+                ui_text!("Restarting the local worker…", "正在重启本机工作节点…")
+            }
+            Work::Serve | Work::Explore | Work::Invite(_) => {
+                ui_text!("Checking local node…", "正在检查本机节点…")
+            }
+            Work::CopyNew => ui_text!("Copying invitation…", "正在复制邀请…"),
+            Work::JoinNearby(_, expires_ms, stop) => {
+                self.join_wait = Some(JoinWait {
+                    expires_ms: *expires_ms,
+                    stop: Some(stop.clone()),
+                });
+                ""
+            }
+            Work::CopyInvitation(_) => ui_text!("Copying invitation…", "正在复制邀请…"),
+            Work::Route(..) => ui_text!("Checking the private address…", "正在检查私有地址…"),
             Work::Join(invite, _, stop) => {
                 self.join_wait = Some(JoinWait {
                     expires_ms: invite.expires_ms,
@@ -565,20 +729,30 @@ impl Live {
                 });
                 ""
             }
-            Work::Grants | Work::Run(_) => "Checking devices and grants…",
-            Work::PreviewGrant(_) => "Checking the local script…",
-            Work::ApproveGrant(_) | Work::RevokeGrant(_) => "Saving local permissions…",
-            Work::Refresh => "Reading Codex limits…",
-            Work::Report(_) => "Verifying result files…",
-            Work::Start(_) => "Starting background controller…",
+            Work::Grants | Work::Run(_) => {
+                ui_text!("Checking devices and grants…", "正在检查设备和授权…")
+            }
+            Work::PreviewGrant(_) => ui_text!("Checking the local script…", "正在检查本地脚本…"),
+            Work::ApproveGrant(_) | Work::RevokeGrant(_) => {
+                ui_text!("Saving local permissions…", "正在保存本机权限…")
+            }
+            Work::Refresh => ui_text!("Reading Codex limits…", "正在读取 Codex 额度…"),
+            Work::Report(_) => ui_text!("Verifying result files…", "正在校验结果文件…"),
+            Work::Start(_) => ui_text!("Starting background controller…", "正在启动后台控制端…"),
         };
         if !passive {
             self.note(label);
         }
         self.starting = matches!(&work, Work::Direct(req) if req.committing())
+            || matches!(&work, Work::Pipeline(action) if action.commits())
             || matches!(
                 work,
                 Work::Start(_)
+                    | Work::File(files::Action::Save(..))
+                    | Work::Restart(Some(_))
+                    | Work::Chat(
+                        conversation::Action::Approve(..) | conversation::Action::Decline(..)
+                    )
                     | Work::ApproveGrant(_)
                     | Work::RevokeGrant(_)
                     | Work::Share(
@@ -590,12 +764,27 @@ impl Live {
         let dev = self.dev.clone();
         let fleet = self.fleet.clone();
         let (tx, rx) = mpsc::channel();
+        let (pending, output) = stream::Pending::new(&work);
+        self.stream = pending;
+        if matches!(work, Work::Chat(conversation::Action::Ask(..))) {
+            self.access_hint = None;
+        }
+        let chinese = language::chinese();
         thread::spawn(move || {
+            language::set(chinese);
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(anyhow::Error::from)
-                .and_then(|runtime| runtime.block_on(actions::perform(&dev, &fleet, work)));
+                .and_then(|runtime| {
+                    let run = actions::perform(&dev, &fleet, work);
+                    match output {
+                        Some(tx) => {
+                            runtime.block_on(sundancer_runtime::pilot::progress::observe(tx, run))
+                        }
+                        None => runtime.block_on(run),
+                    }
+                });
             let _ = tx.send(result);
         });
         self.task = Some(rx);
@@ -618,6 +807,7 @@ impl Live {
             self.scroll = 0;
             self.review_end_visible = false;
             self.sheet = Some(sheet);
+            self.tick_nearby();
             return true;
         }
         false
@@ -647,28 +837,59 @@ impl Live {
         }
         let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return Ok(false),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err(anyhow::anyhow!("background request stopped"))
-            }
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(ui_text!(
+                "background request stopped",
+                "后台请求已停止"
+            ))),
             Ok(result) => result,
         };
         self.task = None;
+        self.stream = None;
         self.join_wait = None;
         let pending_input = self.pending_input.take();
         self.waiting = None;
         self.starting = false;
         self.note("");
         match result {
+            Ok(Answer::File(view)) => self.deferred.push_back(Sheet::File(view)),
+            Ok(Answer::Device(profile)) => {
+                if self.dev.member(&profile.peer).is_ok() {
+                    self.deferred.push_back(Sheet::Device(profile));
+                }
+            }
+            Ok(Answer::NeedAccess(mission, peer)) => {
+                if self.thread.as_ref() == Some(&mission) && self.dev.member(&peer).is_ok() {
+                    self.access_hint = Some((mission, peer));
+                }
+            }
+            Ok(Answer::Paired(peer, message)) => {
+                self.paired(peer);
+                self.note(message);
+            }
+            Ok(Answer::Pipeline(id)) => {
+                let lines = pipelines::details(&self.dev, &self.fleet, &id)?;
+                self.deferred.push_back(Sheet::Pipeline(id, lines))
+            }
             Ok(Answer::Confirm(title, lines, work)) => {
+                if let Work::Chat(conversation::Action::Approve(mission, id)) = &work
+                    && id.starts_with("p-")
+                    && self.thread.as_ref() != Some(mission)
+                    && self.idle()
+                {
+                    self.open_thread(&format!("@mission-{mission}"))?;
+                }
                 self.deferred.push_back(Sheet::Confirm(title, lines, work))
             }
             Ok(Answer::Waiting(id, names)) => {
-                self.note(format!("Waiting for {names}   ·   use /review there. Esc to stop checking. Resume with /launch {id}"));
+                self.note(ui_format!("Waiting for {names}   ·   use /review there. Esc to stop checking. Resume with /launch {id}", "正在等待 {names}   ·   请在对方设备上用 /review 审阅。按 Esc 停止检查，用 /launch {id} 继续。"));
                 self.waiting = Some((id, Instant::now() + Duration::from_secs(2)));
             }
             Ok(Answer::Started(run, job)) => {
                 self.focus(run)?;
-                self.note(format!("Controller   {job}   ·   /jobs"));
+                self.note(ui_format!(
+                    "Controller   {job}   ·   /jobs",
+                    "控制端   {job}   ·   /jobs"
+                ));
             }
             Ok(Answer::Grant(preview)) => self
                 .deferred
@@ -681,12 +902,15 @@ impl Live {
                     self.scroll = 0;
                     self.sheet = Some(Sheet::Task);
                 } else {
-                    self.note(format!(
+                    self.note(ui_format!(
                         "Task {}   ·   Tab for status",
+                        "任务 {}   ·   按 Tab 查看状态",
                         activity.field("task")
                     ));
                 }
-                self.direct = Some(activity);
+                if let Some(previous) = self.direct.replace(activity) {
+                    self.alerts.watch(previous);
+                }
             }
             Ok(Answer::Picker(picker)) => self.deferred.push_back(Sheet::Picker(picker)),
             Ok(Answer::Analysis(decision)) => {
@@ -701,17 +925,25 @@ impl Live {
                     }
                     self.note(reader::receipt(&decision, &self.fleet));
                 } else {
-                    self.note(format!("Analysis ready   ·   /history {id}"));
+                    self.note(ui_format!(
+                        "Analysis ready   ·   /history {id}",
+                        "分析完成   ·   /history {id}"
+                    ));
                 }
             }
             Ok(Answer::Plan(plan, warnings)) => {
                 self.deferred.push_back(Sheet::Plan(plan, warnings))
             }
+            Ok(Answer::Nearby { manual_only }) => self
+                .deferred
+                .push_back(Sheet::Nearby(Box::new(nearby::Browser::new(manual_only)))),
+            Ok(Answer::NewCopy(pair)) => self.deferred.push_back(Sheet::Invitation(pair)),
             Ok(Answer::Invitation(text)) => {
                 let pair = Pairing {
                     expires_ms: Invitation::decode(&text)?.expires_ms,
                     text,
                     copy: CopyStatus::Ready,
+                    revealed: false,
                 };
                 self.deferred.push_back(Sheet::Invitation(pair));
             }
@@ -719,6 +951,9 @@ impl Live {
                 // Closing the sheet while the helper runs must not reopen it.
                 if let Some(Sheet::Invitation(pair)) = &mut self.sheet {
                     self.scroll = 0;
+                    if ok {
+                        pair.revealed = false;
+                    }
                     pair.copy = if ok {
                         CopyStatus::Copied
                     } else {
@@ -760,7 +995,10 @@ impl Live {
                     let (alias, agent) = token.split_once('/').expect("agent selector");
                     ensure!(
                         matches!(agent, "claude" | "codex"),
-                        "use @device/claude or @device/codex"
+                        ui_text!(
+                            "use @device/claude or @device/codex",
+                            "请用 @device/claude 或 @device/codex"
+                        )
                     );
                     let peer = self.fleet.resolve(alias)?;
                     if peer == self.dev.id().to_string() {
@@ -787,9 +1025,15 @@ impl Live {
         }
         ensure!(
             question.iter().any(|s| !s.starts_with('@')),
-            "enter a question or experiment goal"
+            ui_text!(
+                "enter a question or experiment goal",
+                "请输入问题或实验目标"
+            )
         );
-        ensure!(names.len() <= 8, "choose up to 8 agents");
+        ensure!(
+            names.len() <= 8,
+            ui_text!("choose up to 8 agents", "最多选择 8 个 Agent")
+        );
         Ok((names, question.join(" ")))
     }
 
@@ -822,8 +1066,19 @@ impl Live {
             .unwrap_or((&input, ""));
         ensure!(
             cmd == "/join" || !input.contains("sd1."),
-            "use /join for a private invitation"
+            ui_text!(
+                "use /join for a private invitation",
+                "请用 /join 输入私密邀请"
+            )
         );
+        if cmd == "/language" {
+            self.change_language(args)?;
+            return Ok(false);
+        }
+        if cmd == "/theme" {
+            self.change_theme(args)?;
+            return Ok(false);
+        }
         self.scroll = 0;
         self.stop_checking();
         let plain = input
@@ -853,7 +1108,11 @@ impl Live {
                 | "跑完了吗"
                 | "完成了吗"
         ) {
-            self.progress("")?;
+            if let Some(mission) = self.thread.clone() {
+                self.pipelines("/activity", &mission)?;
+            } else {
+                self.progress("")?;
+            }
             return Ok(false);
         }
         // Slash commands always retain their original meaning. Changing the
@@ -865,20 +1124,34 @@ impl Live {
             _ => (cmd, args),
         };
         match cmd {
+            "/chat" => self.open_thread(args)?,
+            "/chats" => self.threads()?,
+            "/alerts" => self.show_alerts()?,
+            "/plan" | "/dismiss" => self.plan_action(cmd, args)?,
+            "/status" | "/activity" if args.is_empty() && self.thread.is_some() => {
+                self.pipelines("/activity", &self.thread.clone().unwrap())?
+            }
+            "/history" if args.is_empty() && self.thread.is_some() => {
+                if let Some(chat) = &mut self.chat {
+                    chat.jump(false);
+                }
+                self.note(ui_text!("Mission chat   ·   PgUp/PgDn Read   ·   End Latest", "项目对话   ·   PgUp/PgDn 翻阅   ·   End 最新"));
+            }
+            "/activity" | "/pipeline" => self.pipelines(cmd, args)?,
             "/task" | "/tasks" | "/cancel" => {
                 self.dispatch(Work::Direct(direct::Request::parse(&self.fleet, cmd, args)?))?
             }
             "/mcp" => self.page(
-                "Connect an MCP client",
+                ui_text!("Connect an MCP client", "连接 MCP 客户端"),
                 vec![
-                    "Use this executable as a local stdio server in a trusted client.".into(),
-                    format!("Command  {}", std::env::current_exe()?.display()),
-                    "Arguments  mcp   or   mcp --read-only".into(),
+                    ui_text!("Use this executable as a local stdio server in a trusted client.", "将本程序作为本地 stdio 服务接入可信客户端。").into(),
+                    ui_format!("Command  {}", "命令  {}", std::env::current_exe()?.display()),
+                    ui_text!("Arguments  mcp   or   mcp --read-only", "参数  mcp   或   mcp --read-only").into(),
                     format!("SUNDANCER_HOME  {}", self.dev.home().display()),
                     String::new(),
-                    "Ask the client to call list_devices, then list_programs.".into(),
-                    "Use /node on a worker, /grants to check access and /tasks @local to inspect work.".into(),
-                    "Full access can spend grant budget. Both modes can return shared data.".into(),
+                    ui_text!("Ask the client to call list_devices, then list_programs.", "让客户端先调用 list_devices，再调用 list_programs。").into(),
+                    ui_text!("Use /node on a worker, /grants to check access and /tasks @local to inspect work.", "在工作节点上用 /node 启动，用 /grants 查看权限，用 /tasks @local 查看工作。").into(),
+                    ui_text!("Full access can spend grant budget. Both modes can return shared data.", "完整访问会消耗授权次数。两种模式均可返回共享数据。").into(),
                 ],
             ),
             "/status" => self.progress(args)?,
@@ -886,7 +1159,7 @@ impl Live {
             "/note" => {
                 let run = self.run_id("")?;
                 Runs::open(self.dev.home())?.note(&run, args)?;
-                self.note("Note saved locally. Use /history to read it.");
+                self.note(ui_text!("Note saved locally. Use /history to read it.", "笔记已保存到本机。用 /history 查看。"));
             }
             "/doctor" | "/start" | "/design" | "/send" | "/review" | "/inbox" | "/decline"
             | "/sent" | "/launch" => self.share_command(cmd, args)?,
@@ -894,31 +1167,32 @@ impl Live {
             "/control" => self.toggle_panel(),
             "/help" => self.page(
                 "Sundancer",
-                include_str!("help.txt")
+                language::help()
                     .lines()
                     .map(str::to_owned)
                     .collect(),
             ),
+            "/request" => self.request_access(args)?,
+            "/device" if args.is_empty() => self.choose_device()?,
+            "/device" => self.open_device(self.fleet.resolve(args)?)?,
             "/fleet" => self.sheet = Some(Sheet::Fleet(self.snapshot.pending.first().cloned())),
+            "/restart" => {ensure!(args.is_empty(),ui_text!("use /restart on the device itself", "请在目标设备本机使用 /restart")); self.dispatch(Work::Restart(None))?;}
             "/node" => self.dispatch(Work::Serve)?,
-            "/pair" => self.dispatch(Work::Invite(if args.is_empty() {
-                None
-            } else {
-                Some(args.parse()?)
-            }))?,
+            "/pair" if args.is_empty() => self.dispatch(Work::Explore)?,
+            "/pair" => self.dispatch(Work::Invite(Some(args.parse()?)))?,
             "/route" => {
                 let mut fields = args.split_whitespace();
                 let name = fields
                     .next()
                     .filter(|p| p.starts_with('@'))
-                    .context("use /route @device HOST:PORT")?;
+                    .context(ui_text!("use /route @device HOST:PORT", "用法 /route @device HOST:PORT"))?;
                 let peer = self.fleet.resolve(name)?;
                 ensure!(
                     peer != self.fleet.local,
-                    "select a paired device, not @local"
+                    ui_text!("select a paired device, not @local", "请选择已配对的其他设备")
                 );
-                let address = fields.next().context("use /route @device HOST:PORT")?;
-                ensure!(fields.next().is_none(), "use /route @device HOST:PORT");
+                let address = fields.next().context(ui_text!("use /route @device HOST:PORT", "用法 /route @device HOST:PORT"))?;
+                ensure!(fields.next().is_none(), ui_text!("use /route @device HOST:PORT", "用法 /route @device HOST:PORT"));
                 self.dispatch(Work::Route(peer, address.into()))?;
             }
             "/join" => {
@@ -926,10 +1200,10 @@ impl Live {
                     let (address, invite) = with_via
                         .trim()
                         .split_once(char::is_whitespace)
-                        .context("use /join --via HOST:PORT INVITATION")?;
+                        .context(ui_text!("use /join --via HOST:PORT INVITATION", "用法 /join --via HOST:PORT INVITATION"))?;
                     ensure!(
                         !address.contains("sd1."),
-                        "enter HOST:PORT before the invitation"
+                        ui_text!("enter HOST:PORT before the invitation", "请在邀请前填写 HOST:PORT")
                     );
                     (Some(address.to_owned()), invite)
                 } else {
@@ -940,14 +1214,16 @@ impl Live {
                     .filter(|c| !c.is_whitespace() && *c != '│')
                     .collect();
                 let invite = Invitation::decode(&text)?;
+                ensure!(invite.owner != self.fleet.local,
+                    ui_text!("This invitation belongs to this device. Paste it on the other device.", "这是本机发出的邀请。请粘贴到另一台设备。"));
                 self.sheet = Some(Sheet::Confirm(
-                    "Join this fleet?".into(),
+                    ui_text!("Join this fleet?", "要加入此设备组吗？").into(),
                     vec![
-                        "Confirm the owner identity on the other device.".into(),
+                        ui_text!("Confirm the owner identity on the other device.", "请在另一台设备上核对所有者身份。").into(),
                         invite.owner.clone(),
-                        format!("Your ID   {}", self.dev.id()),
-                        via.as_ref().map_or_else(|| "Connect directly using the invitation or local discovery.".into(), |v|format!("Private address   {v}   ·   no multicast lookup")),
-                        "The local worker will start after pairing. No script or model is authorized.".into(),
+                        ui_format!("Your ID   {}", "你的 ID   {}", self.dev.id()),
+                        via.as_ref().map_or_else(|| ui_text!("Connect directly using the invitation or local discovery.", "使用邀请或局域网发现直接连接。").into(), |v|ui_format!("Private address   {v}   ·   no multicast lookup", "私有地址   {v}   ·   不使用组播查找")),
+                        ui_text!("The local worker will start after pairing. No script or model is authorized.", "配对后会启动本机工作节点。不会授予脚本或模型权限。").into(),
                     ],
                     Work::Join(invite, via, Arc::new(Notify::new())),
                 ));
@@ -961,7 +1237,7 @@ impl Live {
                     .collect();
                 ensure!(
                     args.len() >= 8 && pending.len() == 1,
-                    "verify the ID in /fleet and enter at least its first 8 characters"
+                    ui_text!("verify the ID in /fleet and enter at least its first 8 characters", "请在 /fleet 中核对 ID，并至少输入前 8 个字符")
                 );
                 let peer = pending[0].clone();
                 self.decide_pairing(peer, cmd == "/approve")?;
@@ -974,11 +1250,14 @@ impl Live {
                     .unwrap_or_default()
                     .trim_start_matches('@');
                 if key.len() >= 8 && self.snapshot.joining.iter().any(|id| id.starts_with(key)) {
-                    bail!("Approval recorded. Wait for the device to appear as paired in /fleet.");
+                    bail!(ui_text!("Approval recorded. Wait for the device to appear as paired in /fleet.", "已记录批准。请等待设备在 /fleet 中显示为已配对。"));
                 }
                 self.fleet.rename(&self.dev, args)?;
-                self.note("Device name updated.");
+                if self.new_peer.as_ref() == self.fleet.resolve(key).ok().as_ref(){self.new_peer=None;}
+                self.note(ui_text!("Device name updated.", "已更新设备名称。"));
             }
+            "/results"=>self.results(args)?,
+            "/logs"=>self.logs(args)?,
             "/jobs" => {
                 let mut lines = Vec::new();
                 for job in Store::open(self.dev.home())?.list()?.into_iter().take(32) {
@@ -986,13 +1265,13 @@ impl Live {
                         .metrics
                         .cpu_ms
                         .map(|n| format!("{n} ms CPU"))
-                        .unwrap_or_else(|| "CPU unknown".into());
+                        .unwrap_or_else(|| ui_text!("CPU unknown", "CPU 未知").into());
                     lines.push(format!("{}   {}   {cpu}", job.id, job.state));
                 }
                 if lines.is_empty() {
-                    lines.push("No local jobs yet.".into());
+                    lines.push(ui_text!("No local jobs yet.", "暂无本机作业。").into());
                 }
-                self.page("Local jobs", lines);
+                self.page(ui_text!("Local jobs", "本机作业"), lines);
             }
             "/grant" => self.dispatch(Work::PreviewGrant(args.into()))?,
             "/revoke" => self.sheet = Some(grants::revoke(&self.dev, &self.fleet, args)?),
@@ -1003,15 +1282,14 @@ impl Live {
             "/run" => {
                 ensure!(
                     !args.is_empty(),
-                    "try /run compare mib=1..10 x5 --each --expect benchmark.json"
+                    ui_text!("try /run compare mib=1..10 x5 --each --expect benchmark.json", "请尝试 /run compare mib=1..10 x5 --each --expect benchmark.json")
                 );
                 self.dispatch(Work::Run(args.into()))?;
             }
             "/workflows" => {
                 let mut lines = Vec::new();
                 for w in workflow::list(self.dev.home())? {
-                    lines.push(format!(
-                        "/run {}   v{}   ·   {}   ·   {} devices",
+                    lines.push(ui_format!("/run {}   v{}   ·   {}   ·   {} devices", "/run {}   v{}   ·   {}   ·   {} 台设备",
                         w.name,
                         w.version,
                         w.spec.mission,
@@ -1019,14 +1297,13 @@ impl Live {
                     ));
                 }
                 if lines.is_empty() {
-                    lines.push("Use /save NAME while viewing an experiment.".into());
+                    lines.push(ui_text!("Use /save NAME while viewing an experiment.", "查看实验时使用 /save NAME。").into());
                 }
-                self.page("Workflows", lines);
+                self.page(ui_text!("Workflows", "工作流"), lines);
             }
             "/save" => {
                 let w = workflow::save(self.dev.home(), args, &self.run_id("")?)?;
-                self.note(format!(
-                    "Saved {} v{}   ·   /run {} to reuse",
+                self.note(ui_format!("Saved {} v{}   ·   /run {} to reuse", "已保存 {} v{}   ·   用 /run {} 复用",
                     w.name, w.version, w.name
                 ));
             }
@@ -1038,130 +1315,121 @@ impl Live {
             "/pause" => {
                 let run = self.run_id(args)?;
                 Runs::open(self.dev.home())?.pause(&run, true)?;
-                self.note(format!("{run} paused. Active work continues."));
+                self.note(ui_format!("{run} paused. Active work continues.", "{run} 已暂停。当前任务将继续运行。"));
             }
             "/resume" => {
                 let run = self.run_id(args)?;
                 let response = controller::resume(&self.dev, &run)?;
                 self.focus(run)?;
                 self.note(match response["state"].as_str() {
-                    Some("complete") => "All samples are complete.",
-                    Some("needs_review") => "Nothing to resume. Check /report for missing samples.",
-                    _ => "Scheduling enabled.",
+                    Some("complete") => ui_text!("All samples are complete.", "所有样本均已完成。"),
+                    Some("needs_review") => ui_text!("Nothing to resume. Check /report for missing samples.", "没有可恢复的任务。用 /report 查看缺失的样本。"),
+                    _ => ui_text!("Scheduling enabled.", "已启用调度。"),
                 });
             }
             "/report" => self.dispatch(Work::Report(self.run_id(args)?))?,
             "/setup" => {
-                ensure!(args.is_empty(), "use /setup to check local agents");
+                ensure!(args.is_empty(), ui_text!("use /setup to check local agents", "请用 /setup 检查本机 Agent"));
                 self.open_setup()?;
             }
             "/agents" => {
                 self.selected = self.agent;
                 self.sheet = Some(Sheet::Agents);
             }
-            "/theme" if args.is_empty() => {
-                self.sheet = Some(Sheet::Picker(picker::Picker::appearance(self.theme.mode)));
-            }
-            "/theme" => {
-                self.theme.mode = theme::Mode::parse(args)
-                    .context("use /theme dark, /theme light or /theme mono")?;
-            }
             "/refresh" => self.dispatch(Work::Refresh)?,
             "/usage" => {
                 let (mut lines, tokens, turns) = usage(&self.dev, &self.fleet)?;
                 lines.push(String::new());
-                lines.push(format!(
-                    "{tokens} recorded tokens   ·   {turns} usage records"
+                lines.push(ui_format!("{tokens} recorded tokens   ·   {turns} usage records", "已记录 {tokens} 个 Token   ·   {turns} 条用量记录"
                 ));
-                lines.push("Unknown means no current quota data. The CLI may still be usable.".into());
-                lines.push("Use /refresh for a read-only Codex quota update.".into());
-                self.page("Usage", lines);
+                lines.push(ui_text!("Unknown means no current quota data. The CLI may still be usable.", "未知表示暂无当前额度数据。CLI 仍可能可用。").into());
+                lines.push(ui_text!("Use /refresh for a read-only Codex quota update.", "用 /refresh 只读更新 Codex 额度。").into());
+                self.page(ui_text!("Usage", "用量"), lines);
             }
             "/drafts" => self.dispatch(Work::Drafts(args.into()))?,
             "/draft" => {
                 let (language, goal) = args
                     .split_once(char::is_whitespace)
-                    .context("use /draft python or /draft sh followed by a goal")?;
-                ensure!(matches!(language, "python" | "sh"), "use python or sh");
+                    .context(ui_text!("use /draft python or /draft sh followed by a goal", "在 /draft python 或 /draft sh 后填写目标"))?;
+                ensure!(matches!(language, "python" | "sh"), ui_text!("use python or sh", "请选择 python 或 sh"));
                 let (agents, goal) = self.agents(goal)?;
                 ensure!(
                     !agents.iter().any(|n| n.contains('@')),
-                    "drafting uses local CLIs only"
+                    ui_text!("drafting uses local CLIs only", "生成草稿仅使用本机 CLI")
                 );
                 self.sheet = Some(Sheet::Confirm(
-                    "Ask Pilot to draft a script?".into(),
+                    ui_text!("Ask Pilot to draft a script?", "让 Pilot 起草脚本吗？").into(),
                     vec![
                         goal.clone(),
-                        format!(
-                            "Language   {language}   ·   {}   ·   at most one launch each",
+                        ui_format!("Language   {language}   ·   {}   ·   at most one launch each", "脚本语言   {language}   ·   {}   ·   每个最多启动一次",
                             self.agent_labels(&agents)
                         ),
-                        "Send the goal to a local CLI. Token cost unknown.".into(),
-                        "Review the saved source before granting access. No job will start.".into(),
+                        ui_text!("Send the goal to a local CLI. Token cost unknown.", "目标将发送至本机 CLI。Token 成本未知。").into(),
+                        ui_text!("Review the saved source before granting access. No job will start.", "请在授权前审阅保存的源码。不会启动作业。").into(),
                     ],
                     Work::Draft(language.into(), goal, agents),
                 ));
             }
             "/analyze" | "/followup" => {
-                ensure!(!args.is_empty(), "use /analyze QUESTION");
+                ensure!(!args.is_empty(), ui_text!("use /analyze QUESTION", "用法 /analyze QUESTION"));
                 let id = self.run_id("")?;
                 let (agents, question) = self.agents(args)?;
                 let labels = self.agent_labels(&agents);
                 let mut lines = vec![
                     question.clone(),
                     String::new(),
-                    format!("Run {id}   ·   {}   ·   at most one launch each", labels),
+                    ui_format!("Run {id}   ·   {}   ·   at most one launch each", "实验 {id}   ·   {}   ·   每个最多启动一次", labels),
                 ];
                 if agents.iter().any(|n| n.contains('@')) {
-                    lines.push("Remote CLIs get the question, sample counts and verified group statistics including parameters. No raw files.".into());
+                    lines.push(ui_text!("Remote CLIs get the question, sample counts and verified group statistics including parameters. No raw files.", "远程 CLI 将收到问题、样本数和含参数的已校验分组统计信息。不会发送原始文件。").into());
                 }
                 if agents.iter().any(|n| !n.contains('@')) {
-                    lines.push("Local CLIs get the record and verified measurements or small result files.".into());
+                    lines.push(ui_text!("Local CLIs get the record and verified measurements or small result files.", "本机 CLI 将收到实验记录、已校验的测量值或小型结果文件。").into());
                 }
-                lines.push("Token cost unknown. Running jobs are unaffected.".into());
+                lines.push(ui_text!("Token cost unknown. Running jobs are unaffected.", "Token 成本未知。不会影响运行中的作业。").into());
                 let prior = if cmd == "/followup" {
                     let excerpt = Runs::open(self.dev.home())?.excerpt(&id)?;
                     lines.extend([String::new(),
-                        "Also send this excerpt to the selected CLIs, including any remote candidates.".into(),
-                        "Review for sensitive data. Private notes are excluded.".into(),
-                        format!("Previous question   {}",excerpt.question),
-                        format!("Previous summary   {}",excerpt.summary)]);
+                        ui_text!("Also send this excerpt to the selected CLIs, including any remote candidates.", "此摘录也将发送给所选 CLI，包括远程候选项。").into(),
+                        ui_text!("Review for sensitive data. Private notes are excluded.", "请核对有无敏感信息。私密笔记不会发送。").into(),
+                        ui_format!("Previous question   {}", "上次问题   {}",excerpt.question),
+                        ui_format!("Previous summary   {}", "上次摘要   {}",excerpt.summary)]);
                     Some(excerpt)
                 } else {
                     None
                 };
                 self.sheet = Some(Sheet::Confirm(
-                    "Ask Pilot about this run?".into(),
+                    ui_text!("Ask Pilot about this run?", "询问 Pilot 关于本次实验的问题吗？").into(),
                     lines,
                     Work::Analyze(id, question, agents, prior),
                 ));
             }
-            _ if cmd.starts_with('/') => bail!("unknown command, see /help"),
+            _ if cmd.starts_with('/') => bail!(ui_text!("unknown command, see /help", "未知命令，请查看 /help")),
             _ if cmd.starts_with("@mission-") && args.is_empty() => {
                 self.focus(self.run_id(cmd)?)?;
                 self.note("");
             }
+            _ if self.thread.is_some() => self.ask_thread(input)?,
             _ => {
                 let (agents, input) = self.agents(&input)?;
                 let mut details = vec![
                     input.clone(),
                     String::new(),
-                    format!(
-                        "Eligible CLIs   {}   ·   at most one attempt each",
+                    ui_format!("Eligible CLIs   {}   ·   at most one attempt each", "可用 CLI   {}   ·   每个最多尝试一次",
                         self.agent_labels(&agents)
                     ),
-                    "Share the goal and available grant names, parameters and platform details."
+                    ui_text!("Share the goal and available grant names, parameters and platform details.", "将分享目标、可用授权名、参数和平台详情。")
                         .into(),
-                    "Token cost unknown. Review the plan before any work starts.".into(),
-                    "Use /run for a script-only experiment.".into(),
+                    ui_text!("Token cost unknown. Review the plan before any work starts.", "Token 成本未知。开始工作前请先审阅计划。").into(),
+                    ui_text!("Use /run for a script-only experiment.", "只运行脚本实验请用 /run。").into(),
                 ];
                 if agents.iter().any(|agent| agent.contains('@')) {
-                    details.push("Remote planning needs its own grant. Share only one mission's program choices and output names. No raw files.".into());
+                    details.push(ui_text!("Remote planning needs its own grant. Share only one mission's program choices and output names. No raw files.", "远程规划需要单独授权。只分享一个项目的程序选项和输出文件名，不发送原始文件。").into());
                 } else {
-                    details.push("When no programs are approved, draft a new script using the selected device capabilities. Review before sharing.".into());
+                    details.push(ui_text!("When no programs are approved, draft a new script using the selected device capabilities. Review before sharing.", "没有已授权程序时，会根据所选设备的能力起草新脚本。分享前需审阅。").into());
                 }
                 self.sheet = Some(Sheet::Confirm(
-                    "Ask Pilot for a plan?".into(),
+                    ui_text!("Ask Pilot for a plan?", "请求 Pilot 生成计划吗？").into(),
                     details,
                     Work::Goal(input, agents),
                 ));
@@ -1174,12 +1442,27 @@ impl Live {
     fn decide_pairing(&mut self, peer: String, accept: bool) -> Result<()> {
         self.dev.approve(peer.parse()?, accept)?;
         self.note(if accept {
-            "Approved. Waiting for the device to join. No execution rights granted."
+            ui_text!(
+                "Approved. Waiting for the device to join. No execution rights granted.",
+                "已批准。正在等待设备加入。未授予执行权限。"
+            )
         } else {
-            "Request declined."
+            ui_text!("Request declined.", "已拒绝申请。")
         });
         self.approving = accept.then_some(peer);
         Ok(())
+    }
+
+    fn scroll_page(&mut self, key: event::KeyCode) {
+        self.scroll = match key {
+            Up => self.scroll.saturating_sub(1),
+            Down => self.scroll.saturating_add(1),
+            PageDown => self.scroll.saturating_add(8),
+            PageUp => self.scroll.saturating_sub(8),
+            Home => 0,
+            End => usize::MAX,
+            _ => self.scroll,
+        };
     }
 
     fn key(&mut self, k: KeyEvent) -> Result<bool> {
@@ -1214,13 +1497,65 @@ impl Live {
             return Ok(false);
         }
         if k.code == Esc && self.sheet.is_none() && !self.editor.open() && self.stop_checking() {
-            self.note("Stopped checking. Use /sent to resume. No job started.");
+            self.note(ui_text!(
+                "Stopped checking. Use /sent to resume. No job started.",
+                "已停止检查。用 /sent 继续。未启动作业。"
+            ));
             return Ok(false);
         }
         if let Some(sheet) = self.sheet.take() {
             let pressed = k.kind == KeyEventKind::Press
                 && k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
             let reviewed = std::mem::take(&mut self.review_end_visible);
+            if let Sheet::Appearance(mut menu) = sheet {
+                match k.code {
+                    Esc => (),
+                    Enter if pressed => self.theme.mode = menu.mode(),
+                    Char('s' | 'S') if pressed => self.save_theme(menu.mode())?,
+                    _ => {
+                        menu.navigate(k.code);
+                        self.sheet = Some(Sheet::Appearance(menu));
+                    }
+                }
+                return Ok(false);
+            }
+            if let Sheet::File(mut view) = sheet {
+                match k.code {
+                    Esc => {
+                        self.scroll = 0;
+                    }
+                    Char('d' | 'D') if pressed => view.entry.confirm(self)?,
+                    _ => {
+                        match k.code {
+                            Char('v' | 'V') if pressed => {
+                                view.raw = !view.raw;
+                                self.scroll = 0;
+                            }
+                            Left | Right => view.shift(k.code == Right),
+                            _ => self.scroll_page(k.code),
+                        }
+                        self.sheet = Some(Sheet::File(view));
+                    }
+                }
+                return Ok(false);
+            }
+            if let Sheet::Request(form) = sheet {
+                form.key(
+                    self,
+                    k.code,
+                    pressed,
+                    k.modifiers.contains(KeyModifiers::CONTROL) && k.code == Char('u'),
+                )?;
+                return Ok(false);
+            }
+            if let Sheet::Device(p) = sheet {
+                p.key(self, k.code, pressed)?;
+                return Ok(false);
+            }
+            if let Sheet::Nearby(browser) = sheet {
+                self.nearby_key(browser, k.code, pressed, reviewed)?;
+                return Ok(false);
+            }
             if let Sheet::Picker(menu) = sheet {
                 menu.key(self, k.code, pressed)?;
                 return Ok(false);
@@ -1243,6 +1578,10 @@ impl Live {
                         self.note(hint);
                         return Ok(false);
                     }
+                    Char('a' | 'A') if !grants::available(choice) => {
+                        self.request_script(&choice.device, &choice.program.mission)?;
+                        return Ok(false);
+                    }
                     Char('l' | 'L') => {
                         self.dispatch(Work::Direct(direct::Request::list(
                             choice.device.clone(),
@@ -1254,6 +1593,18 @@ impl Live {
                 }
             }
             match (&sheet, k.code) {
+                (Sheet::Task, Char('v' | 'V'))
+                    if pressed
+                        && self
+                            .direct
+                            .as_ref()
+                            .is_some_and(|t| t.first_output().is_some()) =>
+                {
+                    self.task_files()?
+                }
+                (Sheet::Pipeline(id, _), Char('v' | 'V')) if pressed => {
+                    self.stage_files(id, None)?
+                }
                 (Sheet::PairRequest(peer), Esc) => {
                     self.scroll = 0;
                     self.sheet = Some(Sheet::Fleet(Some(peer.clone())));
@@ -1274,12 +1625,13 @@ impl Live {
                         peers => Sheet::Fleet(peers.first().cloned()),
                     });
                 }
+                (Sheet::Fleet(_), Char('d' | 'D')) if pressed => self.choose_device()?,
                 (Sheet::Fleet(Some(peer)), Up | Down) => {
                     let pending = &self.snapshot.pending;
-                    let index = pending
-                        .iter()
-                        .position(|id| id == peer)
-                        .context("Request closed. Reopen /fleet.")?;
+                    let index = pending.iter().position(|id| id == peer).context(ui_text!(
+                        "Request closed. Reopen /fleet.",
+                        "申请已关闭。请重新打开 /fleet。"
+                    ))?;
                     let next =
                         (index + if k.code == Up { pending.len() - 1 } else { 1 }) % pending.len();
                     self.scroll = 0;
@@ -1301,6 +1653,11 @@ impl Live {
                 }
                 (Sheet::Setup, Char('r' | 'R')) if pressed => self.rescan(),
                 (Sheet::Setup, Enter) if pressed && self.scroll == 0 => self.choose_setup()?,
+                (Sheet::Setup, Char(key @ ('i' | 'I' | 'o' | 'O' | 'u' | 'U')))
+                    if pressed && self.scroll == 0 =>
+                {
+                    self.review_connection(matches!(key, 'o' | 'O'), matches!(key, 'u' | 'U'));
+                }
                 (Sheet::SetupReview(_), Char('y' | 'Y')) if pressed && reviewed => {
                     if let Sheet::SetupReview(request) = sheet {
                         self.setup.approved = Some(request);
@@ -1312,6 +1669,14 @@ impl Live {
                     self.sheet = Some(sheet);
                 }
                 (Sheet::Agents, Enter) => self.select_agent(self.selected)?,
+                (Sheet::Invitation(pair), Char('v' | 'V')) if pressed && !pair.expired() => {
+                    let Sheet::Invitation(mut pair) = sheet else {
+                        unreachable!()
+                    };
+                    pair.revealed = !pair.revealed;
+                    self.scroll = 0;
+                    self.sheet = Some(Sheet::Invitation(pair));
+                }
                 (Sheet::Invitation(pair), Char('c' | 'C'))
                     if pressed && self.task.is_none() && !pair.expired() =>
                 {
@@ -1328,6 +1693,7 @@ impl Live {
                 }
                 (
                     Sheet::Page(..)
+                    | Sheet::Pipeline(..)
                     | Sheet::Fleet(None)
                     | Sheet::Invitation(_)
                     | Sheet::Reader(..)
@@ -1335,19 +1701,47 @@ impl Live {
                     Enter,
                 ) => {}
                 _ => {
-                    self.scroll = match k.code {
-                        Up => self.scroll.saturating_sub(1),
-                        Down => self.scroll.saturating_add(1),
-                        PageDown => self.scroll.saturating_add(8),
-                        PageUp => self.scroll.saturating_sub(8),
-                        Home => 0,
-                        End => usize::MAX,
-                        _ => self.scroll,
-                    };
+                    self.scroll_page(k.code);
                     self.sheet = Some(sheet);
                 }
             }
             return Ok(false);
+        }
+        if self.idle()
+            && self.task.is_none()
+            && k.kind == KeyEventKind::Press
+            && k.modifiers.is_empty()
+            && let Some(id) = self.new_peer.clone()
+        {
+            match k.code {
+                Enter => {
+                    self.open_device(id)?;
+                    return Ok(false);
+                }
+                Esc => {
+                    self.new_peer = None;
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
+        if self.idle()
+            && self.task.is_none()
+            && k.kind == KeyEventKind::Press
+            && k.modifiers.is_empty()
+            && self.access_hint.is_some()
+        {
+            match k.code {
+                Enter => {
+                    self.request_access("")?;
+                    return Ok(false);
+                }
+                Esc => {
+                    self.access_hint = None;
+                    return Ok(false);
+                }
+                _ => {}
+            }
         }
         if matches!(k.code, Down | Enter)
             && k.kind == KeyEventKind::Press
@@ -1410,8 +1804,10 @@ pub fn run() -> Result<()> {
         "interactive terminal required. Use sundancer --help for CLI commands."
     );
     let home = jobs::home()?;
+    let lang = language::Language::load(&home);
     let mut app = Live::new(Device::open(&home)?)?;
-    app.theme = theme::Theme::detect();
+    app.language = lang;
+    app.theme = theme::Theme::detect(&home);
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         execute!(io::stdout(), event::EnableBracketedPaste)?;
@@ -1425,7 +1821,13 @@ pub fn run() -> Result<()> {
                     crossterm::cursor::Show
                 )?;
                 ratatui::try_restore()?;
-                println!("\nSundancer will resume when the command exits.");
+                println!(
+                    "{}",
+                    ui_text!(
+                        "\nSundancer will resume when the command exits.",
+                        "\n命令退出后将返回 Sundancer。"
+                    )
+                );
                 app.finish_setup(request);
                 crossterm::terminal::enable_raw_mode()?;
                 execute!(
@@ -1440,6 +1842,7 @@ pub fn run() -> Result<()> {
                 dirty = true;
             }
             dirty |= app.setup.poll();
+            dirty |= app.stream.as_mut().is_some_and(stream::Pending::changed);
             let now = Instant::now();
             if app.exit_at.is_some_and(|t| t <= now) {
                 app.exit_at = None;
@@ -1457,14 +1860,26 @@ pub fn run() -> Result<()> {
                     app.failed(e);
                 }
                 app.availability.tick(&app.dev, &app.fleet);
-                let active = app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
+                app.tick_nearby();
+                let active = matches!(app.sheet, Some(Sheet::Pipeline(..)))
+                    || app.thread.is_some()
+                        && app.snapshot.recent.iter().any(|r| {
+                            matches!(r["state"].as_str(), Some("running" | "waiting" | "pending"))
+                        })
+                    || app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
                     || app.direct.as_ref().is_some_and(direct::Activity::active)
+                    || app.alerts.active()
                     || app.waiting.is_some()
                     || !app.snapshot.joining.is_empty()
                     || app.join_wait.is_some()
                     || matches!(
                         app.sheet,
-                        Some(Sheet::Fleet(_) | Sheet::Invitation(_) | Sheet::PairRequest(_))
+                        Some(
+                            Sheet::Fleet(_)
+                                | Sheet::Invitation(_)
+                                | Sheet::PairRequest(_)
+                                | Sheet::Nearby(_)
+                        )
                     );
                 refresh = now
                     + if active {
@@ -1478,7 +1893,7 @@ pub fn run() -> Result<()> {
                 // Theme detection already honors NO_COLOR. An explicit color
                 // choice must also override crossterm's cached environment flag.
                 // Keep reset sequences enabled when returning to monochrome.
-                if app.theme.mode != theme::Mode::Mono {
+                if app.display_theme().mode != theme::Mode::Mono {
                     crossterm::style::force_color_output(true);
                 }
                 terminal.draw(|f| render::draw(f, &mut app))?;
@@ -1504,6 +1919,14 @@ pub fn run() -> Result<()> {
                     }
                 },
                 Event::Resize(..) => dirty = true,
+                Event::Paste(s)
+                    if !app.too_small && matches!(app.sheet, Some(Sheet::Request(_))) =>
+                {
+                    if let Some(Sheet::Request(form)) = &mut app.sheet {
+                        form.input(&s);
+                    }
+                    dirty = true;
+                }
                 Event::Paste(s) if !app.too_small && app.sheet.is_none() => {
                     if let Err(e) = app.editor.paste(&s) {
                         app.failed(e);

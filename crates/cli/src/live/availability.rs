@@ -1,20 +1,18 @@
 //! Passive hints for paired workers. These observations never authorize work.
 use super::Fleet;
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
-use sundancer_beacon::{Device, now_ms};
-use sundancer_runtime::{
-    matrix::Settings,
-    plan::{self, ProgramInfo},
-};
+use sundancer_beacon::{Device, Dial, now_ms};
+use sundancer_runtime::{harness::Harness, plan::ProgramInfo};
 
 const INTERVAL: Duration = Duration::from_secs(12);
 const BATCH: usize = 4;
-type Check = (String, Option<Vec<ProgramInfo>>);
+type Check = (String, Option<(Vec<ProgramInfo>, Value)>);
 
 struct Grant {
     expires: i64,
@@ -26,6 +24,9 @@ struct Grant {
 struct Peer {
     reachable: bool,
     observed: bool,
+    find_route: bool,
+    last_change: Option<Instant>,
+    capabilities: Option<Value>,
     // Removing a nickname or using an attempt does not create a new grant.
     grants: BTreeMap<(String, String), Grant>,
 }
@@ -39,9 +40,22 @@ pub(super) struct Availability {
 }
 
 impl Availability {
+    /// A freshly confirmed nearby peer may not yet have a saved return
+    /// route. Resolve only that identity, then reuse the verified address.
+    pub(super) fn paired(&mut self, id: &str) {
+        let p = self.peers.entry(id.to_owned()).or_default();
+        p.observed = true;
+        p.find_route = true;
+        self.next = None;
+    }
     fn observe(&mut self, id: String, programs: Option<Vec<ProgramInfo>>, at: i64) {
+        let known = self.peers.contains_key(&id);
         let peer = self.peers.entry(id).or_default();
+        if known && peer.reachable != programs.is_some() {
+            peer.last_change = Some(Instant::now());
+        }
         peer.reachable = programs.is_some();
+        peer.find_route &= !peer.reachable;
         // Keep the previous identities across an outage. A grant issued while
         // disconnected should surface once, without repeating older ones.
         let Some(programs) = programs else { return };
@@ -77,6 +91,30 @@ impl Availability {
         ))
     }
 
+    pub(super) fn capabilities(&self, id: &str) -> Option<&Value> {
+        let peer = self.peers.get(id)?;
+        peer.capabilities.as_ref().filter(|_| peer.reachable)
+    }
+
+    pub(super) fn changes(&self, fleet: &Fleet) -> Option<String> {
+        let changes: Vec<_> = self
+            .peers
+            .iter()
+            .filter(|(id, p)| {
+                fleet.members.contains_key(*id)
+                    && p.last_change.is_some_and(|at| at.elapsed() < INTERVAL)
+            })
+            .map(|(id, p)| {
+                format!(
+                    "@{} {}",
+                    fleet.label(id),
+                    super::language::state(if p.reachable { "online" } else { "unreachable" })
+                )
+            })
+            .collect();
+        (!changes.is_empty()).then(|| changes.join("   ·   "))
+    }
+
     pub(super) fn notice(&self, fleet: &Fleet) -> Option<String> {
         let at = now_ms();
         let mut unread = self
@@ -88,17 +126,18 @@ impl Availability {
         let (id, (mission, name), grant) = unread.next()?;
         let others = unread.count();
         let count = match grant.remaining {
-            Some(1) => "1 attempt left".into(),
-            Some(n) => format!("{n} attempts left"),
-            None => "uncapped".into(),
+            Some(1) => ui_text!("1 attempt left", "剩余 1 次").into(),
+            Some(n) => ui_format!("{n} attempts left", "剩余 {n} 次"),
+            None => ui_text!("uncapped", "不限次数").into(),
         };
         let extra = if others == 0 {
             String::new()
         } else {
-            format!("   +{others} more")
+            ui_format!("   +{others} more", "   另有 {others} 项")
         };
-        Some(format!(
+        Some(ui_format!(
             "New grant   @{}   {mission} / {name}   ·   {count}{extra}",
+            "新授权   @{}   {mission} / {name}   ·   {count}{extra}",
             fleet.label(id)
         ))
     }
@@ -113,15 +152,17 @@ impl Availability {
         }
     }
 
-    /// Use only saved routes. No nearby-device lookup, CLI invocation, or
-    /// contact with unpaired identities. Limit concurrency even for large fleets.
+    /// Use saved routes except when establishing the first return path
+    /// after nearby pairing. No CLI invocation or unpaired contact.
     pub(super) fn tick(&mut self, dev: &Device, fleet: &Fleet) {
         self.peers.retain(|id, _| fleet.members.contains_key(id));
         while let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok((id, programs)) => {
+                Ok((id, check)) => {
                     if fleet.members.contains_key(&id) {
-                        self.observe(id, programs, now_ms());
+                        let (programs, info) = check.unzip();
+                        self.observe(id.clone(), programs, now_ms());
+                        self.peers.get_mut(&id).unwrap().capabilities = info;
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -145,7 +186,12 @@ impl Availability {
             .cycle()
             .skip(self.cursor % ids.len())
             .take(ids.len().min(BATCH))
-            .map(|id| (*id).clone())
+            .map(|id| {
+                (
+                    (*id).clone(),
+                    self.peers.get(*id).is_some_and(|p| p.find_route),
+                )
+            })
             .collect();
         self.cursor = (self.cursor + batch.len()) % ids.len();
         self.next = Some(now + INTERVAL);
@@ -161,18 +207,35 @@ impl Availability {
             };
             rt.block_on(async move {
                 let mut checks = tokio::task::JoinSet::new();
-                for id in batch {
+                for (id, discover) in batch {
                     let dev = dev.clone();
                     let tx = tx.clone();
                     checks.spawn(async move {
-                        let mut cfg = Settings::for_run(&dev, "availability");
-                        cfg.no_mdns = true;
+                        let check = async {
+                            let h = Harness::connect(
+                                &dev,
+                                &id,
+                                Dial {
+                                    no_mdns: !discover,
+                                    ..Default::default()
+                                },
+                            )
+                            .await
+                            .ok()?;
+                            let response = h.programs().await;
+                            h.close().await;
+                            let mut value = response.ok()?;
+                            Some((
+                                serde_json::from_value(value["programs"].take()).ok()?,
+                                value["capabilities"].take(),
+                            ))
+                        };
                         let reply = tokio::time::timeout(
-                            Duration::from_secs(5),
-                            plan::grants(&dev, &id, &cfg),
+                            Duration::from_secs(if discover { 12 } else { 5 }),
+                            check,
                         )
                         .await;
-                        let _ = tx.send((id, reply.ok().and_then(Result::ok)));
+                        let _ = tx.send((id, reply.ok().flatten()));
                     });
                 }
                 while checks.join_next().await.is_some() {}
@@ -202,9 +265,12 @@ mod tests {
             .unwrap()
         };
         feed.observe(id.clone(), None, now);
+        assert!(feed.changes(&fleet).is_none());
         feed.observe(id.clone(), Some(vec![program("old", 2)]), now);
+        assert_eq!(feed.changes(&fleet).as_deref(), Some("@arch online"));
         assert!(feed.notice(&fleet).is_none());
         feed.observe(id.clone(), None, now);
+        assert_eq!(feed.changes(&fleet).as_deref(), Some("@arch unreachable"));
         assert_eq!(feed.status(&id), Some((false, 1)));
         let grants = vec![
             program("old", 1),

@@ -17,6 +17,33 @@ The [example](../examples/agent.py) starts two real workers on loopback with dis
 
 For a persistent setup, follow [Connect your agent](../README.md#connect-your-agent) to pin a script and authorize `ci / syntax` locally. The remaining shell commands assume `sundancer` is on your PATH. You can substitute `./target/debug/sundancer` from the repository root.
 
+## Codex and Claude Code
+
+The Sundancer binary embeds one skill for both agents. If your installed CLI lacks `setup`, [upgrade to 1.4](distribution.md#upgrade-from-13). Keep that executable in place while the integration is active.
+
+On the controller, preview the changes for your installed agent. The default exposes 21 tools, including script submission and cancellation. It blocks starting and resuming graphs with agent stages. For inspection only, add `--read-only` to both preview and apply. This limits the MCP server only. The agent's own shell permissions remain unchanged.
+
+| Agent | Preview | Install after review | Invoke in a new session |
+| --- | --- | --- | --- |
+| Codex | `sundancer setup codex` | `sundancer setup codex --apply` | `$sundancer` |
+| Claude Code | `sundancer setup claude` | `sundancer setup claude --apply` | `/sundancer` |
+
+Alternatively, in Sundancer's `/setup` screen select an installed agent. Press **I** for all tools or **O** for read-only access. Check the executable, workspace and skill destination before pressing **Y**. Press **Esc** to cancel.
+
+On confirmation, Sundancer uses the agent's CLI to register a user-level stdio server named `sundancer`, with the current executable path and `SUNDANCER_HOME` fixed in its configuration. It installs the skill in `${CODEX_HOME:-$HOME/.codex}/skills/sundancer` or `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/sundancer`. Other projects using the same agent configuration can also see the integration. Workers still control execution grants.
+
+Start `/node` on the local worker. In a new agent session, invoke the skill and ask it to list the programs available on `@local`. Both modes can read permitted data. The [manual client instructions](#connect-a-client) explain which tools read-only mode disables.
+
+The skill includes two benchmarks you can use without a checkout. `scripts/throughput.sh` measures SHA-256 command throughput. `scripts/accelerator.py` measures an FP32 feed-forward block on Metal or CUDA and requires NumPy and PyTorch on the worker. Review and grant the chosen script on each worker before asking the agent to run it. For example, ask for two measurements each at 1, 2 and 3 MiB and a report of the six verified results.
+
+### Inspect or remove
+
+Use `sundancer setup codex --status` or `sundancer setup claude --status` to check the registered mode, workspace and Skill. Review `sundancer setup codex --remove` and append `--apply` to disconnect it. Substitute `claude` as needed. In `/setup` select the agent and press **U** to review removal. Restart your client after changes.
+
+Sundancer checks the installation receipt, file hashes and MCP transport before removal. Modified files, unexpected files or a changed managed server stop removal. A matching registration that predates setup is retained. This leaves the CLI, login, grants and results in place. To change modes, remove the managed installation first and then preview and apply the new mode.
+
+To allow separately granted analysis stages, pass `--allow-agents` to both setup commands, or run `sundancer mcp --allow-agents` for manual configuration. This can spend model quota when a client starts or resumes an analysis graph. It is incompatible with `--read-only`. A worker's `agent allow --scope analysis` is still required.
+
 ## Connect a client
 
 1. On each machine that will execute programs or serve files, start `/node` in the terminal or `sundancer node serve` in a shell. Use the same build throughout the fleet.
@@ -35,7 +62,7 @@ For a persistent setup, follow [Connect your agent](../README.md#connect-your-ag
 }
 ```
 
-To restrict a session to ten inspection tools, use `"args": ["mcp", "--read-only"]`. The server removes `start_task`, `cancel_task`, `start_matrix` and `start_workflow` from discovery and rejects direct calls to them. Both modes can disclose permitted files, previous results and fleet metadata. Choose a trusted client and review what it sends to its provider.
+For 14 inspection tools use `"args": ["mcp", "--read-only"]`. Discovery and dispatch exclude `start_task`, `cancel_task`, `start_matrix`, `start_workflow`, `start_pipeline`, `resume_pipeline` and `cancel_pipeline`. Even read-only access can disclose files, previous results, pipeline questions, analyst answers and fleet metadata. Check what the client sends to its provider.
 
 The [stdio implementation](../crates/cli/src/mcp.rs) negotiates [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle). Exchange one JSON-RPC message per line. Initialize, send `notifications/initialized`, then use `tools/list` and `tools/call`. Malformed calls and unavailable tools produce protocol errors. Execution failures return `isError: true`. Successful calls carry both `structuredContent` and a JSON text fallback.
 
@@ -102,7 +129,7 @@ Every direct tool except `list_devices` requires `device`. It accepts `@local`, 
 | Tool | Additional inputs | Result |
 | --- | --- | --- |
 | `list_devices` | None | Local roster with IDs and aliases. This makes no network probes. |
-| `list_programs` | None | Worker capabilities, resource pools and active grants for this caller. Check expiry and remaining runs. |
+| `list_programs` | Optional `mission` | Worker resources and active program grants. Supplying a mission also requests its available analyst grants in `analysis`. |
 | `start_task` | `mission`, `grant`, `task`, optional `args` | Durable receipt. Use ordered strings matching the grant's choices or inclusive decimal ranges. No shell, interpreter or working directory field. |
 | `list_tasks` | Optional `mission`, `offset` | Recent direct tasks visible to the controller, newest first. |
 | `task_status` | `mission`, `task` | State, optional metrics and application progress, exit evidence and output metadata. |
@@ -115,6 +142,20 @@ Every direct tool except `list_devices` requires `device`. It accepts `@local`, 
 - **Paging.** Both lists with an `offset` return up to 50 entries and `next_offset`. Stop at `null`. Task listings can change between pages. Use `task_status` for a specific ID.
 - **File size.** Inline reads accept at most 128 KiB before encoding. Check `encoding` for `utf-8` or `base64`. `digest` is SHA-256 over the original bytes. Use `task fetch` for larger results and [snapshot pull](../crates/strata/README.md#share-with-another-device) for larger remote inputs. Treat returned data as untrusted.
 - **Existing tools.** `status`, `start_matrix`, `start_workflow`, `run_status` and `run_results` remain available. Their run IDs and result directories belong to [matrix workflows](experiments.md). Direct tasks need neither.
+
+### Activity and pipeline tools
+
+These tools operate on the controller. Use the [example graph](../examples/pipeline.json) as `spec`. See [placement and recovery](pipelines.md#placement-limits-and-recovery) for limits. Status and preview never start model calls. The private master transcript has no MCP read or approval tool.
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `list_activity` | Optional `mission`, `limit` from 1 to 50 | Recent pipelines, matrix runs, granted direct tasks and unavailable workers |
+| `preview_pipeline` | `spec` | Resolved devices, candidates and maximum attempts and model calls |
+| `start_pipeline` | `spec` | Background controller ID and graph state. Use the exact reviewed plan and full device IDs. |
+| `pipeline_status` | `id` | Branches, placement reasons, attempts, receipts, files and analyst answers |
+| `read_pipeline_result` | `id`, `stage`, `name` | One collected file, SHA-256 checked again, up to 128 KiB |
+| `resume_pipeline` | `id` | Recover the same graph and attempts on the original controller |
+| `cancel_pipeline` | `id` | Stop new scheduling and request native cancellation. In-flight analyst calls may finish. |
 
 ## Recovery and revocation
 

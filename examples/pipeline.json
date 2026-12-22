@@ -1,0 +1,27 @@
+{
+  "id": "bench",
+  "mission": "bench",
+  "parallelism": 2,
+  "stages": [
+    {
+      "id": "host",
+      "targets": [{"device": "@local", "grant": "cpu"}],
+      "args": ["1"],
+      "expect": ["benchmark.json"]
+    },
+    {
+      "id": "worker",
+      "targets": [{"device": "@arch", "grant": "cpu"}],
+      "args": ["1"],
+      "expect": ["benchmark.json"]
+    },
+    {
+      "id": "repeat",
+      "needs": ["host", "worker"],
+      "targets": [{"device": "@arch", "grant": "cpu"}],
+      "requires": {"runtime": "sh", "min_cpus": 1},
+      "args": ["1"],
+      "expect": ["benchmark.json"]
+    }
+  ]
+}

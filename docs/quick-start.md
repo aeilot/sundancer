@@ -1,8 +1,8 @@
-# Sundancer 1.3 · A distributed agent harness for machines you own
+# Sundancer 1.4 · A distributed agent harness for machines you own
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
-**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.3.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
+**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.4.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
 
 ## Try the harness
 
@@ -16,13 +16,15 @@ The client reads a shared snapshot and asks each worker to check a script. It re
 
 | Goal | First command in the terminal UI | Expected result |
 | --- | --- | --- |
-| Set up Codex or Claude Code | `/setup` | Local CLI versions, sign-in status and a choice of default agent |
+| Set up Codex or Claude Code | `/setup` | Check the CLI, choose a default agent or preview the MCP server and skill |
 | Connect an MCP client | `/mcp` | Server command and workspace for your client |
 | Inspect a worker | `/node`, then `/grants` and `/tasks @local` | Programs and direct tasks visible to this device |
 | One computer | `/node`, then `/start @local` | 6 verified samples |
-| Mac and Linux | `/pair` on the Mac, then follow the pairing steps | 12 verified samples and 3 comparisons |
+| Mac and Linux | `/pair` on both devices, then follow the pairing steps | 12 verified samples and 3 comparisons |
+| One conversation for many devices | `/chat bench` | Reviewed tasks and results in a single mission |
+| Inspect background work | `/activity` | Recent tasks, matrices and pipelines |
 
-Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.3 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.4 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -53,13 +55,41 @@ Codex and Claude Code are optional. You can pair machines, run approved programs
 3. Press **Y** to approve the displayed action or **Esc** to go back. Sign-in requires a separate review. Enter credentials only in the agent's own login flow.
 4. Press **R** to rescan. On a signed-in row, press **Enter** to save the default agent. Select **Auto** in `/agents` to undo that choice.
 
+To use Sundancer from your agent, select an installed CLI in `/setup`. Press **I** to preview all MCP tools or **O** for read-only access. Review the executable, workspace and skill destination. Press **Y** to register the user-level MCP server and install the bundled skill, or **Esc** to cancel. In a new session invoke `$sundancer` in Codex or `/sundancer` in Claude Code. Use **U** to review disconnection. See [setup and removal](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md#codex-and-claude-code) for commands and paths.
+
 Custom commands set with `SUNDANCER_CODEX_BIN` or `SUNDANCER_CLAUDE_BIN` are left for you to manage. A signed-in CLI may still show `no quota data`. Check `/usage` for limits the CLI has reported.
+
+## Work in one conversation
+
+Use `/language` to choose English, 简体中文 or Auto. Save a choice with `/language zh`, `/language en` or `/language auto`. The startup override `SUNDANCER_LANG` uses the same values. Auto checks `LC_ALL`, `LC_MESSAGES`, then `LANG`. Commands, program arguments, file contents and agent replies keep their original text.
+
+Open `/chat bench` and ask a question. Review the context and agent before sending. Watch elapsed time and any draft answer the local CLI sends. The final answer and proposed plan appear after validation. Some CLIs only send the complete answer at the end. The mission stays selected across restarts. Use `/chat off` to return to runs.
+
+1. If you need permission, use `/request @arch` or press **Enter** when the master offers that action. Choose a local Python or shell script, expected output names, optional literal arguments and a timeout. Separate values with spaces and quote any value containing a space. A path goes in its own field without quotes.
+2. Read the source and limits through the end. **Y** sends the reviewed bytes for a single run. For a remote worker, the operator opens `/review`, checks the full source and permissions, then approves or declines. A native process can access the worker account's files and network. Approve only trusted code.
+3. Wait on the controller or return later with `/sent` and `/launch ID`. Review the proposed plan and press **Y** to start. **Esc** keeps the proposal for `/plan`. This workflow does not need a model.
+
+Open `/alerts` for recent results and pending approvals across missions. Opening the list marks the displayed notifications read. Select one to inspect the work. Reading a notification never starts a task.
 
 ## Read a conversation
 
-Open Sundancer 1.3 with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
+Open Sundancer with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
 
-Use `/theme` to choose dark, light or monochrome for this session. Set `SUNDANCER_THEME` to `dark`, `light` or `mono` before launch to pick a default. An explicit theme overrides automatic detection. Otherwise a nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Without a light background hint from `COLORFGBG`, the default color theme is dark.
+For a [mission conversation](https://github.com/aeilot/sundancer/blob/main/docs/pipelines.md), enter `/chat bench` and describe work for the approved devices. Review the request to the local master, then review the plan separately. `/chats` lists saved conversations and pending plan counts. `/plan` reopens a proposal. `/activity` shows progress. `/chat off` returns to the experiment view. Use `/pipeline start examples/pipeline.json` for a model-free example once both workers have the documented CPU grants. `/pipeline ID` shows the branches and their results.
+
+Open `/theme` and press **↑↓** to preview colors on a sample conversation, a grant warning and task status. **Enter** applies the highlighted theme for this session, **S** saves it for this workspace and **Esc** cancels. Previewing a theme starts no work.
+
+| Style | Theme names for `/theme NAME` |
+| --- | --- |
+| Original | `dark`, `light`, `mono` |
+| High contrast on black | `midnight` |
+| Cool and dark | `nord`, `tokyo-night`, `mocha`, `dracula` |
+| Warm or green | `gruvbox`, `forest` |
+| Light | `latte`, `solarized-light`, `rose-pine-dawn` |
+
+For example, `/theme mocha` applies Catppuccin Mocha. Use `/theme save` to remember the current theme or `/theme save nord` to choose and save Nord. `/theme reset` clears the preference and repeats startup detection.
+
+At startup a valid `SUNDANCER_THEME` wins. Otherwise a nonempty `NO_COLOR` or `TERM=dumb` selects monochrome, followed by the saved choice in `SUNDANCER_HOME/terminal-theme`, then a light background hint from `COLORFGBG`. The fallback is dark. Color themes have separate truecolor and xterm 256-color palettes.
 
 | Goal | Action |
 | --- | --- |
@@ -95,7 +125,7 @@ In the UI, enter each command and confirm the grant and task separately.
 
 Wait for `succeeded`. Run `./sundancer task read-result --mission ci smoke check.txt` from a shell in the same workspace. Repeating the same task recovers the receipt. To make a new attempt, choose another task ID.
 
-To use an existing agent, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. Ask the agent to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md) for remote grants and snapshot shares.
+If you have already connected your agent, ask it to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. For manual setup, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md) for remote grants and snapshot shares.
 
 ## Run on one computer
 
@@ -114,19 +144,23 @@ This optional check works before or after pairing. Enter `/node` on the Mac and 
 
 Look for the Mac's ID in `endpoint` and at least one address in `addresses`. An empty array (`[]`) means the scan found no other advertising devices in that interval. Check that the Mac worker has mDNS enabled and the LAN allows multicast. Pairing can still work using an address in the invitation.
 
-Discovery finds candidate addresses. In v1.3, joining a fleet still requires a private invitation. Run `./sundancer` to reopen the UI.
+Discovery finds candidate addresses. Reopen the terminal with `./sundancer` and compare the two full device IDs before approving.
 
 ## Pair once
 
-1. On the Mac, type `/pair` and press **C**. When you see `Copied to clipboard`, send the invitation privately to the other device. It expires in five minutes.
-2. On Linux, paste the invitation into Sundancer and press **Enter**. Check the owner ID against the Mac, then press **Y**.
-3. When the request arrives, press **R** on the Mac. If several devices are waiting or you already closed the invitation, open `/fleet`, select a request with **↑** or **↓** and press **Enter**. Compare the full ID with the Linux ID. Press **Y** to approve or **N** to reject. Wait for both devices to show as paired.
+1. Run matching 1.4 or newer workers on both devices. Open `/pair` on both and keep the windows open. On Linux select the Mac with **↑↓** and press **Enter**. Discovery skips the local identity and addresses assigned to this machine.
+2. Check both full IDs and press **Y** on Linux. On the Mac press **R**, check both IDs and press **Y** to approve or **N** to reject. Wait for both devices to show the pairing.
+3. If discovery is unavailable or a peer says `Invitation only`, press **M** on the Mac to open a five-minute invitation or **C** to create and copy one. Send it privately. On Linux paste it at an empty prompt, press **Enter**, check the owner ID and press **Y**. On the Mac review with **R** or `/fleet` and approve only the expected identity.
 4. On the Mac, type `/name @PREFIX arch` with the Linux ID prefix. On Linux, type `/name @PREFIX mac` with the Mac ID prefix.
 5. Run `/doctor @arch` on the Mac and `/doctor @mac` on Linux. Each side should show the other worker's platform, version and available interpreters. These checks run no scripts and make no model calls.
 
-Copy uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` or `xsel` on X11. If the clipboard is unavailable, select the borderless text starting with `sd1.` or press **C** to retry. **Ctrl+C** keeps its usual exit behavior.
+Copy uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` or `xsel` on X11. Invitations stay hidden by default. Press **V** in the invitation panel to show or hide the selectable text starting with `sd1.`. A successful copy hides it again. **Ctrl+C** keeps its usual exit behavior.
 
-While waiting for approval, **Esc** stops polling on the joining device. The owner may still see the request until it expires. The owner can also use `/approve PREFIX` or `/reject PREFIX` with at least eight unique leading characters of the device ID.
+Once paired, press **Enter** to inspect the device and **N** to give it a local name. You can reopen the panel with `/device @arch`. Use **G** for grants, **A** to request access, **T** for tasks and **R** to refresh. The panel shows observed CPU, GPU vendor, memory, load, runtimes and authorized analysts. It cannot confirm GPU drivers or reveal an unshared agent account.
+
+If one device immediately shows `sd1.` across the terminal, it is using the older manual invitation screen. Copy the invitation there, then paste it into the other device's empty prompt. After upgrading, check `./sundancer node status` and run `./sundancer restart` in the original workspace on each device. The terminal equivalent is `/restart` with confirmation. Closing the interface leaves the worker running. Restart replaces an idle background worker started by Sundancer, or starts a default worker if none is running. It refuses a busy or externally managed worker. Keep custom `node serve` flags by restarting that process yourself.
+
+For a manual invitation, **Esc** stops polling on the joining device. The owner may still see the request until it expires. The owner can also use `/approve PREFIX` or `/reject PREFIX` with at least eight unique leading characters of the device ID.
 
 Pairing starts the workers on demand. If they are stopped later, use `/node`. A running worker outlives its terminal. To use an existing Tailscale network, start the workers in separate terminals with `./sundancer node serve --bind 0.0.0.0:7400 --no-mdns` before pairing. Enter `/join --via HOST:7400` using the Mac's private address, then paste the invitation. You can check and edit the address while the invitation stays hidden. On the Mac, use `/route @arch HOST:7400` with the workstation's address.
 
@@ -142,6 +176,10 @@ Pairing starts the workers on demand. If they are stopped later, use `/node`. A 
 The script hashes zeros for roughly one second per sample. It uses `shasum` and Perl on macOS and `sha256sum` and `/proc/uptime` on Linux. Timings include the hash utility, process startup and I/O.
 
 ## Find results and stop a worker
+
+Open `/results` in a chat, `/results ID` for a pipeline, `/results run ID` for a matrix or `/results task` for the selected direct task. **V** opens results from a task or pipeline. In a file, use **←→** for CSV columns and **V** for raw or formatted text. UTF-8 text previews are limited to 128 KiB. Larger files are verified during download. Press **D**, check the destination and confirm to save a copy. The default is `sundancer-<first 12 digest characters>/FILENAME` in the current directory. Set `SUNDANCER_DOWNLOADS` to an absolute directory to change it. Existing files are preserved.
+
+Use `/jobs` and `/logs JOB` or `/logs JOB --stderr` to read the last 32 KiB of local output. Logs are separate from shared results.
 
 `/runs` lists run IDs. Use `/watch ID` to switch to one, then `/report` to recheck the collected files. With the default home, find `report.md`, `report.json` and per-sample files under `~/.sundancer/results/RUN_ID/`. For a custom home, use `$SUNDANCER_HOME/results/RUN_ID/`.
 

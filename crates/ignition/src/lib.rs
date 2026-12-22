@@ -56,6 +56,34 @@ impl Job {
         matches!(self.state.as_str(), "starting" | "running")
     }
 
+    /// Used only to reconstruct a launch fingerprint after the binary path
+    /// changed. This observation never authorizes signalling a stored PID.
+    pub fn executable(&self) -> Option<PathBuf> {
+        let pid = self.pid?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+            // SAFETY: proc_pidpath writes at most the supplied buffer size.
+            let n = unsafe {
+                libc::proc_pidpath(
+                    pid.try_into().ok()?,
+                    path.as_mut_ptr().cast(),
+                    path.len() as u32,
+                )
+            };
+            if n <= 0 {
+                return None;
+            }
+            let name = path.split(|&b| b == 0).next()?;
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(name)))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            fs::read_link(format!("/proc/{pid}/exe")).ok()
+        }
+    }
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get("id")?,

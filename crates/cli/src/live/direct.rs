@@ -16,6 +16,16 @@ pub(super) struct Request {
 }
 
 impl Request {
+    pub(super) fn status(device: &str, mission: &str, task: &str) -> Self {
+        Self {
+            device: device.into(),
+            action: Action::Status {
+                mission: mission.into(),
+                task: task.into(),
+            },
+            review: false,
+        }
+    }
     pub(super) fn list(device: String, mission: Option<String>) -> Self {
         Self {
             device,
@@ -25,7 +35,10 @@ impl Request {
     }
 
     pub(super) fn parse(fleet: &Fleet, cmd: &str, args: &str) -> Result<Self> {
-        let words = shlex::split(args).context("unclosed quote in task command")?;
+        let words = shlex::split(args).context(ui_text!(
+            "unclosed quote in task command",
+            "任务命令中的引号未闭合"
+        ))?;
         let (name, fields) = words
             .split_first()
             .map_or(("@local", &[][..]), |(n, rest)| (n.as_str(), rest));
@@ -51,9 +64,18 @@ impl Request {
                 mission: mission.clone(),
                 task: task.clone(),
             },
-            ("/task", _) => bail!("use /task @device MISSION GRANT ID [ARG ...]"),
-            ("/cancel", _) => bail!("use /cancel @device MISSION ID"),
-            _ => bail!("use /tasks [@device [MISSION [ID]]]"),
+            ("/task", _) => bail!(ui_text!(
+                "use /task @device MISSION GRANT ID [ARG ...]",
+                "用法 /task @device MISSION GRANT ID [ARG ...]"
+            )),
+            ("/cancel", _) => bail!(ui_text!(
+                "use /cancel @device MISSION ID",
+                "用法 /cancel @device MISSION ID"
+            )),
+            _ => bail!(ui_text!(
+                "use /tasks [@device [MISSION [ID]]]",
+                "用法 /tasks [@device [MISSION [ID]]]"
+            )),
         };
         let review = matches!(action, Action::Start { .. } | Action::Cancel { .. });
         Ok(Self {
@@ -69,9 +91,9 @@ impl Request {
 
     pub(super) fn hint(&self) -> &'static str {
         match self.action {
-            Action::Start { .. } => "Y Start task   Esc Cancel",
-            Action::Cancel { .. } => "Y Stop task   Esc Back",
-            _ => "Esc Back",
+            Action::Start { .. } => ui_text!("Y Start task   Esc Cancel", "Y 启动任务   Esc 取消"),
+            Action::Cancel { .. } => ui_text!("Y Stop task   Esc Back", "Y 停止任务   Esc 返回"),
+            _ => ui_text!("Esc Back", "Esc 返回"),
         }
     }
 
@@ -89,49 +111,80 @@ impl Request {
                 } => {
                     let grants =
                         plan::grants(dev, &self.device, &super::actions::settings(dev, "preview"))
-                            .await?;
+                            .await
+                            .with_context(|| {
+                                ui_format!(
+                                    "Check /device @{label} and /node on the worker.",
+                                    "请用 /device @{label} 检查设备，确认对方已启动 /node。"
+                                )
+                            })?;
                     let program = grants
                         .iter()
                         .find(|g| &g.mission == mission && &g.grant == grant)
-                        .context("no matching grant for this controller, check /grants")?;
+                        .context(ui_text!(
+                            "no matching grant for this controller, check /grants or use /request",
+                            "此控制端没有匹配的授权，请查看 /grants 或用 /request 申请"
+                        ))?;
                     ensure!(
                         program.admits(args),
-                        "arguments outside the grant, check /grants"
+                        ui_text!(
+                            "arguments outside the grant, check /grants",
+                            "参数超出授权范围，请查看 /grants"
+                        )
                     );
-                    lines.push(format!(
-                        "Mission {mission}   ·   grant {grant}   ·   task {task}"
+                    lines.push(ui_format!(
+                        "Mission {mission}   ·   grant {grant}   ·   task {task}",
+                        "项目 {mission}   ·   授权 {grant}   ·   任务 {task}"
                     ));
-                    lines.push(format!("Arguments  {}", json!(args)));
+                    lines.push(ui_format!("Arguments  {}", "参数  {}", json!(args)));
                     lines.push(format!("SHA-256  {}", program.digest));
-                    lines.push(format!(
+                    lines.push(ui_format!(
                         "Pool {}   ·   timeout {}",
+                        "资源池 {}   ·   超时 {}",
                         program.pool,
                         program
                             .timeout_secs
-                            .map_or("none".into(), |n| format!("{n}s"))
+                            .map_or(ui_text!("none", "无限制").into(), |n| ui_format!(
+                                "{n}s", "{n} 秒"
+                            ))
                     ));
-                    lines.push(format!(
+                    lines.push(ui_format!(
                         "Outputs  {}",
+                        "输出  {}",
                         if program.outputs.is_empty() {
-                            "all portable output names".to_owned()
+                            ui_text!("all portable output names", "所有可移植输出文件名").to_owned()
                         } else {
                             program.outputs.join(", ")
                         }
                     ));
                     if let Some(left) = program.remaining_runs {
-                        lines.push(format!(
-                            "{left} new attempts left. An identical replay is free."
+                        lines.push(ui_format!(
+                            "{left} new attempts left. An identical replay is free.",
+                            "剩余 {left} 次尝试。重放完全相同的请求不额外计次。"
                         ));
                     }
                     lines.push(
-                        "Runs as the worker account without a sandbox. No model call.".into(),
+                        ui_text!(
+                            "Runs as the worker account without a sandbox. No model call.",
+                            "使用工作节点账户执行，无沙箱。不调用模型。"
+                        )
+                        .into(),
                     );
-                    "Start direct task?"
+                    ui_text!("Start direct task?", "启动单个任务吗？")
                 }
                 Action::Cancel { mission, task } => {
-                    lines.push(format!("Mission {mission}   ·   task {task}"));
-                    lines.push("Stop this direct task. Completed side effects remain.".into());
-                    "Cancel direct task?"
+                    lines.push(ui_format!(
+                        "Mission {mission}   ·   task {task}",
+                        "项目 {mission}   ·   任务 {task}"
+                    ));
+                    lines.push(
+                        ui_text!(
+                            "Stop this direct task. Completed side effects remain.",
+                            "停止此任务。已产生的更改会保留。"
+                        )
+                        .into(),
+                    );
+                    ui_text!("Cancel direct task?", "取消此任务吗？")
                 }
                 _ => unreachable!(),
             };
@@ -146,14 +199,20 @@ impl Request {
             .execute(dev, &self.device, Default::default())
             .await?;
         if let Some(mission) = list {
-            let title = format!("Direct tasks   /   @{label}");
+            let title = ui_format!("Direct tasks   /   @{label}", "单个任务   /   @{label}");
             let mut menu = picker::Picker::new(&title);
-            let tasks = result["tasks"].as_array().context("missing task list")?;
+            let tasks = result["tasks"]
+                .as_array()
+                .context(ui_text!("missing task list", "缺少任务列表"))?;
             if tasks.is_empty() {
                 return Ok(Answer::Page(
                     title,
                     vec![
-                        "No visible direct tasks. Use /grants to find an approved program.".into(),
+                        ui_text!(
+                            "No visible direct tasks. Use /grants to find an approved program.",
+                            "没有可见任务。用 /grants 查找已授权程序。"
+                        )
+                        .into(),
                     ],
                 ));
             }
@@ -162,8 +221,8 @@ impl Request {
                 let task = field(row, "task");
                 menu.add(
                     format!("{mission} / {task}"),
-                    format!("grant {}", field(row, "grant")),
-                    field(row, "state"),
+                    ui_format!("grant {}", "授权 {}", field(row, "grant")),
+                    super::language::state(field(row, "state")),
                     picker::Action::Task(Self {
                         device: self.device.clone(),
                         action: Action::Status {
@@ -179,8 +238,8 @@ impl Request {
                 .and_then(|n| u32::try_from(n).ok())
             {
                 menu.add(
-                    "More tasks",
-                    "Open the next page",
+                    ui_text!("More tasks", "更多任务"),
+                    ui_text!("Open the next page", "打开下一页"),
                     "→",
                     picker::Action::Task(Self {
                         device: self.device,
@@ -198,7 +257,7 @@ impl Request {
 /// Follow only the task the operator started or inspected. Replacing the
 /// receiver discards stale replies, including those for an old device alias.
 pub(super) struct Activity {
-    receipt: Value,
+    pub(super) receipt: Value,
     updates: Option<mpsc::Receiver<Value>>,
 }
 
@@ -256,7 +315,8 @@ impl Activity {
         activity
     }
 
-    pub(super) fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) -> bool {
+        let watching = self.active();
         if let Some(rx) = &mut self.updates {
             match rx.try_recv() {
                 Ok(value) => self.receipt = value,
@@ -264,6 +324,7 @@ impl Activity {
                 Err(mpsc::error::TryRecvError::Empty) => {}
             }
         }
+        watching && self.receipt["terminal"] == true
     }
 
     pub(super) fn active(&self) -> bool {
@@ -279,11 +340,11 @@ impl Activity {
     }
 
     pub(super) fn state(&self) -> String {
-        let state = self.field("state");
+        let state = super::language::state(self.field("state"));
         if self.stale() {
-            format!("{state}   ·   last known")
+            ui_format!("{state}   ·   last known", "{state}   ·   上次记录")
         } else if let Some(code) = self.receipt["exit_code"].as_i64() {
-            format!("{state}   ·   exit {code}")
+            ui_format!("{state}   ·   exit {code}", "{state}   ·   退出码 {code}")
         } else {
             state.into()
         }
@@ -298,23 +359,25 @@ impl Activity {
         let result = &self.receipt;
         let mut lines = Vec::new();
         let (mission, task) = (field(result, "mission"), field(result, "task"));
-        lines.push(format!(
+        lines.push(ui_format!(
             "{}   ·   {mission} / {task}   ·   grant {}",
-            field(result, "state"),
+            "{}   ·   {mission} / {task}   ·   授权 {}",
+            super::language::state(field(result, "state")),
             field(result, "grant")
         ));
         if let Some(code) = result["exit_code"].as_i64() {
-            lines.push(format!("Exit code  {code}"));
+            lines.push(ui_format!("Exit code  {code}", "退出码  {code}"));
         }
         let progress = &result["metrics"]["progress"];
         if !progress.is_null() {
-            lines.push(format!("Progress  {progress}"));
+            lines.push(ui_format!("Progress  {progress}", "进度  {progress}"));
         }
         if let Some(items) = result["artifacts"].as_array().filter(|v| !v.is_empty()) {
-            lines.extend([String::new(), "Results".into()]);
+            lines.extend([String::new(), ui_text!("Results", "结果").into()]);
             for item in items {
-                lines.push(format!(
+                lines.push(ui_format!(
                     "{}   ·   {} bytes",
+                    "{}   ·   {} 字节",
                     field(item, "name"),
                     item["size"]
                 ));
@@ -327,14 +390,35 @@ impl Activity {
         if result["terminal"] == false {
             lines.push(String::new());
             if self.stale() {
-                lines.push("Last known state. Automatic refresh stopped.".into());
+                lines.push(
+                    ui_text!(
+                        "Last known state. Automatic refresh stopped.",
+                        "上次记录的状态。自动刷新已停止。"
+                    )
+                    .into(),
+                );
             } else {
-                lines.push("Following this task in Mission Control.".into());
+                lines.push(
+                    ui_text!(
+                        "Following this task in Mission Control.",
+                        "正在控制面板中跟踪此任务。"
+                    )
+                    .into(),
+                );
             }
-            lines.push(format!("Refresh with /tasks @{label} {mission} {task}"));
-            lines.push(format!("Stop with /cancel @{label} {mission} {task}"));
+            lines.push(ui_format!(
+                "Refresh with /tasks @{label} {mission} {task}",
+                "刷新 /tasks @{label} {mission} {task}"
+            ));
+            lines.push(ui_format!(
+                "Stop with /cancel @{label} {mission} {task}",
+                "停止 /cancel @{label} {mission} {task}"
+            ));
         }
-        (format!("Direct tasks   /   @{label}"), lines)
+        (
+            ui_format!("Direct tasks   /   @{label}", "单个任务   /   @{label}"),
+            lines,
+        )
     }
 }
 

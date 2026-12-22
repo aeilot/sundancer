@@ -1,0 +1,549 @@
+//! Real detached controllers, loopback workers and deterministic provider
+//! transcripts. None of these tests contact a model or a user agent config.
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use tempfile::tempdir;
+
+fn program(worker: &Device, ctl: &Device, grant: &str, body: &str) -> Value {
+    let script = worker.home.join(format!("{grant}.sh"));
+    fs::write(&script, body).unwrap();
+    json(
+        &worker.home,
+        &[
+            "grant",
+            "add",
+            "--peer",
+            &ctl.id,
+            "--mission",
+            "lab",
+            "--id",
+            grant,
+            "--script",
+            script.to_str().unwrap(),
+            "--interpreter",
+            "/bin/sh",
+            "--output",
+            "data.txt",
+            "--max-runs",
+            "3",
+        ],
+    )
+}
+
+fn input(dev: &Device, args: &[&str], value: &Value) -> Value {
+    let result = sd(&dev.home, args, Some(&value.to_string()));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+fn wait(dev: &Device, id: &str, check: impl Fn(&Value) -> bool) -> Value {
+    let until = Instant::now() + Duration::from_secs(40);
+    loop {
+        let event = json(&dev.home, &["pipeline", "status", id]);
+        if check(&event) {
+            return event;
+        }
+        assert!(
+            Instant::now() < until,
+            "timed out waiting for {id}: {event}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn finish(dev: &Device, id: &str) -> Value {
+    wait(dev, id, |p| {
+        !matches!(p["state"].as_str(), Some("pending" | "running" | "waiting"))
+    })
+}
+
+fn mcp(dev: &Device, mode: Option<&str>, tool: &str, args: Value) -> Value {
+    let mut command = vec!["mcp"];
+    command.extend(mode);
+    input(
+        dev,
+        &command,
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":tool,"arguments":args}}),
+    )
+}
+
+const SCRIPT: &str = "echo private-data > \"$SUNDANCER_OUTPUT_DIR/data.txt\"\n";
+
+#[test]
+fn a_graph_reuses_ids_only_after_verifying_outputs_and_refuses_tampered_reads() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "local");
+    d.serve();
+    let grant = program(&d, &d, "ok", SCRIPT);
+    let target = json!({"device":"@local","grant":"ok"});
+    let mut graph = json!({"id":"work","mission":"lab","stages":[
+        {"id":"second","needs":["first"],"targets":[target],"expect":["data.txt"]},
+        {"id":"first","targets":[target],"digest":grant["digest"],"expect":["data.txt"],"requires":{"runtime":"sh","min_cpus":1}}
+    ]});
+    let preview = mcp(
+        &d,
+        Some("--read-only"),
+        "preview_pipeline",
+        json!({"spec":graph}),
+    );
+    assert_eq!(
+        preview["result"]["structuredContent"]["stages"]["first"]["preferred"]["device"], d.id,
+        "{preview}"
+    );
+    assert!(ok(&d.home, &["job", "list"]).is_empty());
+    let denied = mcp(
+        &d,
+        Some("--read-only"),
+        "start_pipeline",
+        json!({"spec":graph}),
+    );
+    assert_eq!(denied["error"]["code"], -32602);
+    let response = mcp(&d, None, "start_pipeline", json!({"spec":graph}));
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let result = finish(&d, "work");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    let first = &result["stages"]["first"]["attempts"][0];
+    let second = &result["stages"]["second"]["attempts"][0];
+    assert!(first["created_ms"].as_i64().unwrap() < second["created_ms"].as_i64().unwrap());
+    assert_eq!(first["receipt"]["verified"], true);
+    assert_eq!(second["receipt"]["artifacts"][0]["size"], 13);
+    let repeated = input(&d, &["pipeline", "start", "-"], &graph);
+    assert_eq!(repeated["job"], result["job"]);
+    assert_eq!(
+        json(&d.home, &["task", "list"])["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    graph["parallelism"] = json!(1);
+    assert!(
+        !sd(
+            &d.home,
+            &["pipeline", "start", "-"],
+            Some(&graph.to_string())
+        )
+        .status
+        .success()
+    );
+    let activity = json(&d.home, &["activity", "--mission", "lab"]);
+    assert_eq!(activity["items"].as_array().unwrap().len(), 1);
+    assert_eq!(activity["items"][0]["tasks"].as_array().unwrap().len(), 2);
+    assert!(
+        activity["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "pipeline" && i["artifacts"].as_array().unwrap().len() == 2),
+        "{activity}"
+    );
+    let read = ["pipeline", "read", "work", "second", "data.txt"];
+    assert_eq!(json(&d.home, &read)["content"], "private-data\n");
+    let out = tmp.path().join("verified");
+    let fetch = [
+        "pipeline",
+        "fetch",
+        "work",
+        "second",
+        "data.txt",
+        "--into",
+        out.to_str().unwrap(),
+    ];
+    assert_eq!(json(&d.home, &fetch)["verified"], true);
+    let exported = out.join("data.txt");
+    assert_eq!(fs::read_to_string(&exported).unwrap(), "private-data\n");
+    fs::write(&exported, "kept").unwrap();
+    refused(&d.home, &fetch, "could not publish result");
+    assert_eq!(fs::read_to_string(&exported).unwrap(), "kept");
+    let file = d
+        .home
+        .join("runtime/pipelines")
+        .join(second["id"].as_str().unwrap())
+        .join("data.txt");
+    fs::write(file, "changed").unwrap();
+    refused(&d.home, &read, "digest mismatch");
+    refused(&d.home, &fetch, "digest mismatch");
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+}
+
+#[test]
+fn rejects_cycles_and_blocks_downstream_work_on_invalid_or_missing_results() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "local");
+    d.serve();
+    program(&d, &d, "empty", "exit 0\n");
+    let target = json!({"device":"@local","grant":"empty"});
+    let mut graph = json!({"id":"bad","mission":"lab","stages":[
+        {"id":"a","needs":["b"],"targets":[target],"expect":["data.txt"]},
+        {"id":"b","needs":["a"],"targets":[target]}]});
+    assert!(
+        !sd(
+            &d.home,
+            &["pipeline", "start", "-"],
+            Some(&graph.to_string())
+        )
+        .status
+        .success()
+    );
+    assert!(ok(&d.home, &["job", "list"]).is_empty());
+    graph["stages"][0]["needs"] = json!([]);
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "bad");
+    assert_eq!(result["state"], "failed", "{result}");
+    assert_eq!(result["stages"]["b"]["state"], "skipped");
+    assert_eq!(result["stages"]["b"]["attempts"], json!([]));
+}
+
+fn replay(root: &Path, name: &str, fixture: &str) -> PathBuf {
+    let bin = root.join(name);
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    fs::write(
+        &bin,
+        format!(
+            r#"#!/bin/sh
+echo called >> "$0.calls"
+cat >> "$0.prompt"
+cat "{dir}/{fixture}.jsonl"
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    bin
+}
+
+fn allow(worker: &Device, ctl: &Device, agent: &str) -> Value {
+    json(
+        &worker.home,
+        &[
+            "agent",
+            "allow",
+            "--peer",
+            &ctl.id,
+            "--agent",
+            agent,
+            "--mission",
+            "lab",
+            "--calls",
+            "2",
+        ],
+    )["id"]
+        .clone()
+}
+
+#[test]
+fn explicit_agent_budget_hands_off_on_quota_then_passes_only_a_checked_answer() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let codex = replay(root, "codex", "codex-usage-limit");
+    let claude = replay(root, "claude", "claude-success");
+    let mut mac = Device::new(root, "mac");
+    let mut arch = Device::new(root, "arch");
+    mac.serve_with_env(&[], &[("SUNDANCER_CODEX_BIN", &codex)]);
+    arch.join(&mac);
+    arch.serve_with_env(&[], &[("SUNDANCER_CLAUDE_BIN", &claude)]);
+    ok(&mac.home, &strs(&mac.remote(&arch, &["ping"])));
+    program(&mac, &mac, "ok", SCRIPT);
+    let local = json!({"device":"@local","agent":"codex","grant":allow(&mac,&mac,"codex")});
+    let remote = json!({"device":arch.id,"agent":"claude","grant":allow(&arch,&mac,"claude")});
+    // Both are authorized. Prefer a confirmed window over an unknown one.
+    ok(
+        &mac.home,
+        &[
+            "quota",
+            "record",
+            "--pool",
+            "codex",
+            "--window",
+            "test",
+            "--state",
+            "allowed",
+            "--used-pct",
+            "25",
+        ],
+    );
+    let graph = json!({"id":"agents","mission":"lab","stages":[
+        {"id":"measure","targets":[{"device":"@local","grant":"ok"}],"expect":["data.txt"]},
+        {"id":"write","needs":["measure"],"analysis":{"question":"Was the job successful?"},"targets":[local,remote],"max_attempts":2},
+        {"id":"review","needs":["write"],"analysis":{"question":"Check the answer"},"targets":[remote]}
+    ]});
+    assert!(
+        !sd(
+            &mac.home,
+            &["pipeline", "start", "-"],
+            Some(&graph.to_string())
+        )
+        .status
+        .success()
+    );
+    let response = mcp(&mac, None, "start_pipeline", json!({"spec":graph}));
+    assert_eq!(response["result"]["isError"], true);
+    assert!(!root.join("codex.calls").exists());
+    input(&mac, &["pipeline", "start", "--allow-agents", "-"], &graph);
+    let result = finish(&mac, "agents");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    let steps = &result["stages"]["write"]["attempts"];
+    assert_eq!(steps[0]["receipt"]["status"], "exhausted");
+    assert_eq!(steps[1]["receipt"]["answer"]["summary"], "ok");
+    assert_eq!(
+        result["stages"]["review"]["attempts"][0]["receipt"]["answer"]["summary"],
+        "ok"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("codex.calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("claude.calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    let usage = json(&mac.home, &["quota", "show"]);
+    assert_eq!(usage["requests"]["attempts"], 3, "{usage}");
+    assert_eq!(usage["requests"]["unresolved"], 0);
+    assert_eq!(usage["usage"]["input"], 2400);
+    // Re-reading the same receipt must not charge the controller twice.
+    let request = steps[1]["id"].as_str().unwrap();
+    let receipt = json(
+        &mac.home,
+        &["agent", "result", "--from", &arch.id, "--id", request],
+    );
+    assert_eq!(receipt["outcome"]["output"]["summary"], "ok");
+    assert_eq!(
+        json(&mac.home, &["quota", "show"])["requests"],
+        usage["requests"]
+    );
+    assert_eq!(json(&mac.home, &["quota", "show"])["usage"], usage["usage"]);
+    assert_eq!(
+        json(&arch.home, &["quota", "show"])["requests"]["attempts"],
+        2
+    );
+    let text = fs::read_to_string(root.join("claude.prompt")).unwrap();
+    assert!(
+        text.contains("verified_files")
+            && text.contains("\"summary\":\"ok\"")
+            && !text.contains("private-data"),
+        "{text}"
+    );
+}
+
+#[test]
+fn restart_both_processes_without_migrating_an_accepted_task_to_a_newly_available_peer() {
+    let tmp = tempdir().unwrap();
+    let mut mac = Device::new(tmp.path(), "mac");
+    let mut arch = Device::new(tmp.path(), "arch");
+    mac.serve();
+    arch.join(&mac);
+    arch.serve();
+    ok(&mac.home, &strs(&mac.remote(&arch, &["ping"])));
+    program(&mac, &mac, "slow", &format!("sleep 3\n{SCRIPT}"));
+    let graph = json!({"id":"recover","mission":"lab","stages":[
+        {"id":"test","targets":[{"device":mac.id,"grant":"slow"},{"device":arch.id,"grant":"new"}],
+        "max_attempts":2,"expect":["data.txt"]}
+    ]});
+    let start = input(&mac, &["pipeline", "start", "-"], &graph);
+    let running = wait(&mac, "recover", |p| {
+        p["stages"]["test"]["attempts"][0]["state"] == "running"
+    });
+    let id = &running["stages"]["test"]["attempts"][0]["id"];
+    let job = start["job"].as_str().unwrap();
+    ok(&mac.home, &["job", "cancel", job]);
+    ok(&mac.home, &["job", "wait", job]);
+    mac.stop();
+    program(&arch, &mac, "new", SCRIPT);
+    let resumed = json(&mac.home, &["pipeline", "resume", "recover"]);
+    assert_ne!(resumed["job"], start["job"]);
+    let pinned = wait(&mac, "recover", |p| {
+        p["stages"]["test"]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("original worker")
+    });
+    assert_eq!(&pinned["stages"]["test"]["attempts"][0]["id"], id);
+    assert!(ok(&arch.home, &["job", "list"]).is_empty());
+    mac.serve();
+    let result = finish(&mac, "recover");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    let attempts = &result["stages"]["test"]["attempts"];
+    assert_eq!(attempts.as_array().unwrap().len(), 1);
+    assert_eq!(attempts[0]["id"], *id);
+    assert_eq!(
+        json(&mac.home, &["task", "list"])["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(ok(&arch.home, &["job", "list"]).is_empty());
+}
+
+#[test]
+fn offline_before_dispatch_uses_a_permitted_alternative_and_pinned_stages_wait() {
+    let tmp = tempdir().unwrap();
+    let mut mac = Device::new(tmp.path(), "mac");
+    let mut arch = Device::new(tmp.path(), "arch");
+    mac.serve();
+    arch.join(&mac);
+    arch.serve();
+    ok(&mac.home, &strs(&mac.remote(&arch, &["ping"])));
+    program(&mac, &mac, "local", SCRIPT);
+    program(&arch, &mac, "remote", SCRIPT);
+    mac.stop();
+    let local = json!({"device":mac.id,"grant":"local"});
+    let remote = json!({"device":arch.id,"grant":"remote"});
+    let graph = json!({"id":"choose","mission":"lab","stages":[
+        {"id":"movable","targets":[local,remote],"expect":["data.txt"]},
+        {"id":"pinned","targets":[local],"expect":["data.txt"]}]});
+    input(&mac, &["pipeline", "start", "-"], &graph);
+    let off = wait(&mac, "choose", |p| {
+        p["stages"]["movable"]["state"] == "succeeded"
+    });
+    assert_eq!(
+        off["stages"]["movable"]["attempts"][0]["target"]["device"],
+        arch.id
+    );
+    assert_eq!(off["stages"]["pinned"]["state"], "waiting");
+    assert_eq!(off["stages"]["pinned"]["attempts"], json!([]));
+    mac.serve();
+    let done = finish(&mac, "choose");
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(
+        done["stages"]["pinned"]["attempts"][0]["target"]["device"],
+        mac.id
+    );
+}
+
+#[test]
+fn cancellation_skips_future_stages_and_never_retries_the_interrupted_job() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "one");
+    d.serve();
+    program(&d, &d, "long", "sleep 15\n");
+    let target = json!({"device":"@local","grant":"long"});
+    let graph = json!({"id":"stop","mission":"lab","stages":[
+        {"id":"step","max_attempts":3,"targets":[target]},
+        {"id":"later","needs":["step"],"targets":[target]}]});
+    input(&d, &["pipeline", "start", "-"], &graph);
+    wait(&d, "stop", |p| {
+        p["stages"]["step"]["attempts"][0]["state"] == "running"
+    });
+    let result = mcp(&d, None, "cancel_pipeline", json!({"id":"stop"}));
+    assert_eq!(
+        result["result"]["structuredContent"]["cancel_requested"],
+        true
+    );
+    let end = finish(&d, "stop");
+    assert_eq!(end["state"], "cancelled", "{end}");
+    assert_eq!(
+        end["stages"]["step"]["attempts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(end["stages"]["later"]["attempts"], json!([]));
+}
+
+#[test]
+fn only_a_confirmed_failure_can_spend_an_explicit_retry_and_bad_resources_never_run() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "one");
+    d.serve();
+    program(&d, &d, "failure", "exit 17\n");
+    program(&d, &d, "ok", SCRIPT);
+    let primary = json!({"device":"@local","grant":"failure"});
+    let backup = json!({"device":"@local","grant":"ok"});
+    let graph = json!({"id":"retry","mission":"lab","stages":[
+        {"id":"step","max_attempts":2,"targets":[primary,backup],"expect":["data.txt"]},
+        {"id":"impossible","requires":{"min_cpus":4000000},"targets":[backup]}]});
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "retry");
+    assert_eq!(result["state"], "failed", "{result}");
+    assert_eq!(result["stages"]["impossible"]["attempts"], json!([]));
+    assert_eq!(result["stages"]["step"]["state"], "succeeded");
+    let attempts = &result["stages"]["step"]["attempts"];
+    assert_eq!(attempts[0]["receipt"]["exit_code"], 17);
+    assert_eq!(attempts[1]["receipt"]["grant"], "ok");
+}
+
+#[test]
+fn activity_groups_pipeline_attempts_and_keeps_unrelated_direct_tasks() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    program(&d, &d, "cpu", SCRIPT);
+    let task = "p-1234567890abcdef1234567890abcdef";
+    ok(
+        &d.home,
+        &[
+            "task",
+            "start",
+            "--mission",
+            "lab",
+            "--id",
+            task,
+            "--grant",
+            "cpu",
+        ],
+    );
+    let graph = json!({"id":"batch","mission":"lab","stages":[
+        {"id":"first","targets":[{"device":"@local","grant":"cpu"}]}
+    ]});
+    input(&d, &["pipeline", "start", "-"], &graph);
+    assert_eq!(finish(&d, "batch")["state"], "succeeded");
+    let feed = json(&d.home, &["activity", "--mission", "lab"]);
+    let items = feed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{feed}");
+    assert!(items.iter().any(|i| i["kind"] == "task" && i["id"] == task));
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "pipeline" && i["tasks"][0]["stage"] == "first")
+    );
+    assert!(
+        json(&d.home, &["activity", "--mission", "other"])["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn simultaneous_siblings_do_not_reserve_the_same_last_attempt() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    program(&d, &d, "one", SCRIPT);
+    program(&d, &d, "spare", SCRIPT);
+    let target = json!({"device":"@local","grant":"one"});
+    let graph = json!({"id":"siblings","mission":"lab","parallelism":4,"stages":[
+        {"id":"d","targets":[target,{"device":"@local","grant":"spare"}],"expect":["data.txt"]},
+        {"id":"a","targets":[target]},
+        {"id":"b","targets":[target]},
+        {"id":"c","targets":[target]}
+    ]});
+    let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(preview["stages"]["d"]["preferred"]["grant"], "spare");
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "siblings");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert_eq!(
+        result["stages"]["d"]["attempts"][0]["target"]["grant"],
+        "spare"
+    );
+    assert_eq!(result["stages"]["d"]["candidates"][0]["eligible"], false);
+}

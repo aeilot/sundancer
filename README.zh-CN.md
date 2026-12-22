@@ -14,7 +14,9 @@
   <a href="README.md">English</a>
 </p>
 
-在 Mac 上让 Agent 把一项检查交给 Linux 工作站，然后关掉对话窗口。任务会留在执行端继续运行。下次打开会话，可以找回任务、查看退出码并取回结果。Sundancer 会用执行端记录的 SHA-256 摘要校验收到的文件。
+告诉一个 Agent，在 Mac 和 Linux 工作站上分别运行一次已授权的检查。Sundancer 负责分派任务、按执行端记录的 SHA-256 摘要校验文件。关闭终端后，仍能找回每份结果。
+
+**[1.4 新功能](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)** · 用 `/chat bench` 打开[一个 Mission 的主对话](docs/pipelines.zh-CN.md)，在同一段对话里说出跨设备目标、审阅计划、查看分支结果和追问。也可以直接运行[三阶段示例](examples/pipeline.json)，全程不调用模型。
 
 Sundancer 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
 
@@ -35,18 +37,18 @@ Sundancer 通过模型上下文协议（MCP）接入你正在使用的 Agent。�
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.3.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.4.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
 
-**v1.3 新增** · 输入 [`/setup`](docs/tui.md#设置本机-agent) 检查本机 Codex 和 Claude Code 的安装与登录状态。安装和登录分开确认，完成后可以选择默认 Agent。启动时只查找可执行文件。
+输入 [`/setup`](docs/tui.md#设置本机-agent) 检查本机 Codex 和 Claude Code 的安装与登录状态。安装和登录分开确认，完成后可以选择默认 Agent。启动时只查找可执行文件。
 
 ### 在一台机器上试用两个 Worker
 
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.3.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.4.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -54,6 +56,8 @@ python3 -B examples/agent.py "$(command -v sundancer)"
 示例在本机回环网络上配对两个临时 Worker，读取共享脚本，让两端分别运行一次 [Shell 语法检查](examples/check.sh)。它会关闭第一个 MCP 会话，换用只读会话取回结果。最后应看到 **`2 verified results, 0 model calls.`** 两个 Worker 都使用宿主机的操作系统，原有工作空间不受影响。
 
 ## 接入自己的 Agent
+
+Sundancer 内置了 [Codex 和 Claude Code 共用的 Skill 与 MCP 接入功能](docs/mcp.zh-CN.md#接入-codex-和-claude-code)。Skill 自带 CPU 和 GPU 基准测试。运行 `sundancer setup codex` 或 `sundancer setup claude` 预览用户级配置，核对后加上 `--apply` 安装。也可以在终端的 `/setup` 中选中已安装的 Agent，按 **I** 预览全部工具或按 **O** 预览只读模式，确认后按 **Y**。
 
 要让自己的 Agent 使用这项检查，先阅读 [check.sh](examples/check.sh) 和 [squares.sh](examples/squares.sh)。在仓库根目录固定这两个文件，再打开终端界面。
 
@@ -70,7 +74,7 @@ sundancer
 /mcp
 ```
 
-按 `/mcp` 显示的程序路径和工作空间[配置可信的 stdio 客户端](docs/mcp.zh-CN.md#连接客户端)。参数 `mcp` 开放全部工具，`mcp --read-only` 仅用于查询和读取。可以在客户端试试这条请求。
+新开会话，在 Codex 里输入 `$sundancer`，在 Claude Code 里输入 `/sundancer`。也可以按 `/mcp` 显示的程序路径和工作空间[手动配置客户端](docs/mcp.zh-CN.md#连接客户端)。以下请求需要开启全部工具。
 
 > 查看 @local 上我能运行的程序。使用 ci 下的 syntax 授权，启动名为 smoke 的任务。结束后读取 check.txt，告诉我退出码和检查结果。
 
@@ -81,9 +85,15 @@ sundancer
 
 ## 加入第二台设备
 
-在局域网或已有的 Tailscale 网络中[配对设备](docs/tui.md#首次连接设备)。控制端输入 `/pair`，按 **C** 复制邀请。另一端粘贴邀请，核对拥有者 ID 后加入。控制端按 **R** 查看请求，核对另一端的完整设备 ID 后再批准。
+两端都打开 [`/pair`](docs/tui.md#首次连接设备)。在 Linux 上选择 Mac，按 **Enter**，核对双方完整 ID 后按 **Y**。在 Mac 上按 **R** 审阅，按 **Y** 批准。也可以在 Mac 上按 **C** 复制私密邀请，适用于 1.3 或组播不可用的网络。
 
-用 `/name @PREFIX arch` 给工作站起名。输入 `/doctor @arch` 和 `/grants` 查看连接和可用程序。在工作站上可以分别[授权程序和分享文件](docs/mcp.zh-CN.md#使用第二台设备)。控制端用 `/tasks @arch` 查看自己提交的单任务。
+配对完成后按 **Enter** 检查工作站，按 **N** 命名为 `arch`。以后用 `/device @arch` 查看硬件、负载、授权和最近任务。升级后若后台仍在运行旧版本，请在对应设备上用 `sundancer restart` [重启工作节点](docs/tui.md#重启工作节点)。在工作站上可以分别[授权程序和分享文件](docs/mcp.zh-CN.md#使用第二台设备)。控制端用 `/tasks @arch` 查看自己提交的单任务。
+
+## 在同一段对话里分派任务
+
+用 `/request @arch` 提交脚本和单次运行申请。对方在 `/review` 审阅并批准后，你再在控制端核对计划、确认执行。完成授权后，可以试试[双机演练](docs/pipelines.zh-CN.md#只和一个-agent-对话)。每份计划会列出设备、预算和依赖。用 `/activity` 查看计划、单任务和矩阵，用 `/pipeline ID` 查看各分支。也可以[单独授权分析 Agent](docs/pipelines.zh-CN.md#交给另一台设备上的-agent-分析)读取已核验的测量结果。模型回答不能创建授权。
+
+重新打开终端会回到上次的项目对话。用 `/alerts` 查看各项目待审批的申请和结果，`/results` 预览已校验的文件，`/language zh` 切换到简体中文。详见[终端操作指南](docs/tui.md)。
 
 ## 批量实验与按需推理
 
@@ -95,7 +105,7 @@ sundancer
 
 调度、等待和结果校验都不会调用模型。MCP 客户端自行管理它的模型用量。你还可以让 [Pilot](docs/pilot.md) 在确认后调用已安装的 Codex 或 Claude Code CLI 起草脚本、规划实验或分析结果。
 
-[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/runs` 找回对话，用 `/theme` 选择[深色](docs/chat.png)、[浅色](docs/chat-light.png)或单色。
+[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/chats` 切换主对话，`/runs` 找回实验记录。输入 `/theme` 预览 [13 套终端主题](docs/tui.md#主题与可读性)，按 **Enter** 临时应用，按 **S** 保存默认主题。
 
 ## 项目资源
 

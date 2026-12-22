@@ -1,6 +1,7 @@
 //! A paired device may ask for a review. It cannot pick the interpreter,
 //! install an executable, approve the request, or cause a model call.
 //! The sender's delivery and the recipient's decision survive terminal exits.
+mod hardware;
 use crate::{
     ArgRule, Grant, GrantPreview, Ledger, NewGrant, Options, Program, Refusal,
     client::Worker,
@@ -30,6 +31,15 @@ fn executable(path: &Path) -> bool {
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+pub(crate) fn installed(program: &Path) -> bool {
+    if program.is_absolute() {
+        return executable(program);
+    }
+    program.components().count() == 1
+        && env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .any(|dir| executable(&dir.join(program)))
+}
+
 /// Keep interpreter selection local. In particular, preserve a venv symlink.
 fn interpreter(language: &str) -> Option<PathBuf> {
     match language {
@@ -54,7 +64,9 @@ pub fn capabilities(dev: &Device, options: &Options) -> Value {
     json!({
         "endpoint":dev.id().to_string(), "backend":"native","sandbox":false,
         "slots":options.slots, "offline_queue":true, "script_review":true, "task_list":true,
+        "nearby_pairing":true, "single_script":true,
         "version":env!("CARGO_PKG_VERSION"), "os":env::consts::OS, "arch":env::consts::ARCH,
+        "resources":hardware::sample(dev),
         "parallelism":std::thread::available_parallelism().ok().map(usize::from),
         "accelerator_hint":accelerator, "sh":interpreter("sh").is_some(),
         "python":interpreter("python").is_some(), "sampled_ms":now_ms()
@@ -110,8 +122,9 @@ impl Recipe {
         );
         ensure!((1..=1000).contains(&self.repeats), "use 1 to 1000 repeats");
         ensure!(
-            (1..=32).contains(&self.params.len()),
-            "specify 1 to 32 parameters"
+            self.params.len() <= 32
+                && (!self.params.is_empty() || (self.repeats == 1 && self.retest.is_none())),
+            "specify up to 32 parameters, or none for a single run"
         );
         let mut names = HashSet::new();
         let mut count = self.repeats as usize;
@@ -416,6 +429,9 @@ pub fn decline(dev: &Device, id: &str) -> Result<()> {
 pub struct Delivery {
     pub offer: Offer,
     pub targets: Vec<(String, u64)>,
+    /// Local presentation preference. Never part of a network offer.
+    #[serde(default)]
+    pub mission_chat: bool,
 }
 
 pub struct Dispatch {
@@ -491,7 +507,11 @@ impl Dispatch {
             "choose an interpreter or pool only for a local target"
         );
         Ok(Self {
-            delivery: Delivery { offer, targets },
+            delivery: Delivery {
+                offer,
+                targets,
+                mission_chat: false,
+            },
             local,
         })
     }

@@ -4,6 +4,20 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.4.0](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)
+
+See the [upgrade guide for 1.3](docs/distribution.md#upgrade-from-13) and [one conversation across your devices](docs/pipelines.md).
+
+- Keep one [master conversation](docs/pipelines.md) per mission with reviewed, recoverable plans, live branch progress, verified measurements and optional analyst handoffs. Switch conversations and find pending plans with `/chats` or `sundancer chat list`. Remote usage is recorded once per controller receipt.
+- Resume the selected mission on startup. Open `/alerts` for recent completions, failures and pending approvals. Local agent requests show elapsed time and draft text when the client emits it. Choose English, Simplified Chinese or automatic locale detection with `/language`.
+- Inspect and name devices in `/device`, request one script run with `/request` and review the plan separately after approval. Use `sundancer node status` and `sundancer restart` or `/restart` to manage the local background worker.
+- Inspect CSV, TSV, JSON and text with `/results`, save verified files without overwriting existing copies and inspect local logs with `/logs`.
+- Preview 13 terminal themes with `/theme`, including a high-contrast Midnight palette. Apply one for a session or save it per workspace. Colored themes support truecolor and xterm 256 colors.
+- Open `/pair` on both devices to find nearby peers and confirm both identities. Discovery filters local interfaces and merges incoming requests with the corresponding peer. Older workers use the invitation path. The centered invitation dialog hides the code until you press **V**. Check worker resources and connection or grant changes in the terminal.
+- Schedule granted tasks and scoped agent calls with `sundancer pipeline`. Inspect placement, recover by attempt ID, cancel future work and export verified files. Browse recent work with `/activity` or `sundancer activity`.
+- Preview, install, inspect and remove a bundled Skill and MCP registration for Codex or Claude Code. Includes CPU and GPU examples. The [MCP catalog](docs/mcp.md#tool-reference) now includes seven activity and pipeline tools. Analysis calls require an explicit opt-in and worker grants.
+- New local conversation and pipeline stores are separate from matrix history. Nearby pairing uses optional tables and additional pairing messages. Use matching versions on the controller and workers.
+
 ## [1.3.0](https://github.com/aeilot/sundancer/releases/tag/v1.3.0)
 
 - The welcome screen shows whether Sundancer found Codex and Claude Code on the local machine. Startup checks executable paths without running the tools.

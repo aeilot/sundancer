@@ -15,6 +15,12 @@ Sundancer 是面向自有设备的 Distributed Agent Harness。六个 crate 共�
 | [Strata](../crates/strata/README.md) | 内容寻址、输入快照、数据绑定与物化 | [文件视图](../crates/strata/src/lib.rs) |
 | [Pilot](../crates/pilot/README.md) | Codex 和 Claude Code 的结构化调用、额度窗口与用量 | [额度账本](../crates/pilot/src/quota.rs) |
 
+## 一段对话如何管理多台设备
+
+[主对话](../crates/runtime/src/conversation/mod.rs)把问题、回答和待确认的计划按 Mission 保存在控制端。主 Agent 从当前授权中选择编号并提出依赖关系。Runtime 校验参数、脚本摘要与输出名，用户确认后才会启动[多阶段控制器](../crates/runtime/src/pipeline/drive.rs)。控制器可以独立于终端运行。每次派发前保存设备和尝试 ID，遇到回执不明时只跟原设备核对。
+
+[任务历史](../crates/runtime/src/activity.rs)汇总多阶段计划、矩阵和仍可查询的单任务。主对话将已核验的结果和分析回答显示在原问题下。下游 Agent 只收到审阅过的问题以及直接前置阶段的摘要。授权、调用计费和数据范围见[多设备对话](pipelines.zh-CN.md)。
+
 ## 依赖方向
 
 箭头从调用方指向它依赖的 crate。下图只表示编译依赖，网络连接和进程关系见[一次运行的过程](concepts.md)。

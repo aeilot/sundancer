@@ -1,19 +1,35 @@
 ↓ or Enter on an empty line   Choose an action
 Tab   Toggle Mission Control   ·   Shift+Tab   Change message mode for this run
-/theme   Choose dark, light or monochrome for this session
-/setup   Check local Codex and Claude Code   ·   Review installation or sign-in
+/language   Choose English, 简体中文 or Auto   ·   /language en | zh | auto
+/theme   ↑↓ Preview   ·   Enter Use this session   ·   S Save default   ·   Esc Cancel
+/theme NAME   Apply now   ·   /theme save [NAME]   Save for this workspace   ·   /theme reset
+/setup   Check Codex and Claude Code   ·   Enter to install, sign in or select
+I   Install Skill and MCP   ·   O Read-only   ·   U Remove a managed installation
 /agents   Choose a master agent   ·   S opens local setup
 PgUp/PgDn   Read older or newer messages   ·   Home/End   Jump when the line is empty
 /runs   ↑↓ Choose   ·   Enter Open   ·   H Read history without switching
 /history   Read full local answers and notes   ·   /usage   See reported tokens and quotas
 
-/node   Start the worker on this device
+/chat MISSION   Talk to one master across devices. /chat off returns to runs.
+/alerts   Open finished tasks and pending approvals from all missions
+/chats   Switch conversations and see how many plans await review
+/plan [ID]   Review a proposed plan   ·   /dismiss [ID]   Decline it
+/request [@name]   Prepare one script for review, then approve the exact plan in chat
+/device [@name]   Check a worker, N rename, G grants, T tasks, R refresh
+/node   Start the worker on this device   ·   /restart   Review a local restart
 /mcp   Connect your agent   ·   /grants   Inspect approved programs
 /task @arch MISSION GRANT ID [ARG ...]   Review one direct task
 /tasks @arch   List recent tasks   ·   /tasks @arch MISSION ID   Check progress and outputs
+/results [ID]   Preview verified files   ·   /results task   ·   /results run ID
+/logs JOB [--stderr]   Read the local log tail   ·   /jobs   Find a job ID
+/activity [MISSION]   Browse pipelines, matrices and direct tasks
+/pipeline start FILE   Review a JSON graph, placements and budgets before starting
+/pipeline ID   Follow stages   ·   /pipeline read ID STAGE FILE   Verify a collected result
+/pipeline resume ID   Recover   ·   /pipeline cancel ID   Review cancellation
 /cancel @arch MISSION ID   Review a request to stop one direct task
 /start   Try the built-in CPU experiment   ·   /doctor   Check devices
-/pair   C copies the invitation. R reviews a request. Invitations expire in 5 minutes.
+/pair   Open on both devices. Choose the owner, press Enter then Y. Owner reviews with R.
+        C copies a private invitation. M opens manual pairing. V reveals the invitation. Pairing expires in 5 minutes.
 /join   Paste an invitation. Esc stops waiting for approval.
 /fleet   ↑↓ select a request. Enter reviews the full ID. Y approves and N rejects.
 Check the full ID on the other device. /approve PREFIX and /reject PREFIX also work.

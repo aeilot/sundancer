@@ -183,7 +183,11 @@ impl Spec {
             "run id: 1 to 24 letters, digits, - or _"
         );
         ensure!(valid_id(&self.mission), "invalid mission id");
-        ensure!(!self.params.is_empty(), "add at least one --param");
+        // An argument-free program has one empty tuple, never an implicit sweep.
+        ensure!(
+            !self.params.is_empty() || (self.repeats == 1 && self.retest.is_none()),
+            "repeated samples require parameters"
+        );
         ensure!(
             (1..=1000).contains(&self.repeats),
             "repeats must be 1 to 1000"
