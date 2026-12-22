@@ -363,6 +363,26 @@ enum Access {
     Shutdown,
 }
 
+// Bursts of short admissions and completions often hold a write lock
+// for less than a millisecond. Back off on longer transactions.
+fn lock_delay(prior: i32) -> Option<Duration> {
+    Some(match prior {
+        0..8 => Duration::from_micros(250),
+        8..16 => Duration::from_millis(1),
+        16..25 => Duration::from_millis(10),
+        25..74 => Duration::from_millis(100),
+        _ => return None,
+    })
+}
+
+fn retry_writer(prior: i32) -> bool {
+    let Some(delay) = lock_delay(prior) else {
+        return false;
+    };
+    std::thread::sleep(delay);
+    true
+}
+
 impl Ledger {
     /// Check a managed worker under its current schema. Only its replacement
     /// may migrate the database, after taking the listener lease.
@@ -446,7 +466,7 @@ impl Ledger {
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_handler(Some(retry_writer))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // These queries have identical columns in 1.3 through 1.6. An
@@ -1160,6 +1180,14 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_retries_sleep_for_up_to_five_seconds_in_total() {
+        let delays: Vec<_> = (0..=100).map_while(lock_delay).collect();
+        assert!(delays.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(delays.iter().sum::<Duration>(), Duration::from_secs(5));
+        assert!(!retry_writer(delays.len() as i32));
+    }
 
     #[test]
     fn argument_rules_are_exact() -> Result<()> {

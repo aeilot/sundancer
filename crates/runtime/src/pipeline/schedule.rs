@@ -235,8 +235,19 @@ pub(super) async fn observe<'a>(
                 capabilities,
                 grants: BTreeMap::new(),
             };
-            for key in grants {
-                let mut value = lookup(worker, mission, &key.0, key.1.as_deref()).await;
+            // A pipeline can have many distinct programs on one worker.
+            // Limit concurrent descriptions and keep quota queries serial.
+            let width = if grants.iter().any(|(_, agent)| agent.is_some()) {
+                1
+            } else {
+                4
+            };
+            let mut descriptions = stream::iter(grants.into_iter().map(|key| async move {
+                let value = lookup(worker, mission, &key.0, key.1.as_deref()).await;
+                (key, value)
+            }))
+            .buffered(width);
+            while let Some((key, mut value)) = descriptions.next().await {
                 // Merge fresh counters before ranking any device. An exhausted
                 // subscription on one peer must affect all peers sharing it.
                 if let (Some(agent), Lookup::Analyst(offer)) = (&key.1, &value)
@@ -250,6 +261,7 @@ pub(super) async fn observe<'a>(
                 }
                 node.grants.insert(key, value);
             }
+            drop(descriptions);
             h.release();
             Ok::<_, anyhow::Error>(node)
         };

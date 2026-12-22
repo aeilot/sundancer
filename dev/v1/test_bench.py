@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bench import (PRICES, SCHEMA, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix,
+from bench import (PRICES, SCHEMA, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix, ideal_shared,
                    read_prices, relative, roi_interval, summarize, totals)
 from bench_replay import replay
 
@@ -67,6 +67,113 @@ class Replay(unittest.TestCase):
         result = replay(self.report, max_ms=1500, max_cost_ratio=0.1)
         self.assertNotIn("roi", result)
         self.assertNotIn("blocks", result)
+        self.assertNotIn("matched_blocks", replay(self.report, matched_blocks=True))
+
+    def test_matched_blocks_keep_unequal_lengths_and_reprice_observations(self):
+        # The second block is faster but costlier. Only drawing it twice
+        # makes the cost median exceed the reference.
+        self.report["samples"]["system"][-1] = sample(wall_ms=500, worker_ms=1500)
+        self.assertNotIn("matched_blocks", replay(self.report))
+        result = replay(self.report, matched_blocks=True)["matched_blocks"]
+        self.assertTrue(result["exhaustive"])
+        self.assertEqual((result["draws"], result["strict_passes"]), (4, 3))
+        low, high = result["roi_interval_95"]
+        self.assertAlmostEqual(low, 100 * math.sqrt(2 / 1.5))
+        self.assertAlmostEqual(high, 400)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prices.json"
+            path.write_text('{"attempt": 1}')
+            revised = replay(self.report, path, matched_blocks=True)["matched_blocks"]
+        self.assertAlmostEqual(revised["cases"]["system"][1], 100 * math.sqrt(4 * 4 / 2.5))
+
+    def test_matched_resampling_keeps_correlated_changes_together(self):
+        for old, arm in enumerate((self.report, self.report["reference"])):
+            arm["blocks"] = [dict(first=i % 2 != old, n=1, warmup={"system": sample()}) for i in range(6)]
+            arm["samples"]["system"] = [sample(wall_ms=t * (1 + old), worker_ms=t)
+                                          for t in (50, 50, 500, 500, 5000, 5000)]
+        result = replay(self.report, matched_blocks=True)["matched_blocks"]
+        self.assertFalse(result["exhaustive"])
+        self.assertEqual((result["draws"], result["strict_passes"]), (5000, 5000))
+        for value in result["roi_interval_95"]:
+            self.assertAlmostEqual(value, 100 * math.sqrt(2))
+        for side in (self.report, self.report["reference"]):
+            side["blocks"] = side["blocks"][:1]
+            side["samples"]["system"] = side["samples"]["system"][:1]
+        with self.assertRaisesRegex(ValueError, "at least two blocks"):
+            replay(self.report, matched_blocks=True)
+
+    def test_shared_trials_require_equal_scheduling_prices_and_full_calibration(self):
+        self.assertNotIn("shared", SUITES["all"])
+        row = sample(verified=4, attempts=4, calibration=6, calibration_ms=2000, calibration_worker_ms=1561,
+                     limited=1, regular=3, slow=0, limited_ms=200, regular_ms=200, slow_ms=380)
+        for arm in (self.report, self.report["reference"]):
+            arm.update(roi_attempt_ms=0, samples={"shared": [row] * 3})
+            for block in arm["blocks"]:
+                block.update(warmup={"shared": row})
+        self.assertEqual(replay(self.report)["verified_per_arm"], 12)
+        for change in (dict(calibration=4), dict(limited=2, regular=2), dict(regular=2), dict(regular=2.5, slow=0.5),
+                       dict(limited_ms=0), dict(attempts=6), dict(calibration_ms=0), dict(calibration_worker_ms=1564)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize("shared", [dict(row, **change)], PRICES)
+        self.report["reference"]["roi_attempt_ms"] = 10
+        with self.assertRaises(ValueError):
+            replay(self.report)
+
+    def test_shared_bounds_and_cold_cost_follow_the_prices(self):
+        self.assertEqual(ideal_shared("dispatch", PRICES), (400, 324))
+        self.assertEqual(ideal_shared("shared", PRICES), (580, 504))
+        # A large fixed price makes the faster split preferable.
+        high = dict(PRICES, attempt=2)
+        self.assertAlmostEqual(ideal_shared("shared", high)[1], 580 * 8.98)
+        row = sample(verified=4, attempts=4, calibration=6, limited=1, regular=3, slow=0,
+                     limited_ms=200, regular_ms=200, slow_ms=380)
+        rows = [dict(row, wall_ms=t, worker_ms=t, calibration_ms=c, calibration_worker_ms=w)
+                for t, c, w in [(800, 2100, 1563), (810, 2300, 1560), (820, 2000, 1561)]]
+        result = summarize("shared", rows, PRICES)
+        self.assertEqual(result["with_calibration"], dict(attempts=10, cost=2.47, wall_ms=2900))
+        self.assertEqual(result["ideal_throughput_fraction"], 580 / 810)
+        self.assertAlmostEqual(result["ideal_roi_fraction"], math.sqrt(504 / (810 * .85)))
+
+    def test_dispatch_checks_the_fixed_split_and_first_target(self):
+        self.assertNotIn("dispatch", SUITES["all"])
+        row = sample(verified=3, attempts=3, calibration=6, calibration_ms=2000, calibration_worker_ms=1562,
+                     limited=1, regular=1, slow=1, limited_ms=200, regular_ms=200, slow_ms=380,
+                     first_regular=0, first_slow=1, initial_slow=1)
+        self.assertEqual(summarize("dispatch", [row], PRICES)["verified_per_s"], 3)
+        for change in (dict(regular=2, slow=0), dict(first_slow=2), dict(first_regular=1),
+                       dict(limited=0, slow=2), dict(initial_slow=0), dict(initial_slow=2)):
+            with self.assertRaises(ValueError):
+                summarize("dispatch", [dict(row, **change)], PRICES)
+
+    def test_two_long_jobs_can_share_a_device_in_the_first_wave(self):
+        self.assertNotIn("multi-slot", SUITES["all"])
+        self.assertEqual(ideal_shared("multi-slot", PRICES), (400, 496))
+        row = sample(verified=4, attempts=4, worker_ms=1200, wall_ms=400, calibration=6, calibration_ms=2000,
+                     calibration_worker_ms=1602, short_a=1, short_b=1, long=2, short_a_ms=200, short_b_ms=200,
+                     long_ms=400, initial_long=2)
+        result = summarize("multi-slot", [row], PRICES)
+        self.assertEqual(result["ideal_roi_fraction"], 1)
+        self.assertEqual(result["with_calibration"]["attempts"], 10)
+        summarize("multi-slot", [dict(row, initial_long=1)], PRICES)
+        for change in (dict(long=3, short_b=0), dict(initial_long=0), dict(initial_long=3),
+                       dict(initial_long=True), dict(calibration=4)):
+            with self.assertRaises(ValueError):
+                summarize("multi-slot", [dict(row, **change)], PRICES)
+
+    def test_three_slots_can_interleave_short_jobs_with_three_long_ones(self):
+        self.assertNotIn("three-slots", SUITES["all"])
+        duration, product = ideal_shared("three-slots", PRICES)
+        self.assertEqual(duration, 700)
+        self.assertAlmostEqual(product, 700 * 1.97)
+        row = sample(verified=7, attempts=7, calibration=8, calibration_ms=4100, calibration_worker_ms=3204,
+                     long_a=1, long_b=1, long_c=1, short=4, long_a_ms=500, long_b_ms=500, long_c_ms=500,
+                     short_ms=100, initial_short=1)
+        score = summarize("three-slots", [row], PRICES)
+        self.assertEqual(score["with_calibration"]["attempts"], 15)
+        for change in (dict(calibration=6), dict(long_b=2, short=3), dict(initial_short=2),
+                       dict(short=5, long_a=0), dict(short_ms=0), dict(calibration_worker_ms=3205)):
+            with self.assertRaises(ValueError):
+                summarize("three-slots", [dict(row, **change)], PRICES)
 
     def test_rejects_incomplete_or_incompatible_trials(self):
         ref = self.report["reference"]

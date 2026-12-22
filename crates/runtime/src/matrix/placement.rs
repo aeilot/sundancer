@@ -2,6 +2,11 @@
 //! move an accepted task nor assume the worker will admit a predicted slot.
 use super::*;
 
+mod multi;
+mod parallel;
+mod refine;
+mod slots;
+
 struct Lane {
     active: usize,
     remaining: usize,
@@ -23,24 +28,182 @@ impl Online {
     }
 }
 
-/// For equal jobs a worker can finish floor(time / service) waves. Find
-/// the minimum feasible finish time, then fill the cheapest slots available
-/// by that time. The returned limits include already pinned work.
-fn split_capped(
+#[derive(Default)]
+pub(super) struct Allocation {
+    pub(super) limits: Vec<usize>,
+    order: Order,
+}
+
+#[derive(Default)]
+enum Order {
+    #[default]
+    Balanced,
+    Pair(Vec<slots::Starts>),
+    Sequence(Vec<Vec<usize>>),
+    Longest(Vec<u64>),
+    Waves(usize, Vec<u64>),
+}
+
+impl Allocation {
+    // Rank only eligible workers. Do not wait for projected start times.
+    pub(super) fn rank(&self, worker: usize, assigned: usize) -> (u128, u128) {
+        let Some(&limit) = self.limits.get(worker).filter(|&&n| n > assigned) else {
+            return (0, 0);
+        };
+        let n = (limit - assigned) as u128;
+        match &self.order {
+            Order::Balanced => (0, 0),
+            // Break simultaneous starts by greatest remaining work.
+            Order::Pair(times) => {
+                let start = times[worker];
+                (start.at(assigned), u128::MAX - n * start.service)
+            }
+            Order::Sequence(positions) => {
+                let rank = positions[worker]
+                    .get(assigned)
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                (rank as u128, 0)
+            }
+            // The next free slot on a parallel worker can launch
+            // ceil(remaining / width) of that worker's tasks.
+            Order::Waves(width, service) => {
+                let p = u128::from(service[worker]);
+                (
+                    u128::MAX - n.div_ceil(*width as u128) * p,
+                    u128::MAX - n * p,
+                )
+            }
+            // Keep the busiest worker moving. Prefer shorter jobs on ties.
+            Order::Longest(service) => {
+                let duration = u128::from(service[worker]);
+                (u128::MAX - n * duration, duration)
+            }
+        }
+    }
+}
+
+/// After the first feasible horizon, a newly used worker wave fills
+/// its device until the deadline. The cheapest assignment by time b
+/// also fits from its last worker finish through b. Earlier assignments
+/// cost at least as much. This lets us prune intervals of deadlines.
+fn later_deadline(
+    start: u128,
+    minimum_cost: u128,
+    incumbent: (u128, u128),
+    capacity: Option<(u128, u128)>,
+    price_by: impl Fn(u128) -> (u128, u128),
+) -> Option<u128> {
+    // With parallel workers a device deadline need not leave enough
+    // global slots. Work equals the total charge minus fixed fees.
+    // Prefer the earliest device deadline when several have the same
+    // aggregate finish and price, as in sequential enumeration.
+    let key = |deadline: u128, cost: u128| {
+        let time = capacity.map_or(deadline, |(fee, slots)| {
+            deadline.max((cost - fee).div_ceil(slots))
+        });
+        ((time * cost, time), deadline)
+    };
+    let mut best = (incumbent, 0);
+    let mut ranges = vec![(start, incumbent.0 / minimum_cost)];
+    let mut winner = None;
+    while let Some((a, b)) = ranges.pop() {
+        if key(a, minimum_cost) >= best {
+            continue;
+        }
+        let (cost, last) = price_by(b);
+        debug_assert!(start <= last && last <= b);
+        if key(a, cost) >= best {
+            continue;
+        }
+        let candidate = key(last, cost);
+        if candidate < best {
+            winner = Some(last);
+            best = candidate;
+        }
+        if last > a {
+            let mid = a + (last - a) / 2;
+            ranges.push((mid, last - 1));
+            if mid > a {
+                ranges.push((a, mid - 1));
+            }
+        }
+    }
+    winner
+}
+
+fn allocate(
     lanes: &[Lane],
     slots: usize,
     pending: usize,
     attempt_ms: Option<u32>,
     concurrency: usize,
-) -> Vec<usize> {
+    fresh: bool,
+) -> Allocation {
+    let mut plan = search(lanes, slots, pending, attempt_ms, concurrency, fresh);
+    if fresh
+        && slots > 1
+        && concurrency < slots * lanes.len()
+        && pending > concurrency
+        && !plan.limits.is_empty()
+        && let Some(fee) = attempt_ms
+        && lanes
+            .iter()
+            .all(|l| l.active == 0 && l.service <= u32::MAX.into())
+    {
+        parallel::improve(lanes, slots, concurrency, pending, fee, &mut plan);
+    }
+    plan
+}
+
+/// A worker can finish floor(time / service) waves. Start at the first
+/// plausible deadline, filling the cheapest slots available by that time.
+/// The returned limits include already pinned work.
+fn search(
+    lanes: &[Lane],
+    slots: usize,
+    pending: usize,
+    attempt_ms: Option<u32>,
+    concurrency: usize,
+    fresh: bool,
+) -> Allocation {
     if pending == 0 || lanes.iter().map(|l| l.remaining).sum::<usize>() < pending {
-        return vec![];
+        return Allocation::default();
     }
     let finish = |l: &Lane, n: usize| n.div_ceil(slots) as u128 * u128::from(l.service);
     let available = |l: &Lane, time: u128| {
         let done = time / u128::from(l.service) * slots as u128;
         done.saturating_sub(l.active as u128)
             .min(l.remaining as u128) as usize
+    };
+    let mut order: Vec<_> = (0..lanes.len()).collect();
+    order.sort_by_key(|&i| (lanes[i].service, lanes[i].active));
+    // A wall time beyond u32 ms is outside the useful range for recent
+    // history. Don't multiply arbitrary peer-supplied u64 values together.
+    let price = attempt_ms.filter(|_| lanes.iter().all(|l| l.service <= u32::MAX.into()));
+    // On a fresh run of single-slot workers, skip deadlines at which
+    // even the cheapest assignment exceeds total slot capacity.
+    let limited = slots == 1
+        && concurrency >= 2
+        && lanes.len() > concurrency
+        && price.is_some()
+        && lanes.iter().all(|l| l.active == 0);
+    let fits = |t: u128| {
+        if !limited {
+            return lanes.iter().map(|l| available(l, t)).sum::<usize>() >= pending;
+        }
+        let mut left = pending;
+        let mut work = 0;
+        for &i in &order {
+            let lane = &lanes[i];
+            let n = available(lane, t).min(left);
+            work += n as u128 * u128::from(lane.service);
+            left -= n;
+            if left == 0 || work > concurrency as u128 * t {
+                break;
+            }
+        }
+        left == 0 && work <= concurrency as u128 * t
     };
     // Durations originate in worker receipts. Use wide products even for
     // a maliciously large value. A matrix has at most 100,000 tasks.
@@ -52,14 +215,12 @@ fn split_capped(
         .unwrap();
     while low < high {
         let mid = (low + high) / 2;
-        if lanes.iter().map(|l| available(l, mid)).sum::<usize>() >= pending {
+        if fits(mid) {
             high = mid;
         } else {
             low = mid + 1;
         }
     }
-    let mut order: Vec<_> = (0..lanes.len()).collect();
-    order.sort_by_key(|&i| (lanes[i].service, lanes[i].active));
     // Per-device slots may share a tighter controller limit. Even the
     // fastest worker needs this many waves. Also charge the aggregate
     // work bound below when comparing different mixes of devices.
@@ -73,9 +234,6 @@ fn split_capped(
             .unwrap();
         low = low.max(tasks.div_ceil(concurrency) as u128 * u128::from(fastest.service));
     }
-    // A wall time beyond u32 ms is outside the useful range for recent
-    // history. Don't multiply arbitrary peer-supplied u64 values together.
-    let price = attempt_ms.filter(|_| lanes.iter().all(|l| l.service <= u32::MAX.into()));
     let unit = |l: &Lane| u128::from(l.service) + u128::from(price.unwrap_or_default());
     // Relax time completely. Even a later horizon cannot beat this cost
     // while respecting existing assignments and the remaining grants.
@@ -91,8 +249,29 @@ fn split_capped(
         floor
     });
     let mut limits = vec![0; lanes.len()];
-    let mut best = Vec::new();
+    // Share one search budget across deadlines. With more than two
+    // slots each branch checks every worker for the next free slot.
+    let mut budget = if limited && concurrency > 2 {
+        4096 / lanes.len()
+    } else {
+        4096
+    };
+    let mut best = Allocation::default();
     let mut best_key = (u128::MAX, u128::MAX);
+    // A few nearby deadlines are cheap to check directly. Only switch
+    // to interval pruning once later costs are determined by the
+    // cheapest capacity at a deadline and the global work bound.
+    let parallel = slots > 1
+        && fresh
+        && shared
+        && pending > refine::MAX_TASKS
+        && price.is_some()
+        && tasks == pending;
+    let mut direct = if (limited && tasks > multi::MAX_TASKS) || parallel {
+        8
+    } else {
+        usize::MAX
+    };
     loop {
         let mut left = pending;
         let mut cost = 0u128;
@@ -110,26 +289,97 @@ fn split_capped(
             }
         }
         debug_assert_eq!(left, 0);
-        let Some(floor) = minimum_cost else {
-            return limits;
+        let Some(cost_floor) = minimum_cost else {
+            return Allocation {
+                limits,
+                ..Default::default()
+            };
         };
-        let time = if shared {
-            let work = cost - tasks as u128 * u128::from(price.unwrap_or_default());
-            low.max(work.div_ceil(concurrency as u128))
-        } else {
-            low
-        };
-        let key = (time * cost, time);
-        if key < best_key {
-            best_key = key;
-            best.clone_from(&limits);
+        let work = cost - tasks as u128 * u128::from(price.unwrap_or_default());
+        let bound = low.max(work.div_ceil(concurrency as u128));
+        if (bound * cost, bound) < best_key {
+            let (time, order) = if !limited {
+                (bound, Order::Balanced)
+            } else if concurrency == 2 {
+                match slots::partition(lanes, &limits, bound, work, &mut budget) {
+                    Some(p) => (p.time, Order::Pair(p.starts(lanes, &limits))),
+                    None => (bound, Order::Balanced),
+                }
+            } else if tasks <= multi::MAX_TASKS {
+                let plan = multi::plan(
+                    lanes,
+                    &mut limits,
+                    concurrency,
+                    bound,
+                    work,
+                    &mut cost,
+                    &mut budget,
+                );
+                (plan.time, Order::Sequence(plan.positions))
+            } else {
+                // Keep the large-queue plan proportional to worker count.
+                (
+                    bound,
+                    Order::Longest(lanes.iter().map(|l| l.service).collect()),
+                )
+            };
+            let key = (time * cost, time);
+            if key < best_key {
+                best_key = key;
+                best.limits.clone_from(&limits);
+                best.order = order;
+            }
         }
-        if next == u128::MAX || next * floor >= best_key.0 {
-            return best;
+        if direct == 0 || next == u128::MAX || next * cost_floor >= best_key.0 {
+            break;
         }
         debug_assert!(next > low);
-        low = next;
+        direct -= 1;
+        if direct > 0 {
+            low = next;
+            continue;
+        }
+        // Past the first horizon the added wave fills one device until
+        // the deadline. On two slots the rest fits on the other slot.
+        // Large matrices also check the aggregate time bound.
+        // Pick the best remaining deadline, then construct its order once.
+        let price_by = |time: u128| {
+            let mut price = 0;
+            let mut last = 0;
+            let mut left = pending;
+            for &i in &order {
+                let lane = &lanes[i];
+                let n = available(lane, time).min(left);
+                last = last.max(finish(lane, n));
+                price += n as u128 * unit(lane);
+                left -= n;
+                if left == 0 {
+                    break;
+                }
+            }
+            (price, last)
+        };
+        let capacity = parallel.then_some((
+            tasks as u128 * u128::from(price.unwrap_or_default()),
+            concurrency as u128,
+        ));
+        let Some(time) = later_deadline(next, cost_floor, best_key, capacity, price_by) else {
+            break;
+        };
+        low = time;
     }
+    if !fresh {
+        // Recovery and retests may already have arbitrary progress.
+        // Preserve the original counts and do not assume a launch order.
+        best.order = Order::Balanced;
+    } else if limited
+        && concurrency > 2
+        && tasks <= refine::MAX_TASKS
+        && let Some(fee) = price
+    {
+        refine::improve(lanes, &order, concurrency, best_key.1, fee, &mut best);
+    }
+    best
 }
 
 impl Runner<'_> {
@@ -296,9 +546,9 @@ impl Runner<'_> {
         load: &HashMap<String, usize>,
         used: &HashMap<String, u32>,
         service: &[u64],
-    ) -> Result<Vec<usize>> {
+    ) -> Result<Allocation> {
         if service.is_empty() {
-            return Ok(vec![]);
+            return Ok(Allocation::default());
         }
         let pending = self.runs.db.query_row(
             "SELECT count(*) FROM run_tasks WHERE run=?1 AND state='pending'",
@@ -333,12 +583,13 @@ impl Runner<'_> {
                 }
             })
             .collect();
-        Ok(split_capped(
+        Ok(allocate(
             &lanes,
             self.settings.worker_limit(&self.spec),
             pending,
             self.settings.roi_attempt_ms,
             self.settings.concurrency,
+            load.is_empty() && used.is_empty(),
         ))
     }
 }
@@ -422,6 +673,17 @@ impl Runs {
 mod oracle;
 
 #[cfg(test)]
+fn split_capped(
+    lanes: &[Lane],
+    slots: usize,
+    pending: usize,
+    price: Option<u32>,
+    concurrency: usize,
+) -> Vec<usize> {
+    allocate(lanes, slots, pending, price, concurrency, true).limits
+}
+
+#[cfg(test)]
 fn split(lanes: &[Lane], slots: usize, pending: usize, price: Option<u32>) -> Vec<usize> {
     split_capped(lanes, slots, pending, price, slots * lanes.len())
 }
@@ -447,6 +709,111 @@ mod tests {
         assert_eq!(split_capped(&lanes, 2, 3, Some(10), 2), [3, 0]);
         let lanes = [lane(100, 3), lane(101, 8)];
         assert_eq!(split_capped(&lanes, 2, 5, Some(10), 2), [3, 2]);
+    }
+
+    #[test]
+    fn price_intervals_preserve_the_earliest_minimum() {
+        // Every subset of the internal cut points describes a different
+        // staircase of decreasing charges, including flat runs and ties.
+        for mask in 0u32..256 {
+            let mut prices = vec![(20, 4)];
+            for i in 0..8 {
+                let (price, since) = *prices.last().unwrap();
+                prices.push(if mask & (1 << i) != 0 {
+                    (price - 2, i + 5)
+                } else {
+                    (price, since)
+                });
+            }
+            for incumbent in [(72, 3), (84, 6), (120, 8), (180, 12)] {
+                let price_by = |deadline: u128| prices[(deadline.min(12) - 4) as usize];
+                for capacity in [None, Some((0, 2)), Some((2, 3)), Some((1, 4))] {
+                    let (target, deadline) = (4..=12)
+                        .map(|d| {
+                            let price: u128 = price_by(d).0;
+                            let t = capacity.map_or(d, |(fee, k)| d.max((price - fee).div_ceil(k)));
+                            ((t * price, t), d)
+                        })
+                        .min()
+                        .unwrap();
+                    let found =
+                        later_deadline(4, prices.last().unwrap().0, incumbent, capacity, price_by);
+                    assert_eq!(found, (target < incumbent).then_some(deadline));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn large_shared_queues_can_stop_using_an_expensive_worker() {
+        let n = 100_000;
+        let lanes = [10, 1000, 1001, 1002, 1003].map(|p| lane(p, n));
+        for slots in 2..5 {
+            // One 1,000 ms task only saves 10 ms on the bottleneck
+            // worker while adding at least 990 ms of billable time.
+            assert_eq!(split_capped(&lanes, 1, n, Some(10), slots), [n, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn shared_roi_needs_room_for_whole_tasks() {
+        let lanes = [lane(4, 1), lane(4, 4), lane(8, 4)];
+        // Both plans finish at 12. The cheaper one avoids the slow worker.
+        assert_eq!(split_capped(&lanes, 1, 4, Some(1), 2), [1, 3, 0]);
+        assert_eq!(split_capped(&lanes, 1, 4, None, 2), [1, 2, 1]);
+        let slower = slots::partition(&lanes, &[1, 2, 1], 10, 20, &mut 4096).unwrap();
+        assert_eq!(slower.time, 12);
+        // The shortest two jobs already prove the optimum without searching.
+        let lanes = [lane(3, 1), lane(4, 1), lane(5, 1)];
+        let mut budget = 1;
+        let plan = slots::partition(&lanes, &[1, 1, 1], 6, 12, &mut budget).unwrap();
+        assert_eq!(plan.time, 7);
+        assert_eq!(budget, 1);
+    }
+
+    #[test]
+    fn the_shortest_half_can_certify_an_optimal_partition() {
+        let lanes = [3, 3, 2, 2, 2].map(|t| lane(t, 1));
+        let counts = [1; 5];
+        let better = slots::partition(&lanes, &counts, 6, 12, &mut 4096).unwrap();
+        assert_eq!(better.time, 6);
+        let mut starts: Vec<_> = better
+            .starts(&lanes, &counts)
+            .iter()
+            .map(|s| s.at(0))
+            .collect();
+        starts.sort_unstable();
+        assert_eq!(starts, [0, 0, 2, 3, 4]);
+    }
+
+    #[test]
+    fn equivalent_loads_leave_room_to_find_the_best_partition() {
+        let counts = [7, 5, 8, 8, 12, 3];
+        let lanes = [47, 35, 39, 39, 39, 52].map(|t| lane(t, 43));
+        let work = lanes
+            .iter()
+            .zip(counts)
+            .map(|(l, n)| u128::from(l.service) * n as u128)
+            .sum::<u128>();
+        let plan = slots::partition(&lanes, &counts, work.div_ceil(2), work, &mut 4096).unwrap();
+        assert_eq!(plan.time, 876);
+    }
+
+    #[test]
+    fn two_slots_start_a_long_job_before_the_short_queue() {
+        let lanes = [lane(2, 1), lane(2, 1), lane(4, 1)];
+        let plan = allocate(&lanes, 1, 3, Some(1), 2, true);
+        assert_eq!(plan.limits, [1, 1, 1]);
+        assert_eq!(plan.rank(2, 0).0, 0);
+        assert_eq!(plan.rank(0, 0).0 + plan.rank(1, 0).0, 2);
+        assert!(matches!(
+            allocate(&lanes, 1, 3, None, 2, true).order,
+            Order::Balanced
+        ));
+        assert!(matches!(
+            allocate(&lanes, 1, 3, Some(1), 3, true).order,
+            Order::Balanced
+        ));
     }
 
     #[test]

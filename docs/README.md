@@ -28,7 +28,7 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Topic | References |
 | --- | --- |
 | Implementation | [Architecture and crate boundaries](architecture.md), [wire protocol](protocol.md), [data model and migration](data-model.md) |
-| Quality | [Acceptance and failure drills](acceptance.md), [benchmark method](benchmarks.md), [measurements](benchmark-results.md) |
+| Quality | [Acceptance and failure drills](acceptance.md), [benchmark method](benchmarks.md), [release measurements](benchmark-results.md), [scheduler study](benchmark-validation.md) |
 | Direction | [Reliability strategy for 1.5](roadmap.md), [daily field procedure](daily.md#field-procedure), [historical releases](v1.md) |
 | Contributing | [Development guide](../CONTRIBUTING.md), [security reporting](../SECURITY.md), [support](../SUPPORT.md), [changelog](../CHANGELOG.md) |
 

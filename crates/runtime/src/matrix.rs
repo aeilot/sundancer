@@ -329,6 +329,29 @@ struct Row {
     state: String,
 }
 
+// The WAL index uses shared memory on a single host. Default to the
+// rollback journal on network mounts and unrecognized filesystems.
+#[cfg(target_os = "macos")]
+fn local_history(path: &Path) -> bool {
+    nix::sys::statfs::statfs(path).is_ok_and(|fs| fs.filesystem_type_name() == "apfs")
+}
+
+#[cfg(target_os = "linux")]
+fn local_history(path: &Path) -> bool {
+    use nix::sys::statfs::{BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, TMPFS_MAGIC, statfs};
+    statfs(path).is_ok_and(|fs| {
+        matches!(
+            fs.filesystem_type(),
+            BTRFS_SUPER_MAGIC | EXT4_SUPER_MAGIC | TMPFS_MAGIC
+        )
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn local_history(_: &Path) -> bool {
+    false
+}
+
 impl Runs {
     pub fn open(home: &Path) -> Result<Self> {
         Self::connect(home, false)
@@ -347,15 +370,21 @@ impl Runs {
         let dir = home.join("runtime");
         fs::create_dir_all(&dir)?;
         let path = dir.canonicalize()?.join("runs.db");
-        if !path.try_exists()? {
-            OpenOptions::new()
+        let creating = if path.try_exists()? {
+            false
+        } else {
+            match OpenOptions::new()
                 .write(true)
-                .create(true)
-                .truncate(false)
+                .create_new(true)
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW)
-                .open(&path)?;
-        }
+                .open(&path)
+            {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+                Err(error) => return Err(error.into()),
+            }
+        };
         let db = Connection::open_with_flags(
             &path,
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -364,6 +393,28 @@ impl Runs {
         db.pragma_update(None, "foreign_keys", "ON")?;
         // Serialize concurrent first opens, including upgrades from v1/v2.
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // Select WAL only while initializing a new local store. Never
+        // convert a user's existing history, even during an upgrade.
+        if creating && !display && version == 0 && local_history(&path) {
+            match db.pragma_update(None, "journal_mode", "WAL") {
+                Ok(()) => {}
+                // Another opener may have taken the initial write lock.
+                // In that case keep its journal mode and use the usual
+                // serialized schema setup below.
+                Err(e)
+                    if matches!(
+                        e.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        // Synchronous is per-connection, including on reopen after a crash.
+        if !display {
+            db.pragma_update(None, "synchronous", "FULL")?;
+        }
         if version != 7 && !(display && version == 6) {
             let tx = rusqlite::Transaction::new_unchecked(
                 &db,
@@ -617,7 +668,12 @@ impl Runs {
     /// Only progress is projected from the event stream. Terminal evidence
     /// always goes through the full authorized status and artifact checks.
     fn project(&self, run: &str, attempt: &str, event: &crate::events::Event) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
+        // Reserve the writer before reading the cursor. A second
+        // controller may be updating a different run in this database.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let last = self.cursor(run, attempt)?;
         if event.seq <= last {
             return Ok(());
@@ -718,10 +774,12 @@ impl Runs {
     ) -> Result<Option<(String, Vec<String>, u32)>> {
         let row: Option<(String, String)> = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT task,args FROM run_tasks WHERE run=?1 AND state='pending'
                  AND (stage=1 OR (args!='[]' AND EXISTS(SELECT 1 FROM selections WHERE run=?1 AND issue IS NULL)))
                  AND position % ?2 = ?3 ORDER BY position LIMIT 1",
+            )?
+            .query_row(
                 params![run, lane.map_or(1, |(_, n)| n), lane.map_or(0, |(i, _)| i)],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -729,11 +787,10 @@ impl Runs {
         let Some((task, args)) = row else {
             return Ok(None);
         };
-        let last: Option<u32> = self.db.query_row(
-            "SELECT max(ordinal) FROM run_attempts WHERE run=?1 AND task=?2",
-            params![run, task],
-            |r| r.get(0),
-        )?;
+        let last: Option<u32> = self
+            .db
+            .prepare_cached("SELECT max(ordinal) FROM run_attempts WHERE run=?1 AND task=?2")?
+            .query_row(params![run, task], |r| r.get(0))?;
         Ok(Some((
             task,
             serde_json::from_str(&args)?,
@@ -1420,7 +1477,7 @@ impl Runner<'_> {
         &self,
         load: &HashMap<String, usize>,
         used: &HashMap<String, u32>,
-        allocation: &[usize],
+        allocation: &placement::Allocation,
     ) -> Result<Option<(String, String, u32)>> {
         let depleted = |id: &str| {
             !self.spec.each_target
@@ -1431,7 +1488,7 @@ impl Runner<'_> {
                     .is_some_and(|n| used.get(id).copied().unwrap_or(0) >= n)
         };
         let all_depleted = self.spec.targets.iter().all(|t| depleted(&t.device));
-        let mut choices: Vec<_> = self
+        let choices = self
             .spec
             .targets
             .iter()
@@ -1448,33 +1505,44 @@ impl Runner<'_> {
                         .settings
                         .per_device
                         .is_none_or(|cap| load.get(&t.device).copied().unwrap_or(0) < cap)
-            })
-            .collect();
-        choices.sort_by_key(|(i, t)| {
+            });
+        let rank = |(i, t): &(usize, &Target)| {
             let queued = load.get(&t.device).copied().unwrap_or(0);
             let assigned = if self.settings.offline {
                 queued
             } else {
                 used.get(&t.device).copied().unwrap_or(0) as usize
             };
-            // Balance the initial launches. If a planned worker goes down,
-            // available alternatives can still take the rest of the queue.
-            (
-                allocation.get(*i).is_some_and(|&limit| assigned >= limit),
-                queued,
-                self.online.estimate(&t.device),
-            )
-        });
+            let exhausted = allocation
+                .limits
+                .get(*i)
+                .is_some_and(|&limit| assigned >= limit);
+            // Replay breaks ties by load and declaration order. Use new
+            // timing evidence when dispatching outside the planned counts.
+            let estimate = if allocation.limits.is_empty() || exhausted {
+                self.online.estimate(&t.device)
+            } else {
+                None
+            };
+            (exhausted, allocation.rank(*i, assigned), queued, estimate)
+        };
+        // In a shared queue the next task does not depend on the worker.
+        // min_by_key preserves the first declaration on equal ranks.
+        if !self.spec.each_target {
+            let Some((_, target)) = choices.min_by_key(rank) else {
+                return Ok(None);
+            };
+            return Ok(self
+                .runs
+                .next_pending(&self.spec.run, None)?
+                .map(|(task, _, ordinal)| (target.device.clone(), task, ordinal)));
+        }
+        let mut choices: Vec<_> = choices.collect();
+        choices.sort_by_cached_key(rank);
         for (i, target) in choices {
-            let lane = self
-                .spec
-                .each_target
-                .then_some((i, self.spec.targets.len()));
+            let lane = Some((i, self.spec.targets.len()));
             if let Some((task, _, ordinal)) = self.runs.next_pending(&self.spec.run, lane)? {
                 return Ok(Some((target.device.clone(), task, ordinal)));
-            }
-            if !self.spec.each_target {
-                break;
             }
         }
         Ok(None)
@@ -1495,7 +1563,7 @@ impl Runner<'_> {
         // This controller holds the run lease. Every new reservation from
         // here on is accounted for immediately after begin, including retries.
         let mut used = self.reservations()?;
-        let mut allocation = Vec::new();
+        let mut allocation = placement::Allocation::default();
         let mut planned = false;
         loop {
             // Monitor the head of each offline queue. Farther queued tasks
@@ -1535,7 +1603,7 @@ impl Runner<'_> {
                 if !self.settings.offline {
                     // The online target counts include completed attempts,
                     // while the model only considered outstanding work.
-                    for (limit, target) in allocation.iter_mut().zip(&self.spec.targets) {
+                    for (limit, target) in allocation.limits.iter_mut().zip(&self.spec.targets) {
                         let id = &target.device;
                         *limit += (used.get(id).copied().unwrap_or_default() as usize)
                             .saturating_sub(load.get(id).copied().unwrap_or_default());
@@ -1554,8 +1622,8 @@ impl Runner<'_> {
                 else {
                     break;
                 };
-                defer = if !self.settings.offline && !allocation.is_empty() {
-                    self.wait_for_plan(&device, &used, &allocation, &service_ms)?
+                defer = if !self.settings.offline && !allocation.limits.is_empty() {
+                    self.wait_for_plan(&device, &used, &allocation.limits, &service_ms)?
                 } else {
                     self.defer(&device, &load)?
                 };
@@ -1605,9 +1673,11 @@ impl Runner<'_> {
                     report.verified == report.summary.valid,
                     "collected results missing or changed, see report.md"
                 );
-                for (_, session) in self.sessions.drain() {
+                // All results are published. Drain independent endpoints
+                // together and wait for every close to finish.
+                futures_util::future::join_all(self.sessions.drain().map(|(_, session)| async move {
                     session.close().await;
-                }
+                })).await;
                 return Ok(report.summary);
             }
             let interval = if !active.is_empty()
@@ -1704,6 +1774,115 @@ pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_mode_is_chosen_only_for_new_local_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mode = |db: &Connection| {
+            db.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+        };
+        let sync =
+            |db: &Connection| db.pragma_query_value(None, "synchronous", |r| r.get::<_, i64>(0));
+        let expected = if local_history(dir.path()) {
+            "wal"
+        } else {
+            "delete"
+        };
+        {
+            let runs = Runs::open(dir.path())?;
+            assert_eq!(mode(&runs.db)?, expected);
+            assert!(sync(&runs.db)? >= 2);
+            runs.select_agent("codex")?;
+            let view = Runs::for_display(dir.path())?;
+            assert_eq!(view.focus()?.1, "codex");
+            assert_eq!(mode(&view.db)?, expected);
+        }
+        let reopened = Runs::open(dir.path())?;
+        assert_eq!(mode(&reopened.db)?, expected);
+        assert!(sync(&reopened.db)? >= 2);
+        assert_eq!(reopened.focus()?.1, "codex");
+
+        let existing = tempfile::tempdir()?;
+        let path = existing.path().join("runtime");
+        fs::create_dir_all(&path)?;
+        fs::File::create(path.join("runs.db"))?;
+        assert_eq!(mode(&Runs::open(existing.path())?.db)?, "delete");
+        let display = tempfile::tempdir()?;
+        assert_eq!(mode(&Runs::for_display(display.path())?.db)?, "delete");
+        assert_eq!(mode(&Runs::open(display.path())?.db)?, "delete");
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_first_opens_keep_one_consistent_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| -> Result<()> {
+            let mut handles = Vec::new();
+            for _ in 0..8 {
+                handles.push(scope.spawn(|| -> Result<()> {
+                    barrier.wait();
+                    let runs = Runs::open(&home)?;
+                    assert_eq!(
+                        runs.db
+                            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+                        7
+                    );
+                    runs.select_agent("codex")?;
+                    Ok(())
+                }));
+            }
+            for h in handles {
+                h.join().unwrap()?;
+            }
+            Ok(())
+        })?;
+        let reopened = Runs::open(&home)?;
+        assert_eq!(reopened.focus()?.1, "codex");
+        assert_eq!(
+            reopened
+                .db
+                .pragma_query_value(None, "integrity_check", |r| r.get::<_, String>(0))?,
+            "ok"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_writer_preserves_only_committed_history() -> Result<()> {
+        const CHILD: &str = "SUNDANCER_TEST_LOST_WRITER";
+        if std::env::var_os(CHILD).is_some() {
+            let runs = Runs::open(&std::env::current_dir()?)?;
+            runs.select_agent("codex")?;
+            runs.db.execute_batch("BEGIN IMMEDIATE")?;
+            runs.select_agent("claude")?;
+            // No connection close, rollback or application checkpoint.
+            std::process::exit(73);
+        }
+        let dir = tempfile::tempdir()?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "matrix::tests::a_lost_writer_preserves_only_committed_history",
+            ])
+            .current_dir(dir.path())
+            .env(CHILD, "1")
+            .status()?;
+        assert_eq!(status.code(), Some(73));
+        if local_history(dir.path()) {
+            assert!(dir.path().join("runtime/runs.db-wal").metadata()?.len() > 0);
+        }
+        let reopened = Runs::open(dir.path())?;
+        assert_eq!(reopened.focus()?.1, "codex");
+        assert_eq!(
+            reopened
+                .db
+                .pragma_query_value(None, "integrity_check", |r| r.get::<_, String>(0))?,
+            "ok"
+        );
+        Ok(())
+    }
 
     #[test]
     fn displaying_v6_history_defers_migration_and_cannot_write() -> Result<()> {
@@ -1843,6 +2022,48 @@ mod tests {
         })
     }
 
+    #[test]
+    fn selecting_a_worker_observes_current_capacity_and_pending_lanes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut spec = spec();
+        let first = spec.targets[0].device.clone();
+        let second = dev.id().to_string();
+        spec.targets.push(Target {
+            device: second.clone(),
+            grant: "g1".into(),
+        });
+        let used = HashMap::new();
+        let plan = placement::Allocation::default();
+        for separate in [false, true] {
+            spec.run = if separate { "lanes" } else { "shared" }.into();
+            spec.each_target = separate;
+            let r = runner(&dev, spec.clone())?;
+            let pick = |busy: &HashMap<String, usize>| r.pick_target(busy, &used, &plan);
+            let empty = HashMap::new();
+            let (peer, task, ordinal) = pick(&empty)?.unwrap();
+            assert_eq!(peer, first);
+            assert_eq!(ordinal, 1);
+            let (peer, other, _) = pick(&HashMap::from([(first.clone(), 1)]))?.unwrap();
+            assert_eq!(peer, second);
+            assert_eq!(task == other, !separate);
+            // Reusing a prepared query must see changes to earlier lanes.
+            r.runs.db.execute(
+                "UPDATE run_tasks SET state='blocked' WHERE run=?1 AND position%2=0",
+                [&spec.run],
+            )?;
+            let (peer, next, _) = pick(&empty)?.unwrap();
+            assert_ne!(next, task);
+            assert_eq!(&peer, if separate { &second } else { &first });
+            r.runs.db.execute(
+                "UPDATE run_tasks SET state='blocked' WHERE run=?1",
+                [&spec.run],
+            )?;
+            assert!(pick(&empty)?.is_none());
+        }
+        Ok(())
+    }
+
     fn with_history(dev: &Device) -> Result<Runner<'_>> {
         let mut spec = spec();
         spec.params[1].1.truncate(2); // Two parameters, two values each, two repeats.
@@ -1894,6 +2115,43 @@ mod tests {
             }
         }
         Ok(runner)
+    }
+
+    #[test]
+    fn a_plan_breaks_ties_in_declaration_order_even_after_learning() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut runner = with_history(&dev)?;
+        let fast = runner.spec.targets[0].device.clone();
+        let slow = runner.spec.targets[1].device.clone();
+        runner.settings.roi_attempt_ms = Some(10);
+        runner.spec.targets.swap(0, 1);
+        let empty = HashMap::new();
+        let mut planned = runner.preload(&empty, &HashMap::new(), &[100, 100])?;
+        assert_eq!(planned.limits, [4, 4]);
+        for (id, elapsed) in [(&fast, 100), (&slow, 400)] {
+            runner.learn(&Receipt {
+                device: id.clone(),
+                program: runner.programs[id].clone(),
+                inputs: Value::Null,
+                artifacts: vec![],
+                elapsed_ms: Some(elapsed),
+                collected_ms: now_ms(),
+            });
+        }
+        assert_eq!(runner.online.estimate(&fast), Some(100));
+        assert_eq!(runner.online.estimate(&slow), Some(400));
+        let used = HashMap::from([(fast.clone(), 1), (slow.clone(), 1)]);
+        let pick = |plan: &placement::Allocation| {
+            runner
+                .pick_target(&empty, &used, plan)
+                .map(|v| v.unwrap().0)
+        };
+        assert_eq!(pick(&placement::Allocation::default())?, fast);
+        assert_eq!(pick(&planned)?, slow);
+        planned.limits.fill(1);
+        assert_eq!(pick(&planned)?, fast);
+        Ok(())
     }
 
     #[test]
@@ -1957,7 +2215,9 @@ mod tests {
         let fast = runner.spec.targets[0].device.clone();
         let slow = runner.spec.targets[1].device.clone();
         let times = runner.runs.paired_timings(&runner.spec, &runner.programs)?;
-        let limits = runner.preload(&HashMap::new(), &HashMap::new(), &times)?;
+        let limits = runner
+            .preload(&HashMap::new(), &HashMap::new(), &times)?
+            .limits;
         assert_eq!(limits, [8, 0]);
         let attempt = runner.runs.begin("bench", "c000-r1", 1, &fast)?;
         let used = runner.reservations()?;
@@ -1981,7 +2241,9 @@ mod tests {
         assert_eq!(wait(&runner)?, None);
         runner.programs.get_mut(&fast).unwrap().remaining_runs = Some(4);
         assert_eq!(
-            runner.preload(&HashMap::from([(fast, 1)]), &used, &times)?,
+            runner
+                .preload(&HashMap::from([(fast, 1)]), &used, &times)?
+                .limits,
             [4, 4]
         );
         Ok(())

@@ -122,6 +122,18 @@ printf '{"schema":"sundancer.benchmark.v1","task":"%s","attempt":"%s","args":["%
     let mut outside = args.clone();
     outside[7] = "batch=1..11";
     refused(&mac.home, &outside, "exceed grant");
+    // The local refusal can arrive first. Report the earlier target's
+    // argument mismatch and leave both grants available for the run.
+    let missing = format!("{}:missing", mac.id);
+    outside[11] = &a;
+    outside[13] = &missing;
+    refused(
+        &mac.home,
+        &outside,
+        &format!("parameters exceed grant bench on {}", &arch.id[..8]),
+    );
+    assert_eq!(count(&mac) + count(&arch), 0);
+    assert_eq!(json(&mac.home, &args), plan);
     *args.last_mut().unwrap() = "--detach";
     let started = json(&mac.home, &args);
     let status = || json(&mac.home, &["matrix", "status", "speed"]);
