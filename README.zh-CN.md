@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://studio.aeilot.top/sundancer?lang=zh-Hans">官网</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="docs/mcp.md">MCP 工具</a> ·
   <a href="docs/README.md">技术文档（英文）</a> ·

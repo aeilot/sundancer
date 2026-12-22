@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://studio.aeilot.top/sundancer">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/mcp.md">MCP tools</a> ·
   <a href="docs/README.md">Documentation</a> ·
