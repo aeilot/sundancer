@@ -3,10 +3,11 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import sqlite3
 import tempfile
 
-from pipeline import NATIVE, Terminal, native, serve, until
+from pipeline import NATIVE, Terminal, native, serve, serving_process, until
 
 
 def environment(root, name):
@@ -51,13 +52,13 @@ printf 'complete\\n' > "$SUNDANCER_OUTPUT_DIR/done.txt"
 
     def grant(host):
         native(host, "grant", "add", "--peer", owner, "--mission", "daily",
-               "--id", "once", "--max-runs", "1", "--timeout", "90",
+               "--id", "once", "--max-runs", "1", "--timeout", "180",
                "--script", source, "--interpreter", "/bin/sh", "--output", "done.txt")
 
     try:
         with serve(env):
             with Terminal(env, command=[NATIVE]) as ui:
-                with serve(peer) as original:
+                with serving_process(peer) as (process, original):
                     invite = native(peer, "fleet", "invite", "--for", owner)
                     native(env, "fleet", "join", "--via", original, "--no-mdns", data=invite + "\n")
                     grant(peer)
@@ -65,6 +66,17 @@ printf 'complete\\n' > "$SUNDANCER_OUTPUT_DIR/done.txt"
                     ui.expect("Device name updated.")
                     start(ui, "station", "network")
                     until(log.exists, "first start")
+                    # Pause only our disposable node. The route and the job stay intact.
+                    try:
+                        process.send_signal(signal.SIGSTOP)
+                        ui.expect("Reconnecting in", 25)
+                        ui.expect("Last verified")
+                        assert follows(env) == ["network"]
+                    finally:
+                        process.send_signal(signal.SIGCONT)
+                    ui.expect("Following this task in Mission Control.", 40)
+                    assert follows(env) == ["network"] and log.read_text() == "one\n"
+                    print("A timed-out status query reconnected without any command or new execution.")
                 # The supervisor outlives the worker's control process.
                 ui.expect("Reconnecting in", 25)
                 ui.expect("Last verified")
@@ -147,6 +159,14 @@ def approvals(root):
             assert json.loads(native(peer, "diagnostics"))["approvals"]["pending"] == 1
             return key
 
+        def allow(key):
+            with Terminal(peer, command=[NATIVE]) as remote:
+                remote.send(f"/review {key}\r")
+                remote.expect("Review incoming script")
+                approve(remote)
+                remote.expect("Approved " + key)
+                remote.exit_twice()
+
         with Terminal(env, command=[NATIVE]) as ui:
             ui.send(f"/name @{worker[:8]} station\r")
             ui.expect("Device name updated.")
@@ -157,23 +177,38 @@ def approvals(root):
             assert follows(env) == [first]
             ui.close_sheet()
             ui.exit_twice()
-        with Terminal(peer, command=[NATIVE]) as remote:
-            remote.send(f"/review {first}\r")
-            remote.expect("Review incoming script")
-            approve(remote)
-            remote.expect("Approved " + first)
-            remote.exit_twice()
+        allow(first)
         with Terminal(env, command=[NATIVE]) as ui:
             ui.expect("Review plan", 25)
             assert not follows(env) and not native(peer, "job", "list")
             ui.close_sheet()
             second = request(ui)
             assert second != first
+            for command, title in [("/doctor", "Device check"), ("/activity", "No matching work yet."),
+                                   ("/tracking", "Awaiting approval")]:
+                ui.send(command + "\r")
+                ui.expect(title, 25)
+                assert follows(env) == [second]
+                ui.close_sheet()
+            ui.send("keep this draft")
+            ui.expect("keep this draft")
+            allow(second)
+            # Keep the editor busy across a full two-second status poll.
+            ui.settle(3)
+            assert "keep this draft" in ui.screen() and "Review plan" not in ui.screen()
+            assert follows(env) == [second] and not native(peer, "job", "list")
+            ui.send("\x15")
+            ui.expect("Review plan", 25)
+            assert not follows(env) and not native(peer, "job", "list")
+            ui.close_sheet()
+            print("Doctor, activity and an open draft preserved approval until the editor was idle.")
+            third = request(ui)
+            assert third not in (first, second)
             ui.send("/tracking off\r")
             ui.expect("Tracking stopped.")
             assert not follows(env)
             ui.exit_twice()
-        assert len(json.loads(native(peer, "grant", "list"))) == 1
+        assert len(json.loads(native(peer, "grant", "list"))) == 2
         assert not native(peer, "job", "list") and not native(env, "job", "list")
         print("Approval after terminal exit returned to review without launching. Tracking stopped independently.")
 

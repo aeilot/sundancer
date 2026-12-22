@@ -24,13 +24,19 @@ def native(env, *args, data=None, timeout=30, binary=NATIVE):
 
 
 @contextlib.contextmanager
-def serve(env, binary=NATIVE):
+def serving_process(env, binary=NATIVE):
     with subprocess.Popen([binary, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"],
                           env=env, stdout=subprocess.PIPE, text=True) as worker:
         try:
-            yield json.loads(worker.stdout.readline())["addresses"][0]
+            yield worker, json.loads(worker.stdout.readline())["addresses"][0]
         finally:
             worker.terminate()
+
+
+@contextlib.contextmanager
+def serve(env, binary=NATIVE):
+    with serving_process(env, binary) as (_, address):
+        yield address
 
 
 @contextlib.contextmanager
