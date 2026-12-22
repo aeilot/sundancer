@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 from statistics import geometric_mean, median
 
-from bench import SCHEMA, SUITES, compare, cost, read_prices, summarize
+from bench import SCHEMA, SUITES, compare, cost, read_prices, summarize, totals
 
 
 LIMITS = ("max_cost", "max_ms", "max_cost_ratio", "min_speedup")
@@ -56,9 +56,11 @@ def replay(report, overrides=None, **limits):
         new = summarize(label, report["samples"][label], prices, limits["max_cost"], limits["max_ms"], **settings)
         compare(new, old, limits["max_cost_ratio"], limits["min_speedup"])
         summary[label] = dict(reference_ms=old["median"]["wall_ms"], reference_cost=old["cost"], **new)
+    measured = totals(report["samples"], prices)
     result = dict(binary_sha256=report["binary_sha256"], baseline_sha256=ref["binary_sha256"],
                   recorded_roi_attempt_ms=report.get("roi_attempt_ms"), prices=prices, limits=limits, summary=summary,
-                  verified_per_arm=sum(r["verified"] for rows in report["samples"].values() for r in rows),
+                  verified_per_arm=measured["verified"],
+                  totals=dict(reference=totals(ref["samples"], prices), candidate=measured),
                   speedup=geometric_mean(s["speedup"] for s in summary.values()),
                   output_per_unit_ratio=geometric_mean(1 / s["cost_ratio"] for s in summary.values()))
     if not all("roi" in s for s in summary.values()):

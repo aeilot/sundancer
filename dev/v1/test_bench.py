@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from bench import (PRICES, SCHEMA, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix,
-                   read_prices, relative, roi_interval, summarize)
+                   read_prices, relative, roi_interval, summarize, totals)
 from bench_replay import replay
 
 
@@ -43,6 +43,22 @@ class Replay(unittest.TestCase):
         self.assertEqual(revised["summary"]["system"]["cost"], 2.5)
         self.assertAlmostEqual(revised["roi"], 100 * math.sqrt(4 * 4 / 2.5))
         self.assertEqual(self.report["prices"]["attempt"], 0)
+
+    def test_totals_count_the_slow_trial_ignore_warmups_and_reprice_both_arms(self):
+        self.report["totals"] = {"verified": 999}
+        self.report["reference"]["totals"] = {"cost": 999}
+        result = replay(self.report, max_ms=500)
+        self.assertNotIn("roi", result)
+        current = result["totals"]["candidate"]
+        self.assertEqual(current, dict(trials=3, verified=6, attempts=6, model_calls=0, total_tokens=0,
+                                       wall_ms=1500, worker_ms=1500, cost=3, verified_per_s=4, verified_per_unit=2))
+        self.assertEqual(result["totals"]["reference"]["wall_ms"], 3000)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prices.json"
+            path.write_text('{"attempt": 1}')
+            revised = replay(self.report, path)
+        self.assertEqual(revised["totals"]["candidate"]["cost"], 9)
+        self.assertEqual(revised["totals"]["reference"]["cost"], 12)
 
     def test_does_not_publish_an_index_after_a_failed_limit(self):
         self.report["max_ms"] = 500
@@ -185,6 +201,7 @@ class Scoring(unittest.TestCase):
 
     def test_missing_or_duplicate_work_and_invalid_metrics_fail_closed(self):
         for row in [sample(verified=1), sample(attempts=3), sample(model_calls=1),
+                    sample(total_tokens=1), sample(cached_input_tokens=1),
                     sample(worker_ms=-1), sample(wall_ms=0), sample(wall_ms=math.nan)]:
             with self.subTest(row=row), self.assertRaises(ValueError):
                 summarize("system", [row], PRICES)
@@ -196,6 +213,10 @@ class Scoring(unittest.TestCase):
                      cache_write_tokens=0, output_tokens=700, total_tokens=4500)
         prices = dict(PRICES, cached_input_1k=0.1, output_1k=4)
         self.assertAlmostEqual(cost(row, prices), 1.02 + 2.8 + 0.1 + 2.8)
+        combined = totals({"system": [sample()], "chat": [row]}, prices)
+        self.assertEqual(combined["model_calls"], 3)
+        self.assertEqual(combined["total_tokens"], 4500)
+        self.assertAlmostEqual(combined["cost"], 2.04 + 2.8 + 0.1 + 2.8)
         summarize("chat", [row], prices)
         measured = dict(row, work_mib=64, work_mib_per_s=64)
         result = summarize("chat", [measured], prices)

@@ -33,6 +33,7 @@ EXPECTED["snapshot"] = 2
 # Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
 PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
           "cache_write_1k": 1.0, "output_1k": 1.0}
+TOKEN_KINDS = ("input", "cached_input", "cache_write", "output")
 
 
 def read_prices(path, *, chat_only=False, base=None):
@@ -50,9 +51,21 @@ def read_prices(path, *, chat_only=False, base=None):
 
 
 def cost(row, prices):
-    tokens = sum(row.get(f"{k}_tokens", 0) * prices[f"{k}_1k"]
-                 for k in ("input", "cached_input", "cache_write", "output"))
+    tokens = sum(row.get(f"{k}_tokens", 0) * prices[f"{k}_1k"] for k in TOKEN_KINDS)
     return row["attempts"] * prices["attempt"] + (row["worker_ms"] * prices["worker_s"] + tokens) / 1000
+
+
+def totals(samples, prices):
+    """Sum every validated trial, including tails. Warmups live outside samples."""
+    rows = [row for group in samples.values() for row in group]
+    ms = math.fsum(row["wall_ms"] for row in rows)
+    units = math.fsum(cost(row, prices) for row in rows)
+    verified = sum(row["verified"] for row in rows)
+    return dict(trials=len(rows), verified=verified, attempts=sum(row["attempts"] for row in rows),
+                model_calls=sum(row["model_calls"] for row in rows),
+                total_tokens=sum(row.get("total_tokens", 0) for row in rows),
+                worker_ms=math.fsum(row["worker_ms"] for row in rows), wall_ms=ms, cost=units,
+                verified_per_s=verified * 1000 / ms, verified_per_unit=verified / units)
 
 
 def attempt_ms(prices):
@@ -99,9 +112,10 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
                     or not 0 <= row.get("first_leaf_ms", -1) <= row["wall_ms"]):
                 raise ValueError("incompatible layered pipeline")
         if label == "chat" and (row["reported_calls"] != row["model_calls"] or row["total_tokens"] != 4500
-                                or [row[f"{k}_tokens"] for k in ("input", "cached_input", "cache_write", "output")]
-                                != [2800, 1000, 0, 700]):
+                                or [row[f"{k}_tokens"] for k in TOKEN_KINDS] != [2800, 1000, 0, 700]):
             raise ValueError("inconsistent provider usage")
+        if label != "chat" and (row.get("total_tokens", 0) or any(row.get(f"{k}_tokens", 0) for k in TOKEN_KINDS)):
+            raise ValueError("unexpected model tokens in a script-only workload")
         if (any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in row.values())
                 or not row["wall_ms"]
                 or not 0 < cost(row, prices) < math.inf):
@@ -238,6 +252,7 @@ def paired(args, report):
         reference["summary"][label] = summarize(
             label, reference["samples"][label], report["prices"], scale=args.matrix_scale,
             tasks=args.matrix_tasks, slots=args.matrix_slots)
+    reference["totals"] = totals(reference["samples"], report["prices"])
     return reference
 
 
@@ -334,6 +349,7 @@ def main():
             score = f"{s['roi']:.1f}"
         print(f"{label:13} {s['median']['wall_ms']:9.1f} {s['cost']:7.3f} "
               f"{s['verified_per_s']:11.2f} {s['verified_per_unit']:15.2f}   {score}")
+    report["totals"] = totals(report["samples"], prices)
     passed = all(s["within_budget"] and s["within_deadline"] for s in report["summary"].values())
     if passed and references:
         report["roi"] = geometric_mean(s["roi"] for s in report["summary"].values())
