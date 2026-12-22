@@ -557,11 +557,86 @@ fn only_one_leaf_can_fill_the_second_wave() {
     }
 }
 
+// The first two waves can finish 2w roots. The next wave fits the rest
+// plus two leaves needing those 2w roots and any single-parent leaves.
+// The last w leaves share overlapping windows of 2w parents.
+fn overlapping_windows(width: usize, easy: usize) -> Vec<u32> {
+    let roots = 3 * width - 2 - easy;
+    let mut needs = vec![0; roots];
+    for i in 0..width {
+        let start = width + i;
+        needs.push((start..start + 2 * width).fold(0, |m, j| m | (1 << (j % roots))));
+    }
+    needs.extend([(1 << (2 * width)) - 1; 2]);
+    needs.resize(4 * width, 1);
+    needs
+}
+
+#[test]
+fn equivalent_prefixes_do_not_use_up_the_search_budget() {
+    for (width, easy) in [(6, 0), (7, 2)] {
+        let mut needs = overlapping_windows(width, easy);
+        for waves in [4, 5] {
+            if waves == 5 {
+                // A common barrier adds exactly one wave.
+                needs.push((1 << needs.len()) - 1);
+            }
+            let order: Vec<_> = (0..needs.len()).collect();
+            assert_eq!(unit_schedule(&needs, &order, width), (waves + 1, waves));
+        }
+    }
+}
+
+#[test]
+#[ignore = "vary the number of roots and overlapping parent windows"]
+fn stress_layered_dags() {
+    for pattern in ["random", "two-waves", "one-wave", "mixed", "half"] {
+        let mut seed = 9300589u32;
+        let mut draw = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize
+        };
+        let mut saved = 0;
+        for trial in 0..40_000 {
+            let width = 4 + draw() % 5;
+            let waves = 4 + draw() % (MAX_STAGES / width - 3);
+            let roots = width + draw() % ((waves - 2) * width);
+            let n = waves * width;
+            let mut needs = vec![0u32; n];
+            for (i, mask) in needs.iter_mut().enumerate().skip(roots) {
+                // In declaration order, each full wave depends only on
+                // roots from earlier waves. Volume proves that it is optimal.
+                let available = roots.min(i / width * width);
+                let count = match pattern {
+                    "random" => 1 + draw() % available,
+                    "two-waves" => available.min(2 * width),
+                    "one-wave" => width,
+                    "mixed" => width / 2 + draw() % (width / 2),
+                    _ => width / 2,
+                };
+                while (mask.count_ones() as usize) < count {
+                    *mask |= 1 << (draw() % available);
+                }
+            }
+            let mut order: Vec<_> = (0..n).collect();
+            for i in (1..n).rev() {
+                order.swap(i, draw() % (i + 1));
+            }
+            let (initial, used) = unit_schedule(&needs, &order, width);
+            assert_eq!(used, waves, "pattern={pattern} width={width} trial={trial}");
+            saved += initial - used;
+        }
+        println!("dag pattern={pattern} cases=40000 saved={saved} suboptimal_cases=0");
+    }
+}
+
 #[test]
 #[ignore = "measure priority construction separately from placement and dispatch"]
 fn bench_ordering() {
     for (width, needs) in [
         (2, vec![0, 0, 0, 0, 0, 16, 32, 64]),
+        (6, overlapping_windows(6, 0)),
+        (7, overlapping_windows(7, 2)),
         (7, wide_dag(7, 13)),
         (10, wide_dag(10, 19)),
         (14, wide_dag(14, 17)),

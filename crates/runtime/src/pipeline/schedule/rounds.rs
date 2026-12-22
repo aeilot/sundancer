@@ -28,6 +28,27 @@ impl Search {
         batch
     }
 
+    // Search a set of ready stages together when its internal order
+    // cannot affect feasibility. A newly released stage can swap with any
+    // ready stage scheduled later if all its descendants also need that
+    // ready stage. This includes sinks and stages before a common barrier.
+    fn batch_waves(&self, pending: u32, ready: u32, left: usize) -> usize {
+        let mut waves = (ready.count_ones() as usize / self.width).clamp(1, left);
+        if waves == 1 {
+            return waves;
+        }
+        let common = super::bits(ready).fold(pending, |m, i| m & self.descendants[i]);
+        for i in super::bits(pending & !ready) {
+            if self.descendants[i] & !common != 0 {
+                // Stop before this stage could start, even if all its
+                // unfinished parents got the first slots.
+                let count = (self.parents[i] & pending).count_ones() as usize;
+                waves = waves.min(count.div_ceil(self.width));
+            }
+        }
+        waves
+    }
+
     fn fits(&mut self, pending: u32, left: usize) -> bool {
         if pending == 0 {
             return true;
@@ -36,15 +57,19 @@ impl Search {
             return false;
         }
         let ready = self.ready(pending, MAX_STAGES);
+        let span = self.batch_waves(pending, ready, left);
+        let capacity = span * self.width;
+        let after = left - span;
         let mut required = 0;
         for h in 1..=left {
             // All these stages must start before the final h-1 waves.
-            // What cannot fit after this wave must already be ready.
+            // What cannot fit after this batch must already be ready.
             let due = self.critical[h] & pending;
-            let need = (due.count_ones() as usize).saturating_sub((left - h) * self.width);
+            let later = after.saturating_sub(h - 1) * self.width;
+            let need = (due.count_ones() as usize).saturating_sub(later);
             let eligible = due & ready;
             let count = eligible.count_ones() as usize;
-            if need > self.width || need > count {
+            if need > capacity || need > count {
                 return false;
             }
             if need == count {
@@ -52,68 +77,76 @@ impl Search {
             }
         }
 
-        // A blocked job can start next wave only if all its unfinished
-        // parents can run now, alongside the already mandatory stages.
+        // A blocked job can start just after this batch only if its
+        // remaining parents can run alongside the mandatory stages.
         let mut late = 0;
-        if ready.count_ones() as usize > self.width && (required.count_ones() as usize) < self.width
-        {
-            let mut blocked = pending & !ready;
-            while blocked != 0 {
-                let i = blocked.trailing_zeros() as usize;
-                blocked &= blocked - 1;
+        if ready.count_ones() as usize > capacity && (required.count_ones() as usize) < capacity {
+            for i in super::bits(pending & !ready) {
                 let parents = self.parents[i] & pending;
-                if parents & !ready != 0 || (parents | required).count_ones() as usize > self.width
-                {
+                if parents & !ready != 0 || (parents | required).count_ones() as usize > capacity {
                     late |= 1 << i;
                 }
             }
-            if !self.fits_after_next(late, left) {
+            if !self.fits_after_next(late, after) {
                 return false;
             }
         }
-        self.batches(pending, left, required, ready & !required, late)
+        self.batches(pending, left, after, required, ready & !required, late)
     }
 
-    fn fits_after_next(&self, late: u32, left: usize) -> bool {
-        for h in 1..left {
+    fn fits_after_next(&self, late: u32, after: usize) -> bool {
+        for h in 1..=after {
             let count = (late & self.critical[h]).count_ones() as usize;
             if count == 0 {
                 break;
             }
-            // Subtract the current wave, the next one and the h-1 waves
-            // needed after these stages start.
-            if count > (left - h - 1) * self.width {
+            // One wave is lost waiting, then each stage needs at least
+            // h-1 more waves after it starts.
+            if count > (after - h) * self.width {
                 return false;
             }
         }
         true
     }
 
-    fn batches(&mut self, pending: u32, left: usize, picked: u32, options: u32, late: u32) -> bool {
+    fn batches(
+        &mut self,
+        pending: u32,
+        left: usize,
+        after: usize,
+        picked: u32,
+        options: u32,
+        late: u32,
+    ) -> bool {
         if self.budget == 0 {
             return false;
         }
         self.budget -= 1;
         // Moving a ready unit job into an idle slot cannot delay a successor.
-        let slots = self.width - picked.count_ones() as usize;
+        let slots = (left - after) * self.width - picked.count_ones() as usize;
         if slots == 0 || slots >= options.count_ones() as usize {
             let batch = if slots == 0 { picked } else { picked | options };
-            self.plan[left] = batch;
-            return self.fits(pending ^ batch, left - 1);
+            // Only commit on success. A multi-wave batch skips plan
+            // indices that a failed branch may otherwise have filled.
+            if self.fits(pending ^ batch, after) {
+                self.plan[left] = batch;
+                return true;
+            }
+            return false;
         }
 
         // Prefer earlier labels. Deferring the last option makes all its
-        // descendants unavailable next wave. Prune that whole branch if
-        // they can no longer fit by their deadlines.
+        // descendants miss the first wave after this batch. Check
+        // whether they can still meet their deadlines.
         let last = options.ilog2() as usize;
         let rest = options ^ (1 << last);
         let deferred = late | self.descendants[last];
-        if self.fits_after_next(deferred, left)
-            && self.batches(pending, left, picked, rest, deferred)
+        if self.fits_after_next(deferred, after)
+            && self.batches(pending, left, after, picked, rest, deferred)
         {
             return true;
         }
-        self.batches(pending, left, picked | (1 << last), rest, late)
+        self.batches(pending, left, after, picked | (1 << last), rest, late)
     }
 }
 
@@ -165,10 +198,8 @@ pub(super) fn improve(order: &mut [&Stage], width: usize, parents: [u32; MAX_STA
             let original = order.to_vec();
             let mut i = 0;
             for &batch in search.plan[1..=waves].iter().rev() {
-                let mut bits = batch;
-                while bits != 0 {
-                    order[i] = original[bits.trailing_zeros() as usize];
-                    bits &= bits - 1;
+                for j in super::bits(batch) {
+                    order[i] = original[j];
                     i += 1;
                 }
             }

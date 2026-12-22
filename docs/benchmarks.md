@@ -110,6 +110,7 @@ cargo test --locked --release -p sundancer-runtime --lib bench_ -- --ignored --n
 cargo test --locked --release -p sundancer-runtime --lib stress_joined_dags -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p sundancer-runtime --lib stress_gated_dags -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p sundancer-runtime --lib stress_wide_dags -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sundancer-runtime --lib stress_layered_dags -- --ignored --nocapture --test-threads=1
 python3 -B dev/v1/test_bench.py
 python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out target/long.json
 ```
@@ -131,6 +132,8 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 第二条命令单独扩展串行收尾的测试，覆盖 65 万张图。该集合与表中的三十二阶段测试有重叠。第三条命令覆盖 20 万张分两批执行的图。每一项后续任务直接或间接依赖全部前置任务，两批最少轮数可分别计算再相加。若某阶段有 `k` 个不同后继均需从启动起至少 `h` 轮才能完成自身和下游，则从本阶段启动起至少需要 `h + ceil(k / 槽数)` 轮。调度器用这个条件提前排除无法按时完成的安排。
 
 第四条命令覆盖 8 万张图，改变第二轮可启动的后继数量及其依赖集合。设有 `w` 个槽、`q` 个前置任务和 `w + 1` 个后续任务，其中 `w < q < 2w`。总工作量至少需要三轮。第一轮优先完成一个后续任务所需的全部前置任务，再用其他前置任务填满槽位。第二轮执行该后续任务和剩余前置任务，第三轮恰好完成其余 `w` 项。常规测试另覆盖 3 至 14 槽的 56 个确定性案例。
+
+第五条命令覆盖 20 万张需要四至八轮的图。每张图先排满各轮，再让后续任务只依赖更早轮次的前置任务，最后打乱声明顺序。已知排法用满所有槽位，因此总工作量给出的下界可达。五组各 4 万张图，分别改变依赖数量和重叠程度。常规测试还覆盖了两组依赖范围交错的任务，以及在它们之后增加统一汇总步骤的情况。
 
 调度微基准分别报告依赖图优先级计算和固定资源快照下候选分配的 P50、P95。每个案例先预热 100 次，再计时 1,000 次。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
 
