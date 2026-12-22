@@ -2024,4 +2024,25 @@ format_catalog! {
         "완료된 시도 {}건의 결과를 다시 수집합니다. 해당 스크립트를 다시 실행하지 않습니다.",
         "Recuperando los resultados de {} intentos completados. No se volverán a ejecutar esos scripts."
     ],
+    "Reconnecting in {}s" => [
+        "{} 秒后重连",
+        "{} 秒後重連",
+        "{} 秒後に再接続",
+        "{}초 후 다시 연결",
+        "Reconexión en {} s"
+    ],
+    "Last verified {}s ago. Checking status only." => [
+        "上次确认于 {} 秒前。仅查询状态。",
+        "上次確認於 {} 秒前。僅查詢狀態。",
+        "最終確認は {} 秒前。状態のみ確認します。",
+        "{}초 전 마지막 확인. 상태만 조회합니다.",
+        "Última verificación hace {} s. Solo se consulta el estado."
+    ],
+    "If the address changed, use /route @{} HOST:PORT." => [
+        "地址变更时请用 /route @{} HOST:PORT。",
+        "位址變更時請用 /route @{} HOST:PORT。",
+        "アドレス変更時は /route @{} HOST:PORT を使用してください。",
+        "주소가 바뀌면 /route @{} HOST:PORT 를 사용하세요.",
+        "Si cambió la dirección, usa /route @{} HOST:PORT."
+    ],
 }

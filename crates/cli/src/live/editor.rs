@@ -49,6 +49,11 @@ const COMMANDS: &[Command] = &[
         false,
     ),
     (
+        "tracking",
+        || ui_text!("Follow active tasks and approvals"),
+        false,
+    ),
+    (
         "activity",
         || ui_text!("Browse pipelines, matrices and tasks"),
         false,

@@ -23,6 +23,7 @@ mod setup;
 mod share;
 mod stream;
 mod theme;
+mod tracking;
 mod workspace;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
@@ -43,6 +44,7 @@ use std::{
 use sundancer_beacon::{Device, EndpointId, Invitation};
 use sundancer_ignition::Store;
 use sundancer_runtime::{
+    activity::follow::Bookmark,
     matrix::{self, Runs, Summary},
     pilot::{
         Adapter, now_ms,
@@ -251,7 +253,7 @@ struct Live {
     task: Option<mpsc::Receiver<Result<Answer>>>,
     pending_input: Option<String>,
     starting: bool,
-    waiting: Option<(String, Instant)>,
+    waiting: tracking::Approvals,
 }
 
 fn agent_label(name: &str) -> String {
@@ -393,9 +395,10 @@ impl Live {
             task: None,
             pending_input: None,
             starting: false,
-            waiting: None,
+            waiting: tracking::Approvals::default(),
         };
         app.refresh()?;
+        app.restore_tracking();
         Ok(app)
     }
 
@@ -421,8 +424,9 @@ impl Live {
             *lines = pipelines::details(&self.dev, &self.fleet, id)?;
         }
         if let Some(direct) = &self.direct
-            && !self.fleet.members.contains_key(direct.field("device"))
+            && !direct.key.current(&self.dev)?
         {
+            let _ = Bookmark::Task(direct.key.clone()).forget(&self.dev);
             self.direct = None;
             if matches!(self.sheet, Some(Sheet::Task)) {
                 self.sheet = None;
@@ -672,7 +676,9 @@ impl Live {
             self.task.is_none(),
             ui_text!("finish the current request first")
         );
-        let passive = matches!(&work, Work::Share(share::Action::Check(_, false)));
+        if let Work::Share(share::Action::Check(id)) = &work {
+            self.waiting.remove(id);
+        }
         let label = match &work {
             Work::File(files::Action::Open(_)) => ui_text!("Verifying file…"),
             Work::File(files::Action::Save(..)) => {
@@ -726,9 +732,7 @@ impl Live {
             Work::Report(_) => ui_text!("Verifying result files…"),
             Work::Start(_) => ui_text!("Starting background controller…"),
         };
-        if !passive {
-            self.note(label);
-        }
+        self.note(label);
         self.starting = matches!(&work, Work::Direct(req) if req.committing())
             || matches!(&work, Work::Pipeline(action) if action.commits())
             || matches!(
@@ -803,27 +807,21 @@ impl Live {
     }
 
     fn poll(&mut self) -> Result<bool> {
+        self.waiting.poll(&self.dev, &self.fleet);
         let Some(rx) = &self.task else {
             if self.show_deferred() {
                 return Ok(true);
             }
             if self.idle()
-                && self
-                    .waiting
-                    .as_ref()
-                    .is_some_and(|(_, time)| Instant::now() >= *time)
+                && !self.too_small
+                && let Some(answer) = self.waiting.ready(&self.dev)
             {
-                let id = self.waiting.as_ref().expect("scheduled check").0.clone();
-                self.dispatch(Work::Share(share::Action::Check(id, false)))?;
+                self.note("");
+                self.receive(answer, None)?;
                 return Ok(true);
             }
             return Ok(false);
         };
-        // A passive check may complete while someone is typing. Never
-        // turn a character from their next command into plan approval.
-        if self.waiting.is_some() && (!self.editor.text.is_empty() || self.editor.open()) {
-            return Ok(false);
-        }
         let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return Ok(false),
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -835,9 +833,13 @@ impl Live {
         self.stream = None;
         self.join_wait = None;
         let pending_input = self.pending_input.take();
-        self.waiting = None;
         self.starting = false;
         self.note("");
+        self.receive(result, pending_input)?;
+        Ok(true)
+    }
+
+    fn receive(&mut self, result: Result<Answer>, pending_input: Option<String>) -> Result<()> {
         match result {
             Ok(Answer::File(view)) => self.deferred.push_back(Sheet::File(view)),
             Ok(Answer::Device(profile)) => {
@@ -870,7 +872,10 @@ impl Live {
             }
             Ok(Answer::Waiting(id, names)) => {
                 self.note(ui_format!("Waiting for {names}   ·   use /review there. Esc to stop checking. Resume with /launch {id}",names=names,id=id,));
-                self.waiting = Some((id, Instant::now() + Duration::from_secs(2)));
+                if Bookmark::Approval(id.clone()).remember(&self.dev).is_err() {
+                    self.note(ui_text!("Tracking is only available in this session."));
+                }
+                self.waiting.add(id, false);
             }
             Ok(Answer::Started(run, job)) => {
                 self.focus(run)?;
@@ -895,7 +900,8 @@ impl Live {
             Ok(Answer::Message(text)) => self.note(text),
             Ok(Answer::Page(title, lines)) => self.deferred.push_back(Sheet::Page(title, lines)),
             Ok(Answer::Task(receipt)) => {
-                let activity = direct::Activity::watch(&self.dev, receipt);
+                let activity = direct::Activity::watch(&self.dev, receipt)?;
+                self.alerts.unwatch(&activity.key);
                 if self.idle() {
                     self.scroll = 0;
                     self.sheet = Some(Sheet::Task);
@@ -905,7 +911,12 @@ impl Live {
                         activity.field("task")
                     ));
                 }
-                if let Some(previous) = self.direct.replace(activity) {
+                if let Some(previous) = self.direct.replace(activity)
+                    && self
+                        .direct
+                        .as_ref()
+                        .is_none_or(|current| current.key != previous.key)
+                {
                     self.alerts.watch(previous);
                 }
             }
@@ -961,8 +972,7 @@ impl Live {
             }
         }
         self.show_deferred();
-        self.refresh()?;
-        Ok(true)
+        self.refresh()
     }
 
     fn agent_labels(&self, agents: &[String]) -> String {
@@ -1042,18 +1052,9 @@ impl Live {
         Ok((names, question.join(" ")))
     }
 
-    fn stop_checking(&mut self) -> bool {
-        if self.waiting.take().is_none() {
-            return false;
-        }
-        // Only a read-only status check can be in flight while waiting.
-        self.task = None;
-        true
-    }
-
     fn submit(&mut self, input: String) -> Result<bool> {
         let retry = editor::retryable(&input);
-        let busy = self.task.is_some() && self.waiting.is_none();
+        let busy = self.task.is_some();
         self.editor.retry = None;
         let result = self.submit_command(input);
         if result.is_err() {
@@ -1082,7 +1083,6 @@ impl Live {
             return Ok(false);
         }
         self.scroll = 0;
-        self.stop_checking();
         let plain = input
             .trim_end_matches(['?', '？', '.', '。'])
             .trim()
@@ -1129,6 +1129,7 @@ impl Live {
             "/chat" => self.open_thread(args)?,
             "/chats" => self.threads()?,
             "/alerts" => self.show_alerts()?,
+            "/tracking" => self.tracking(args)?,
             "/plan" | "/dismiss" => self.plan_action(cmd, args)?,
             "/status" | "/activity" if args.is_empty() && self.thread.is_some() => {
                 self.pipelines("/activity", &self.thread.clone().unwrap())?
@@ -1526,7 +1527,13 @@ impl Live {
             }
             return Ok(false);
         }
-        if k.code == Esc && self.sheet.is_none() && !self.editor.open() && self.stop_checking() {
+        if k.code == Esc
+            && self.sheet.is_none()
+            && !self.editor.open()
+            && self.editor.text.is_empty()
+            && self.task.is_none()
+            && self.waiting.stop(&self.dev)
+        {
             self.note(ui_text!(
                 "Stopped checking. Use /sent to resume. No job started."
             ));
@@ -1909,7 +1916,7 @@ pub fn run() -> Result<()> {
                     || app.snapshot.summary.as_ref().is_some_and(|s| s.pending > 0)
                     || app.direct.as_ref().is_some_and(direct::Activity::active)
                     || app.alerts.active()
-                    || app.waiting.is_some()
+                    || !app.waiting.is_empty()
                     || !app.snapshot.joining.is_empty()
                     || app.join_wait.is_some()
                     || matches!(

@@ -741,6 +741,13 @@ impl Delivery {
     /// Passive checks never resend source. No response here can start work.
     pub async fn check(&self, dev: &Device, config: &Settings, send: bool) -> Result<Vec<String>> {
         self.check_targets(dev)?;
+        let classify = |error| {
+            if send {
+                error
+            } else {
+                crate::activity::follow::classify(error)
+            }
+        };
         let mut pending = Vec::new();
         for (index, (device, revision)) in self.targets.iter().enumerate() {
             if *device == dev.id().to_string() {
@@ -748,6 +755,7 @@ impl Delivery {
             }
             let worker = Worker::connect(dev, device, config)
                 .await
+                .map_err(classify)
                 .with_context(|| format!("cannot reach {}", &device[..8]))?;
             ensure!(
                 dev.member(device)? == *revision,
@@ -763,7 +771,9 @@ impl Delivery {
                     .await
             };
             worker.close().await;
-            let reply = reply.with_context(|| format!("review on {}", &device[..8]))?;
+            let reply = reply
+                .map_err(classify)
+                .with_context(|| format!("review on {}", &device[..8]))?;
             ensure!(
                 reply["id"] == self.offer.id && reply["digest"] == self.offer.recipe.digest(),
                 "worker acknowledged different source"

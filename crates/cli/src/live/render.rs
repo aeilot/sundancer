@@ -1018,7 +1018,8 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         ui_text!("unlimited"),
         ui_text!("all portable output names"),
         ui_text!("Runs as the worker account without a sandbox. No model call."),
-        ui_text!("Last known state. Automatic refresh stopped."),
+        ui_text!("Automatic refresh stopped. Check /fleet and /grants."),
+        ui_text!("Tracking is only available in this session."),
         ui_text!("expired"),
         ui_text!("exhausted"),
         ui_text!("No attempts left"),
@@ -1042,6 +1043,7 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         ui_text!("Each worker chooses the runtime. Native scripts run without a sandbox."),
     ];
     if caution.iter().any(|s| line.contains(s))
+        || starts(ui_template!("Reconnecting in {}s"))
         || [
             ui_template!("Execution   {backend}   ·   no sandbox"),
             ui_template!("Execution   {}   ·   no sandbox"),

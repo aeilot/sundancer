@@ -220,23 +220,26 @@ fn typing_during_passive_review_never_confirms_or_interrupts_a_command() -> Resu
     let dir = tempdir()?;
     let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
     let (tx, rx) = mpsc::channel();
-    app.waiting = Some(("p-0".into(), Instant::now()));
-    app.task = Some(rx);
-    tx.send(Ok(Answer::Page("stale".into(), vec![]))).unwrap();
+    app.waiting.inject("p-0", rx);
+    tx.send(Ok(Answer::Page("approval".into(), vec![])))
+        .unwrap();
     type_text(&mut app, "/help");
     assert!(!app.poll()?);
     assert!(app.sheet.is_none());
     key(&mut app, Enter);
-    assert!(app.waiting.is_none() && app.task.is_none());
+    assert!(!app.waiting.is_empty() && app.task.is_none());
     assert!(!app.poll()?);
-    assert!(matches!(&app.sheet, Some(Sheet::Page(title,_)) if title != "stale"));
+    assert!(matches!(&app.sheet, Some(Sheet::Page(title,_)) if title != "approval"));
+    key(&mut app, Esc);
+    assert!(app.poll()?);
+    assert!(matches!(&app.sheet, Some(Sheet::Page(title,_)) if title == "approval"));
+    assert!(app.waiting.is_empty());
     key(&mut app, Esc);
     let (tx, rx) = mpsc::channel();
-    app.waiting = Some(("p-1".into(), Instant::now()));
-    app.task = Some(rx);
+    app.waiting.inject("p-1", rx);
     key(&mut app, Esc);
     assert!(tx.send(Ok(Answer::Page("stale".into(), vec![]))).is_err());
-    assert!(app.waiting.is_none() && app.task.is_none() && app.sheet.is_none());
+    assert!(app.waiting.is_empty() && app.task.is_none() && app.sheet.is_none());
     Ok(())
 }
 

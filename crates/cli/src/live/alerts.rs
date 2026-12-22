@@ -10,7 +10,11 @@ use std::{
 };
 use sundancer_beacon::Device;
 use sundancer_runtime::{
-    conversation::Conversation, matrix::Runs, pipeline::Pipelines, review::Pending,
+    activity::follow::{Bookmark, MAX_TASKS, Task},
+    conversation::Conversation,
+    matrix::Runs,
+    pipeline::Pipelines,
+    review::Pending,
 };
 use tempfile::NamedTempFile;
 
@@ -22,7 +26,7 @@ enum Kind {
     Run,
     Plan,
     Script,
-    Direct(String),
+    Direct(Task),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,9 +62,9 @@ impl Alert {
                 ui_format!("Script {id}", id = id,),
                 Action::ReviewScript(id.clone()),
             ),
-            Kind::Direct(peer) => (
-                format!("@{} / {id}", fleet.label(peer)),
-                Action::Task(direct::Request::status(peer, mission, id)),
+            Kind::Direct(t) => (
+                format!("@{} / {id}", fleet.label(&t.device)),
+                Action::Task(direct::Request::status(&t.device, mission, id)),
             ),
         }
     }
@@ -105,17 +109,21 @@ impl Feed {
         current: Option<&mut direct::Activity>,
         force: bool,
     ) -> Result<()> {
+        let roster = dev.roster()?;
+        let owner = dev.id().to_string();
         if let Some(task) = current
-            && task.refresh()
+            && task.key.in_roster(&owner, &roster)
+            && task.refresh(dev)
         {
             self.finished(task);
         }
         for _ in 0..self.background.len() {
             let mut task = self.background.pop_front().expect("watch count");
-            if dev.member(task.field("device")).is_err() {
+            if !task.key.in_roster(&owner, &roster) {
+                let _ = Bookmark::Task(task.key.clone()).forget(dev);
                 continue;
             }
-            if task.refresh() {
+            if task.refresh(dev) {
                 self.finished(&task);
             } else if task.active() {
                 self.background.push_back(task);
@@ -128,9 +136,8 @@ impl Feed {
         {
             return Ok(());
         }
-        let roster = dev.roster()?;
         self.direct
-            .retain(|a| matches!(&a.kind,Kind::Direct(d) if roster.members.contains_key(d)));
+            .retain(|a| matches!(&a.kind,Kind::Direct(t) if t.in_roster(&owner, &roster)));
         let mut cards = vec![];
         for (mission, id) in Conversation::pending_reviews(dev.home())? {
             cards.push(Alert {
@@ -193,20 +200,39 @@ impl Feed {
     }
     pub(super) fn watch(&mut self, task: direct::Activity) {
         if task.active() {
-            if self.background.len() >= 16 {
+            self.background.retain(|item| item.key != task.key);
+            if self.background.len() >= MAX_TASKS - 1 {
                 self.background.pop_front();
             }
             self.background.push_back(task);
         }
     }
+    pub(super) fn stop(&mut self, dev: &Device) {
+        for task in self.background.drain(..) {
+            let _ = Bookmark::Task(task.key).forget(dev);
+        }
+    }
+
+    pub(super) fn unwatch(&mut self, key: &Task) {
+        self.background.retain(|item| &item.key != key);
+        self.direct
+            .retain(|a| !matches!(&a.kind,Kind::Direct(t) if t==key));
+    }
+
+    pub(super) fn following(&self) -> impl Iterator<Item = &direct::Activity> {
+        self.background.iter()
+    }
     fn finished(&mut self, task: &direct::Activity) {
         let entry = Alert {
-            kind: Kind::Direct(task.field("device").into()),
+            kind: Kind::Direct(task.key.clone()),
             mission: task.field("mission").into(),
             id: task.field("task").into(),
             state: task.field("state").into(),
         };
         if !self.direct.contains(&entry) {
+            if task.restored {
+                self.away.insert(entry.key());
+            }
             self.direct.push_front(entry);
             self.direct.truncate(32);
         }
@@ -270,7 +296,11 @@ impl Live {
         }
         feed.seen = feed.local.iter().map(Alert::key).collect();
         feed.away.clear();
-        feed.direct.clear();
+        for a in feed.direct.drain(..) {
+            if let Kind::Direct(t) = a.kind {
+                let _ = Bookmark::Task(t).forget(&self.dev);
+            }
+        }
         if feed.save(self.dev.home()).is_err() {
             self.note(ui_text!(
                 "Could not save read status. Notifications may reappear."

@@ -6656,4 +6656,60 @@ text_catalog! {
         "다른 계획이 이미 사용하는 파이프라인 ID입니다",
         "el ID del flujo ya pertenece a otro plan"
     ],
+    "Automatic refresh stopped. Check /fleet and /grants." => [
+        "自动刷新已停止。请检查 /fleet 和 /grants。",
+        "自動重新整理已停止。請檢查 /fleet 和 /grants。",
+        "自動更新を停止しました。/fleet と /grants を確認してください。",
+        "자동 새로고침이 멈췄습니다. /fleet 과 /grants 를 확인하세요.",
+        "La actualización automática se detuvo. Revisa /fleet y /grants."
+    ],
+    "Tracking is only available in this session." => [
+        "仅本次会话可跟踪进度。",
+        "僅本次工作階段可跟蹤進度。",
+        "追跡はこのセッションのみ有効です。",
+        "이 세션에서만 추적할 수 있습니다.",
+        "El seguimiento solo está disponible en esta sesión."
+    ],
+    "Tracking stopped. Running work continues." => [
+        "已停止跟踪，正在执行的任务将继续运行。",
+        "已停止跟蹤，正在執行的任務將繼續執行。",
+        "追跡を停止しました。実行中の作業は継続します。",
+        "추적이 중지됐습니다. 실행 중인 작업은 계속됩니다.",
+        "Seguimiento detenido. El trabajo en curso continúa."
+    ],
+    "Status checks only. /tracking off stops following without cancelling work." => [
+        "仅查询状态。输入 /tracking off 可停止跟踪，任务继续运行。",
+        "僅查詢狀態。輸入 /tracking off 可停止跟蹤，任務繼續執行。",
+        "状態確認のみ。/tracking off で作業を取り消さず追跡を終了。",
+        "상태만 확인합니다. /tracking off 로 작업을 취소하지 않고 추적을 멈춥니다.",
+        "Solo se consulta el estado. /tracking off detiene el seguimiento sin cancelar el trabajo."
+    ],
+    "Awaiting approval" => [
+        "等待审批",
+        "等待審批",
+        "承認待ち",
+        "승인 대기 중",
+        "Pendiente de aprobación"
+    ],
+    "No active checks." => [
+        "当前没有跟踪项目。",
+        "目前沒有跟蹤專案。",
+        "追跡中の項目はありません。",
+        "추적 중인 항목이 없습니다.",
+        "No hay seguimientos activos."
+    ],
+    "Tracking" => [
+        "进度跟踪",
+        "進度跟蹤",
+        "追跡",
+        "추적",
+        "Seguimiento"
+    ],
+    "Follow active tasks and approvals" => [
+        "跟踪任务与审批进度",
+        "跟蹤任務與審批進度",
+        "進行中のタスクと承認を追跡",
+        "작업 및 승인 진행 상황 추적",
+        "Seguir tareas y aprobaciones activas"
+    ],
 }

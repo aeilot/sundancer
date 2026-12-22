@@ -18,7 +18,7 @@ pub(super) enum Action {
     Example(String),
     File(String),
     Deliver(Box<Dispatch>),
-    Check(String, bool),
+    Check(String),
     Approve(Box<Review>),
     Decline(String),
 }
@@ -464,7 +464,12 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
     Ok(Answer::Page(ui_text!("Device check").into(), lines))
 }
 
-async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> Result<Answer> {
+pub(super) async fn check(
+    dev: &Device,
+    fleet: &Fleet,
+    delivery: Delivery,
+    send: bool,
+) -> Result<Answer> {
     let id = &delivery.offer.id;
     let runs = Runs::open(dev.home())?;
     if runs.exists(id)? {
@@ -477,6 +482,9 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
     config.offline = true;
     config.concurrency = delivery.targets.len();
     let pending = delivery.check(dev, &config, send).await.map_err(|error| {
+        if error.is::<sundancer_runtime::activity::follow::Disconnected>() {
+            return error;
+        }
         anyhow::anyhow!(ui_format!(
             "{error:#}. Check /sent for request {id}.",
             error = error,
@@ -586,7 +594,7 @@ pub(super) async fn perform(
             )
             .await
         }
-        Action::Check(id, send) => check(dev, fleet, Delivery::load(dev, &id)?, send).await,
+        Action::Check(id) => check(dev, fleet, Delivery::load(dev, &id)?, true).await,
         Action::Approve(request) => {
             let grant = review::approve(dev, *request)?;
             Ok(Answer::Message(ui_format!(
@@ -711,7 +719,7 @@ impl Live {
             }
             "/launch" => {
                 ensure!(!args.is_empty(), ui_text!("choose a request from /sent"));
-                self.dispatch(Work::Share(Action::Check(args.to_owned(), true)))?;
+                self.dispatch(Work::Share(Action::Check(args.to_owned())))?;
             }
             _ => bail!(ui_text!("unknown review action")),
         }

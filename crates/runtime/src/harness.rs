@@ -209,7 +209,7 @@ impl<'a> Harness<'a> {
         self.receipt(mission, task, status)
     }
 
-    fn receipt(&self, mission: &str, task: &str, status: Value) -> Result<Value> {
+    pub(crate) fn receipt(&self, mission: &str, task: &str, status: Value) -> Result<Value> {
         ensure!(
             status["mission_id"] == mission
                 && status["task_id"] == task

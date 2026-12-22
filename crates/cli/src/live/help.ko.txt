@@ -38,6 +38,7 @@ C 비공개 초대 복사   ·   M 수동   ·   V 표시   ·   /join 붙여넣
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 정보   T 작업 준비   L 작업   ·   /grants here   ·   /revoke ID
 
+/tracking   상태 확인 목록   ·   /tracking off 작업 취소 없이 추적 중지
 /alerts   결과 및 승인 대기   ·   /activity [MISSION] 최근 작업
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID
 /tasks @arch   ·   /tasks @arch MISSION ID   ·   /results task

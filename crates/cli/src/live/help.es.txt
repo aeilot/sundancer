@@ -38,6 +38,7 @@ Los scripts nativos usan la cuenta del nodo sin aislamiento del SO. Lee todo el 
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter Detalles   T Preparar tarea   L Tareas   ·   /grants here   ·   /revoke ID
 
+/tracking   Ver consultas de estado   ·   /tracking off Dejar de seguir sin cancelar el trabajo
 /alerts   Resultados y aprobaciones pendientes   ·   /activity [MISSION] Trabajo reciente
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID
 /tasks @arch   ·   /tasks @arch MISSION ID   ·   /results task

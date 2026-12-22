@@ -62,12 +62,33 @@ printf 'finished\\n' > run.log
             script.write_text("exit 78\n")
             approve(ui)
             ui.expect("Waiting for @studio")
+            ui.send("/doctor\r")
+            ui.expect("Device check")
+            ui.close_sheet()
+            ui.send("/tracking\r")
+            ui.expect("Awaiting approval")
+            ui.expect("/sent")
+            ui.close_sheet()
+            ui.send("/activity demo\r")
+            ui.expect("No matching work yet.")
             remote.send("/review\r")
             remote.expect("Review incoming script")
             remote.expect("one, two")
             assert "exit 78" not in remote.screen()
             approve(remote)
             remote.expect("Approved p-")
+            # Passive checks continue behind the page. Confirmation cannot
+            # cover it or consume a key intended for that page.
+            def ready_behind_page():
+                # Like a terminal emulator, drain the PTY while polling.
+                # Otherwise a full tty buffer stalls the event loop.
+                ui.settle(0.12)
+                assert "No matching work yet." in ui.screen() and "Review master plan" not in ui.screen()
+                turns = history()
+                return turns and turns[-1]["state"] == "review"
+
+            until(ready_behind_page, "approval while browsing", timeout=25)
+            ui.close_sheet()
             ui.expect("Review master plan", 25)
             assert not get("pipeline", "list")
             ui.close_sheet()

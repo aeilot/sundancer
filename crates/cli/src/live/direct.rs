@@ -4,8 +4,12 @@ use super::{Answer, Fleet, Work, picker};
 use crate::tasks::Action;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{thread, time::Duration};
-use sundancer_beacon::{Device, Dial};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+use sundancer_beacon::Device;
+use sundancer_runtime::activity::follow::{Bookmark, Disconnected, Task};
 use sundancer_runtime::{harness, plan};
 use tokio::sync::mpsc;
 
@@ -235,77 +239,150 @@ impl Request {
     }
 }
 
-/// Follow only the task the operator started or inspected. Replacing the
-/// receiver discards stale replies, including those for an old device alias.
+/// Follow only an explicitly opened task. The worker always rechecks access.
+/// A bookmark is only a lookup key, never enough to construct a submission.
 pub(super) struct Activity {
     pub(super) receipt: Value,
-    updates: Option<mpsc::Receiver<Value>>,
+    pub(super) key: Task,
+    pub(super) restored: bool,
+    updates: Option<mpsc::Receiver<Update>>,
+    retry_at: Option<Instant>,
+    last_seen: Option<Instant>,
+    saved: bool,
+}
+
+enum Update {
+    Receipt(Value),
+    Retry(Instant),
+    Stopped,
+}
+
+const INTERVAL: Duration = Duration::from_secs(2);
+const MAX_DELAY: Duration = Duration::from_secs(30);
+
+async fn follow(dev: Device, key: Task, tx: mpsc::Sender<Update>, restored: bool) {
+    let mut delay = if restored { Duration::ZERO } else { INTERVAL };
+    let mut retrying = false;
+    loop {
+        tokio::select! {
+            _ = tx.closed() => break,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        // Retry a known route first. A later attempt can also browse for
+        // this paired identity when its network address has changed.
+        let timeout = Duration::from_secs(if retrying { 16 } else { 5 });
+        let checked = tokio::select! {
+            _ = tx.closed() => break,
+            result = tokio::time::timeout(timeout,key.status(&dev,retrying)) => result,
+        };
+        let event = match checked {
+            Ok(Ok(receipt)) => {
+                retrying = false;
+                delay = INTERVAL;
+                Update::Receipt(receipt)
+            }
+            Ok(Err(error)) if !error.is::<Disconnected>() => Update::Stopped,
+            _ => {
+                delay = if retrying {
+                    (delay * 2).min(MAX_DELAY)
+                } else {
+                    INTERVAL
+                };
+                retrying = true;
+                Update::Retry(Instant::now() + delay)
+            }
+        };
+        let done = match &event {
+            Update::Receipt(receipt) => receipt["terminal"] == true,
+            Update::Stopped => true,
+            Update::Retry(_) => false,
+        };
+        if tx.send(event).await.is_err() || done {
+            break;
+        }
+    }
 }
 
 impl Activity {
-    pub(super) fn watch(dev: &Device, receipt: Value) -> Self {
+    pub(super) fn watch(dev: &Device, receipt: Value) -> Result<Self> {
+        let key = Task::new(
+            dev,
+            field(&receipt, "device"),
+            field(&receipt, "mission"),
+            field(&receipt, "task"),
+        )?;
+        let bookmark = Bookmark::Task(key.clone());
+        let saved = if receipt["terminal"] == false {
+            bookmark.remember(dev).is_ok()
+        } else {
+            let _ = bookmark.forget(dev);
+            true
+        };
+        Ok(Self::begin(dev, key, receipt, false, saved))
+    }
+
+    pub(super) fn restore(dev: &Device, key: Task) -> Self {
+        let receipt = json!({"device":key.device,"mission":key.mission,"task":key.id,
+            "state":"unknown","terminal":false});
+        Self::begin(dev, key, receipt, true, true)
+    }
+
+    fn begin(dev: &Device, key: Task, receipt: Value, restored: bool, saved: bool) -> Self {
         let mut activity = Self {
+            key,
             receipt,
             updates: None,
+            restored,
+            saved,
+            retry_at: None,
+            last_seen: (!restored).then(Instant::now),
         };
         if activity.receipt["terminal"] != false {
             return activity;
         }
         let dev = dev.clone();
-        let device = activity.field("device").to_owned();
-        let mission = activity.field("mission").to_owned();
-        let task = activity.field("task").to_owned();
+        let key = activity.key.clone();
         let (tx, rx) = mpsc::channel(1);
         activity.updates = Some(rx);
         thread::spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-            else {
-                return;
-            };
-            rt.block_on(async move {
-                loop {
-                    tokio::select! {
-                        _ = tx.closed() => break,
-                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-                    }
-                    let status = Action::Status {
-                        mission: mission.clone(),
-                        task: task.clone(),
-                    };
-                    let dial = Dial {
-                        no_mdns: true,
-                        ..Default::default()
-                    };
-                    let Ok(Ok(receipt)) = tokio::time::timeout(
-                        Duration::from_secs(5),
-                        status.execute(&dev, &device, dial),
-                    )
-                    .await
-                    else {
-                        break;
-                    };
-                    let done = receipt["terminal"] == true;
-                    if tx.send(receipt).await.is_err() || done {
-                        break;
-                    }
-                }
-            });
+            {
+                rt.block_on(follow(dev, key, tx, restored));
+            }
         });
         activity
     }
 
-    pub(super) fn refresh(&mut self) -> bool {
-        let watching = self.active();
-        if let Some(rx) = &mut self.updates {
-            match rx.try_recv() {
-                Ok(value) => self.receipt = value,
-                Err(mpsc::error::TryRecvError::Disconnected) => self.updates = None,
-                Err(mpsc::error::TryRecvError::Empty) => {}
+    pub(super) fn refresh(&mut self, dev: &Device) -> bool {
+        let Some(rx) = &mut self.updates else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(Update::Receipt(value)) => {
+                self.receipt = value;
+                self.last_seen = Some(Instant::now());
+                self.retry_at = None;
+                if self.receipt["terminal"] == true {
+                    self.updates = None;
+                    return true;
+                }
             }
+            Ok(Update::Retry(at)) => self.retry_at = Some(at),
+            Ok(Update::Stopped) | Err(mpsc::error::TryRecvError::Disconnected) => {
+                // Discard cached metrics and file names on a denied query.
+                // The execution may continue. No terminal state is inferred.
+                self.receipt = json!({"device":self.key.device,"mission":self.key.mission,"task":self.key.id,
+                    "state":"unavailable","terminal":false});
+                self.updates = None;
+                self.retry_at = None;
+                let _ = Bookmark::Task(self.key.clone()).forget(dev);
+                return true;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {}
         }
-        watching && self.receipt["terminal"] == true
+        false
     }
 
     pub(super) fn active(&self) -> bool {
@@ -313,7 +390,15 @@ impl Activity {
     }
 
     pub(super) fn stale(&self) -> bool {
-        self.updates.is_none() && self.receipt["terminal"] == false
+        self.retry_at.is_some() || (self.updates.is_none() && self.receipt["terminal"] == false)
+    }
+
+    fn retry_in(&self) -> Option<u64> {
+        self.retry_at.map(|at| {
+            at.saturating_duration_since(Instant::now())
+                .as_secs()
+                .saturating_add(1)
+        })
     }
 
     pub(super) fn field(&self, key: &str) -> &str {
@@ -322,7 +407,9 @@ impl Activity {
 
     pub(super) fn state(&self) -> String {
         let state = super::language::state(self.field("state"));
-        if self.stale() {
+        if let Some(seconds) = self.retry_in() {
+            ui_format!("Reconnecting in {}s", seconds)
+        } else if self.stale() {
             ui_format!("{state}   ·   last known", state = state,)
         } else if let Some(code) = self.receipt["exit_code"].as_i64() {
             ui_format!("{state}   ·   exit {code}", state = state, code = code,)
@@ -370,10 +457,25 @@ impl Activity {
         }
         if result["terminal"] == false {
             lines.push(String::new());
-            if self.stale() {
-                lines.push(ui_text!("Last known state. Automatic refresh stopped.").into());
+            if let Some(seconds) = self.retry_in() {
+                lines.push(ui_format!("Reconnecting in {}s", seconds));
+                if let Some(when) = self.last_seen {
+                    lines.push(ui_format!(
+                        "Last verified {}s ago. Checking status only.",
+                        when.elapsed().as_secs()
+                    ));
+                }
+                lines.push(ui_format!(
+                    "If the address changed, use /route @{} HOST:PORT.",
+                    label
+                ));
+            } else if self.stale() {
+                lines.push(ui_text!("Automatic refresh stopped. Check /fleet and /grants.").into());
             } else {
                 lines.push(ui_text!("Following this task in Mission Control.").into());
+            }
+            if !self.saved {
+                lines.push(ui_text!("Tracking is only available in this session.").into());
             }
             lines.push(ui_format!(
                 "Refresh with /tasks @{label} {mission} {task}",

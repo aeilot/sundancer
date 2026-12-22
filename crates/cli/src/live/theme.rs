@@ -281,7 +281,7 @@ impl Live {
     }
 
     fn theme_notice(&mut self, message: String) {
-        if self.waiting.is_none() && self.task.is_none() && self.approving.is_none() {
+        if self.waiting.is_empty() && self.task.is_none() && self.approving.is_none() {
             self.note(message);
         }
     }

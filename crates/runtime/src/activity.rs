@@ -1,5 +1,7 @@
 //! A bounded activity feed. Do not keep an independent copy of a remote
 //! worker's task list after its grant expires or the device leaves the fleet.
+pub mod follow;
+
 use crate::{
     harness::{Harness, PAGE_SIZE},
     matrix::Runs,
