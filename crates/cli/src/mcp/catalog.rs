@@ -99,13 +99,13 @@ fn distributed() -> Vec<Value> {
         ),
         tool(
             "list_programs",
-            "Read a worker's platform, resource pools and programs granted to this controller. Check mission, positional argument rules, outputs, expiry and remaining runs. Supply mission to include authorized analysis agents.",
+            "Read a worker's platform, pools and grants. Check mission, script and snapshot, execution backend, argument rules, outputs, expiry and remaining runs. Supply mission to include authorized analysts.",
             json!({"mission":id}),
             &[],
         ),
         tool(
             "start_task",
-            "Run one approved native program in the background. Consumes grant budget and can have side effects. Retry the exact same request after a disconnect. Never pass shell text.",
+            "Run one approved program with the worker's chosen backend. Consumes grant budget and can have side effects. After a disconnect check task_status before replaying the exact same request and task ID. Never pass shell text.",
             json!({"mission":id,"grant":id,"task":task,"args":{"type":"array","maxItems":32,
                 "description":"Ordered strings matching the grant. Use canonical decimal strings for integer ranges.",
                 "items":{"type":"string","maxLength":256}}}),
@@ -189,8 +189,10 @@ fn pipelines() -> Vec<Value> {
     );
     let stage = object(
         json!({
-            "id":id,"needs":{"type":"array","items":id,"uniqueItems":true},
-            "targets":{"type":"array","items":target,"minItems":1,"maxItems":8},
+            "id":id,"needs":{"type":"array","items":id,"uniqueItems":true,
+                "description":"Require these stages to succeed first. A script does not inherit upstream files."},
+            "targets":{"type":"array","items":target,"minItems":1,"maxItems":8,
+                "description":"Alternatives for one stage. Use separate stages to run on multiple devices."},
             "requires":requirements, "max_attempts":{"type":"integer","minimum":1,"maximum":3,"default":1},
             "args":{"type":"array","items":{"type":"string","maxLength":256},"maxItems":32},
             "digest":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"Optional required script digest."},
@@ -222,12 +224,12 @@ fn pipelines() -> Vec<Value> {
         ),
         tool(
             "preview_pipeline",
-            "Check dependencies and rank eligible workers. No tasks or agent calls are started.",
+            "Check first-attempt grants across the whole graph without starting work or reserving uses. Inspect budget.status, shortfall and stage choices. Resolve insufficient or incompatible plans before starting. Unconfirmed means availability is uncertain.",
             plan.clone(),
         ),
         tool(
             "start_pipeline",
-            "Submit an immutable graph of granted tasks. Analysis stages require mcp --allow-agents, user approval and separate grants. Can consume budgets.",
+            "Submit the reviewed graph with its original ID. Admission rechecks grants and can consume uses. Analysis stages require mcp --allow-agents, user approval and separate grants.",
             plan,
         ),
         tool(
@@ -242,7 +244,7 @@ fn pipelines() -> Vec<Value> {
         ),
         tool(
             "cancel_pipeline",
-            "Stop new dispatches and request cancellation of native tasks. In-flight model calls may finish.",
+            "Stop new dispatches and request cancellation of running tasks. In-flight model calls may finish.",
             by_id,
         ),
         tool(
