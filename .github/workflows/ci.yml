@@ -54,6 +54,7 @@ jobs:
       - run: python3 -B dev/v1/scripts.py
       - run: python3 -B dev/v1/workspace.py
       - run: python3 -B dev/v1/recovery.py
+      - run: python3 -B dev/v1/test_daily.py
       - run: python3 -B dev/v1/daily.py
       - run: python3 -B dev/v1/language.py
       - run: python3 -B dev/v1/streaming.py

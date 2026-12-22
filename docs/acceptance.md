@@ -72,7 +72,8 @@ The [CI workflow](../.github/workflows/ci.yml) builds and tests on macOS and Ubu
 | Put an unrelated file at the download destination | Preserve user bytes, report `collect_existing` and recover the same attempt after the conflict is resolved. | [Experiment CLI](../crates/cli/tests/experiment.rs) |
 | Restart an endpoint at a new address or open another terminal view while awaiting approval | Reconcile the same identity and restore the outstanding decision without submitting work. | [Recovery](../dev/v1/recovery.py) |
 | Fill the first task page with pipeline children | Activity still lists the older authorized direct task. | [Activity](../crates/runtime/src/activity.rs), [pipeline CLI](../crates/cli/tests/pipeline.rs) |
-| Discover Python cases that all skip on a platform | Reject the result without writing a passing CI file. A mixed suite with one passing test and one skip can succeed. | [Daily CI](../dev/v1/daily.py), [runner](../examples/ci.sh) |
+| Discover only skipped or zero tests on a platform | Python and Cargo produce no passing CI file. A passing Cargo target followed by a failure preserves the error. Mixed passing and skipped cases report the actual passes. | [Daily CI](../dev/v1/daily.py), [runner](../examples/ci.sh) |
+| A file passes its digest check but violates a result rule | Reject insufficient passing tests on either worker, invalid match indices, non-finite scores and unexpected counts. Exclude partial scans from storage growth. | [Result and journal tests](../dev/v1/test_daily.py) |
 | Reach a worker queue and pool limit simultaneously | Enforce both limits. Cancellation of waiting work creates no launched process. | [Admission tests](../crates/cli/tests/offline.rs) |
 | Request diagnostics with private names or linked files in the workspace | Produce bounded counts without private file contents or device names. Never replace an existing report. | [Diagnostics CLI](../crates/cli/tests/diagnostics.rs) |
 

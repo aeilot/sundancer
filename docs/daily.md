@@ -96,10 +96,22 @@ Prepare a clean, reviewed `project/` directory containing only required files. U
 | Value for both `grant add --arg` and `daily.py ci --suite` | Operation in `project/` |
 | --- | --- |
 | `python` | Discover standard-library unit tests under `tests/`. Require a successful run and at least one passing test on each worker. Skipped and expected-failure cases alone cannot qualify |
-| `cargo` | Run `cargo test --locked --offline --workspace` with a committed lock file and a populated local cache |
+| `cargo` | Run `cargo test --locked --offline --workspace` with a committed lock file and a populated local cache. Require at least one pass in the standard Rust test summaries on each worker |
 | `shell` | Run `/bin/sh -eu tests/check.sh` |
 
 The grant restricts which suite runs. Review code executed by the suite, including build scripts. An offline Cargo resolver cannot prevent a test from using the network. The snapshot runner uses native execution in this release.
+
+### Check the meaning of an output
+
+The Python and Cargo runners write the number of successful tests to `ci.json` as `tests_passed`. Empty suites and suites that only skip tests fail. Cargo must exit successfully even when earlier targets passed. The runner sums standard libtest summaries across targets and doctests. A custom harness without recognizable summaries needs its own reviewed check. The shell suite relies on the exit status of `tests/check.sh` and makes no claim about a test count.
+
+After checking the original receipt and file digest, `verify` applies all requested rules to **each** worker. For example, require ten passes on both workers in a Cargo or Python run.
+
+```sh
+python3 examples/daily.py verify "$RUN" --min-passed 10 --require arch --journal ./field-log
+```
+
+Use `--require FIELD` for a non-null top-level field, `--range FIELD MIN MAX` for a finite number within inclusive bounds and `--samples FIELD N` for an array of exactly N elements. Repeat rules to require several checks. A retrieval run with three queries can use `--samples matches 3 --range k 1 10`. A missing counter fails `--min-passed`, including for shell jobs. Checks do not start jobs. A failed check exits with an error and adds no success record. A journal counts runs verified at least once. Recheck the current policy before using a result.
 
 ### Test Sundancer itself
 
@@ -176,9 +188,10 @@ The verification tool checks the receipt and output against the plan. The [GPU a
 
 ## Field procedure
 
-Use a dedicated private journal per test period. Capture a local baseline with `sundancer diagnostics --save before.json`. For each CI or retrieval pipeline, record its state after starting and after each interruption. Keep failed and incomplete work in the record. Run `verify` once the files are available.
+Use a dedicated private journal per device, build and test period. Keep it outside the Sundancer home. Run `sample` before the first job and after each drill on the same device. For each CI or retrieval pipeline, record its state after starting and after each interruption. Keep failed and incomplete work in the record. Run `verify` once the files are available.
 
 ```sh
+python3 examples/daily.py sample ./field-log
 python3 examples/daily.py observe "$RUN" --journal ./field-log
 python3 examples/daily.py summary ./field-log
 ```
@@ -193,6 +206,8 @@ sundancer diagnostics --save after.json
 
 Use `connection`, `route`, `approval`, `budget`, `restart`, `collection`, `retry`, `manual-resume` or `other`. Deliberate approvals have a separate category. Two notes for one run count as two interventions and one affected run.
 
+Add `--recovery-ms N` to a note once per disruption if you measured the time to the first verified status on the same clock. Omit it when timing is incomplete. Record a confirmed incident with `python3 examples/daily.py incident ./field-log duplicate-execution --run "$RUN"` or use `lost-result`. Confirm this from receipts before recording it. A temporary outage or an approved retry alone does not establish loss or duplication.
+
 | Summary field | Interpretation |
 | --- | --- |
 | `days_with_records` | UTC dates with a new record. Re-reading an identical checkpoint adds no day. |
@@ -200,6 +215,8 @@ Use `connection`, `route`, `approval`, `budget`, `restart`, `collection`, `retry
 | `verified` | Checks that read and validate the original files and receipts. A status of `succeeded` alone is insufficient. |
 | `unverified_by_last_state` | Runs without a successful verification, grouped by last recorded state. Observe again after recovery. |
 | `interventions`, `runs_with_interventions`, `unlinked_interventions` | Actions by reason, distinct affected runs and notes without a pipeline. |
+| `observed_recoveries`, `total_recovery_ms`, `reported_incidents` | Only explicitly timed recoveries and reported incidents. With no timing the total is null. |
+| `storage` | Change in logical and allocated bytes between the first and last complete local scans. Incomplete scans are counted separately. See [scan limits](troubleshooting.md#local-diagnostics). |
 
 Each event uses a derived run key, counts, elapsed time from the controller checkpoint and a UTC day. Verified entries also include platform labels. The journal omits device names, raw IDs, prompts, logs and data. A derived key can still link observations. Keep this directory private. Use a separate private incident note for symptoms and precise downtime.
 

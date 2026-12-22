@@ -57,6 +57,7 @@ def suites(root):
     env = dict(os.environ, SUNDANCER_OUTPUT_DIR=str(root), CARGO_TARGET_DIR=str(root / "target"))
 
     def run(suite):
+        (root / "ci.json").unlink(missing_ok=True)
         return subprocess.run(["/bin/sh", EXAMPLES / "ci.sh", suite], cwd=root, env=env,
                               capture_output=True, text=True, timeout=45)
 
@@ -71,15 +72,36 @@ def suites(root):
                                        "    def test_add(self): self.assertEqual(1+2, 3)\n")
     check = run("python")
     assert check.returncode == 0 and "Ran 2 tests" in check.stderr and "skipped=1" in check.stderr, check
-    assert json.loads((root / "ci.json").read_text())["suite"] == "python"
+    report = json.loads((root / "ci.json").read_text())
+    assert report["suite"] == "python" and report["tests_passed"] == 1
     (project / "src").mkdir()
-    (project / "src/lib.rs").write_text("#[test] fn add() { assert_eq!(1+2,3); }\n")
+    lib = project / "src/lib.rs"
+    lib.write_text("pub fn add(a:u8, b:u8) -> u8 {a+b}\n")
     (project / "Cargo.toml").write_text('[package]\nname="probe"\nversion="1.0.0"\nedition="2021"\n')
     subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=project, env=env, check=True, timeout=20)
+
+    def cargo(expected):
+        check = run("cargo")
+        assert check.returncode == (0 if expected else 1), check
+        if not expected:
+            assert "0 passed" in check.stdout and not (root / "ci.json").exists(), check
+            return
+        report = json.loads((root / "ci.json").read_text())
+        assert report["suite"] == "cargo" and report["tests_passed"] == expected, report
+
+    cargo(0)
+    lib.write_text("#[test] #[ignore] fn skipped() { panic!() }\n")
+    cargo(0)
+    lib.write_text("#[test] fn add() { assert_eq!(1+2,3); }\n")
+    cargo(1)
+    integration = tests / "probe.rs"
+    integration.write_text("#[test] fn ok() {}\n#[test] #[ignore] fn skipped() { panic!() }\n")
+    cargo(2)
+    integration.write_text("#[test] fn fails() { assert_eq!(1+2,4); }\n")
     check = run("cargo")
-    assert check.returncode == 0 and "1 passed" in check.stdout, check
-    assert json.loads((root / "ci.json").read_text())["suite"] == "cargo"
-    print("PASS  Python and offline Cargo suites. Empty and entirely skipped Python suites rejected.")
+    assert check.returncode == 101 and "1 passed" in check.stdout and "1 failed" in check.stdout, check
+    assert not (root / "ci.json").exists()
+    print("PASS  Python and offline Cargo. Empty, skipped and failed suites rejected. Passing targets counted.")
 
 
 def ci(root, container, worker=NATIVE):
@@ -112,8 +134,16 @@ def ci(root, container, worker=NATIVE):
             assert observed["state"] == "succeeded" and observed["attempts"] == 2
         unchecked = daily(env, "summary", journal)
         assert unchecked["unverified_by_last_state"] == {"succeeded": 1} and not unchecked["verified"]
+        # The shell suite has no test counter. A stricter request must fail
+        # closed even when both artifact digests and exit codes are correct.
+        rejected = subprocess.run(
+            [sys.executable, "-B", EXAMPLES / "daily.py", "verify", plan["id"], "--journal", journal,
+             "--min-passed", "1"], env=dict(env, SUNDANCER_BIN=str(NATIVE)),
+            capture_output=True, text=True, timeout=40)
+        assert rejected.returncode and "passing tests" in rejected.stderr and not daily(
+            env, "summary", journal)["verified"], rejected
         for _ in range(2):
-            report = daily(env, "verify", plan["id"], "--journal", journal)
+            report = daily(env, "verify", plan["id"], "--journal", journal, "--require", "arch")
             assert report["attempts"] == report["workers"] == 2
         daily(env, "note", journal, "route")
         counts = daily(env, "summary", journal)
@@ -174,7 +204,8 @@ def retrieval(root):
         vendor = "apple" if sys.platform == "darwin" else "nvidia"
         plan = daily(env, "retrieval", "daily-gpu", snap, "--peer", "@local", "--gpu", vendor)
         submit(env, plan)
-        report = daily(env, "verify", plan["id"])
+        report = daily(env, "verify", plan["id"], "--range", "k", "1", "10",
+                       "--samples", "matches", "3", "--require", "corpus_rows")
         saved = json.loads(native(env, "pipeline", "read", plan["id"], "search", "matches.json"))
         assert hashlib.sha256(saved["content"].encode()).hexdigest() == saved["digest"]
         actual = json.loads(saved["content"])
