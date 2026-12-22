@@ -1476,8 +1476,8 @@ text_catalog! {
         "No hay agente principal local disponible. Consulta /setup y /usage"
     ],
     "CLI default" => [
-        "CLI 默认模型",
-        "CLI 預設模型",
+        "CLI 默认值",
+        "CLI 預設值",
         "CLI の既定値",
         "CLI 기본값",
         "Predeterminado de la CLI"

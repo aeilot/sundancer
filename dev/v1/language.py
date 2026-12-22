@@ -33,6 +33,11 @@ def exercise_locale(env, script, row):
         ui.expect(agent)
         ui.expect("Gemini")
         ui.close_sheet()
+        if code == "zh-TW":
+            ui.send("/effort claude\r")
+            ui.expect("思考強度")
+            ui.expect("CLI 預設值")
+            ui.close_sheet()
         ui.send("/request @local\r")
         ui.expect(script_text + " (.py .sh .bash .js .rb)")
         ui.resize(40, 14)
@@ -68,6 +73,20 @@ def exercise(root):
     script.write_text("# signed text stays unchanged\necho 'Results' > Results.txt\n")
     with serve(env), Terminal(env, command=[NATIVE]) as ui:
         ui.expect("控制面板")
+        ui.send("/effort\r")
+        ui.expect("思考强度")
+        ui.expect("/effort codex")
+        ui.send("\r")
+        ui.expect("/effort codex high")
+        ui.expect("CLI 默认值")
+        ui.send("\x1b[B" * 3 + "\r")
+        ui.expect("思考强度   ·   codex   ·   high")
+        assert json.loads(native(env, "effort", "codex"))[0]["effort"] == "high"
+        assert json.loads(native(env, "effort", "claude"))[0]["effort"] == "default"
+        ui.send("/effort codex default\r")
+        ui.expect("思考强度   ·   codex   ·   default")
+        assert json.loads(native(env, "effort", "codex"))[0]["effort"] == "default"
+        assert not json.loads(native(env, "chat", "list"))
         ui.send("/help\r")
         ui.expect("空行按")
         ui.expect("界面语言")
