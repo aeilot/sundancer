@@ -3,7 +3,7 @@
 //! caller can grant trust or set a workspace.
 use super::Conversation;
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
+use rustix::fs::{AtFlags, Dir, FileType, statat};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -140,28 +140,7 @@ impl Workspace {
             permitted(name) && !base.join(name).starts_with(&self.home),
             "path not shared"
         );
-        let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        let kind = FileType::from_raw_mode(stat.st_mode);
-        let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        if kind == FileType::Directory {
-            flags |= OFlags::DIRECTORY;
-        } else {
-            ensure!(
-                kind == FileType::RegularFile && stat.st_nlink == 1,
-                "not a regular file"
-            );
-        }
-        let file = File::from(openat(parent, name, flags, Mode::empty())?);
-        let meta = file.metadata()?;
-        // Darwin has a signed dev_t, while Linux may already use u64 for both.
-        #[allow(clippy::unnecessary_cast)]
-        let identity = (stat.st_dev as u64, stat.st_ino as u64);
-        ensure!(
-            (meta.dev(), meta.ino()) == identity
-                && (meta.is_dir() || (meta.is_file() && meta.nlink() == 1)),
-            "file changed"
-        );
-        Ok(file)
+        crate::local_files::open_child(parent, name)
     }
 
     pub(super) fn read(&self, req: &ReadRequest) -> Result<Value> {

@@ -7,6 +7,8 @@ A Sundancer installation is intended for devices whose administrators trust one 
 | Operation | Who authorizes it | Scope and expiry |
 | --- | --- | --- |
 | Pair a device | Both operators | Authenticated membership. No implicit scripts, shared files or model access |
+| Run [project CI](projects.md) | Controller and each worker owner | A temporary share of the reviewed files, then a separate exact snapshot, runner, arguments, output policy, attempt count and expiry on each worker |
+| Pass [stage inputs](pipeline-inputs.md) | Producer and receiver owners | A named export to the receiving identity and a byte-limited import from the named source grant |
 | Read a trusted project | Controller operator | The chosen directory, session or saved identity. The selected local agent provider can receive excerpts |
 | Execute a program | Worker owner | Caller identity and membership revision, mission, grant ID, script digest, optional snapshot and execution target, argument rules, pool, timeout, expiry, outputs and remaining uses |
 | Read a task or fetch its results | Original authorized caller | The same worker and mission. The worker checks current membership and grant access |

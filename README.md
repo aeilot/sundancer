@@ -16,7 +16,7 @@
 
 Ask one agent to test the same revision on macOS and Linux, send an embedding search to a GPU workstation, or run several independent checks on a single computer. Sundancer keeps each task's identity, worker approval and verified results together so you can close the terminal and come back later.
 
-**[Sundancer 1.5](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)** adds a conversation-first terminal, model selection, whole-pipeline grant checks and recovery for interrupted result collection. Each worker chooses how approved code runs. A single Rust binary provides the TUI, CLI, Model Context Protocol (MCP) server and worker.
+**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** runs project tests on several machines from one configuration. Pipeline stages can pass named, verified files to the next worker. Each worker approves its own permissions and the controller records every attempt.
 
 | Start with a real task | What to check |
 | --- | --- |
@@ -34,7 +34,7 @@ Install Sundancer on each machine. Choose one method per device.
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.5.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.6.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
 
@@ -45,7 +45,7 @@ Use [`/setup`](docs/quick-start.md#set-up-local-agents) to check Codex and Claud
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.5.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.6.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -98,6 +98,18 @@ Press **Enter** to inspect the worker and **N** to name it `arch`. Check `/devic
 *The [terminal test](dev/v1/chat.py) runs real checks with a fixed provider response. Use `/language` for six interface languages and `/theme` for 13 themes.*
 
 The worker owner can choose [native execution, a fresh Docker container, a trusted running container or an experimental BoxLite microVM](docs/execution.md) for compatible programs. Native code has the worker account's permissions. An unavailable guest environment stops the attempt. Scheduling, waiting and verification require no model calls. External clients control their own model use.
+
+## Project CI
+
+With [Sundancer 1.6](docs/distribution.md) on both machines and a paired worker named `@arch`, run these commands from a project directory. Inspect `sundancer.json` before sharing any files.
+
+```sh
+sundancer init --on @local,@arch
+sundancer ci --wait
+sundancer ci status
+```
+
+On the workstation, use `sundancer ci pending`, then `sundancer ci review ID` and `sundancer ci approve ID`. Run `sundancer ci` again to retest the same revision within its approved budget. [Project CI](docs/projects.md) covers Cargo, Python, shell and custom commands. [Stage inputs](docs/pipeline-inputs.md) can also pass a verified file to a different worker.
 
 ## Repeat and verify
 

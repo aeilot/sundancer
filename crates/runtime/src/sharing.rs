@@ -137,6 +137,19 @@ pub async fn pull(
         .call("snapshot.manifest", json!({"share_id":id}))
         .await?;
     let manifest: Manifest = serde_json::from_value(value)?;
+    pull_manifest(dev, session, id, label, bindings, manifest).await
+}
+
+/// Pull the exact manifest inspected by the caller. Never resolve a share
+/// a second time between a size/identity check and the actual downloads.
+pub(crate) async fn pull_manifest(
+    dev: &Device,
+    session: &Session,
+    id: &str,
+    label: Option<&str>,
+    bindings: BTreeMap<String, PathBuf>,
+    manifest: Manifest,
+) -> Result<Value> {
     let entries = manifest.bind(bindings)?;
     let strata = Strata::open(dev.home())?;
     let into = &strata.objects_dir();

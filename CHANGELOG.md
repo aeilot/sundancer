@@ -4,12 +4,14 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
-### 1.6.0
+## [1.6.0](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)
 
+- Initialize [project CI](docs/projects.md) with `sundancer init`. Review files and grant limits once per revision, run on selected devices and recheck the results with `sundancer ci status`.
 - Pass [named, verified files](docs/pipeline-inputs.md) between script stages under explicit export and input permissions. Resume interrupted transfers with the original producing attempt and digest. [Back up the worker ledger](docs/distribution.md#upgrade-from-15) before migration to schema 12.
 - Move Beacon, Ignition, Strata and Pilot to [independent repositories](docs/architecture.md#crates-and-dependencies). Existing library names and 1.5.0 APIs stay intact. Build the CLI and runtime against exact registry versions.
+- Improve placement across shared slots and overlap read-only grant checks. Beacon 1.5.1 avoids rewriting unchanged routes.
 
-### 1.5.1
+### Command guidance and result checks
 
 - Show slash-command arguments, relevant saved IDs and compatible options while editing. See [keyboard behavior](docs/tui.md#complete-a-command).
 - Require actual passing tests in Cargo and Python reports. Count all passing targets while preserving suite failures. Apply [per-worker result rules](docs/daily.md#check-the-meaning-of-an-output) after verifying receipts and bytes.

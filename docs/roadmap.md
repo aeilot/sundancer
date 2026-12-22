@@ -60,6 +60,10 @@ Keep raw IDs and file names in private incident notes. Share only the [diagnosti
 
 ## Development in 1.6
 
+### Project CI
+
+[Project configuration](projects.md) records the exact source paths, suite, workers, outputs and verification rules. The first run asks before sharing and each worker approves its own grant. A repeat reuses the reviewed scope. The [local CI drill](../dev/v1/project.py) counts attempts while replaying confirmations, refusing changed inputs and checking reports.
+
 ### Explicit pipeline inputs
 
 In 1.6, [explicit pipeline inputs](pipeline-inputs.md) pass verified files between workers. The [example](../examples/file-flow.json) runs a three-stage round trip with two separate owner approvals. A plain `needs` dependency continues to order work without moving files.

@@ -44,6 +44,8 @@ An optional `queue` such as `{"run":"first","slots":1}` binds the offline queue 
 | `worker.status` | Empty object | Private loopback ticket only. Local endpoint, PID, version and nearby capability. Restart remains a local operation. |
 | `node.capabilities` | Empty object | Member-visible platform, version, parallelism, pools, interpreters, capability flags and resource hints. Unknown resource values remain absent. No test job or provider call. |
 | `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | Save an inert proposal. Return `id, state, digest`. Same ID with different contents fails. |
+| `ci.offer` | [Project offer](../crates/runtime/src/project/inbox.rs) | Authenticate both membership revisions and persist a bounded request. Only worker-local review can pull the snapshot or issue a grant. |
+| `ci.status` | `id` | Only the original controller can query the decision. Recheck revocation, expiry, remaining uses and the exact program. |
 | `review.status` | `id` | Original sender and membership revision only. Recheck an approved grant. No remote approval method. |
 | `grant.list`, `grant.describe` | Empty object or `mission_id, grant_id` | Only the caller's valid programs, argument rules, digests, outputs, capacity and expiry. Host paths are private. |
 | `task.submit`, `task.enqueue` | See above | Direct assignment to an existing grant. The same admission, replay and accounting rules apply. |

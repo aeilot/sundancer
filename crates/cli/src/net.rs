@@ -19,6 +19,10 @@ use sundancer_runtime::{
 
 #[derive(Subcommand)]
 pub enum Network {
+    /// Create sundancer.json with a reviewable source list and test suite.
+    Init(crate::project::Init),
+    /// Run a pinned project revision on approved workers, or inspect CI status.
+    Ci(crate::project::Command),
     /// Inspect this device or serve trusted peers over direct QUIC.
     #[command(subcommand)]
     Node(Node),
@@ -787,6 +791,8 @@ pub fn execute(home: &Path, action: Network) -> Result<()> {
 
 async fn run(dev: Device, action: Network) -> Result<()> {
     let value = match action {
+        Network::Init(cmd) => cmd.execute()?,
+        Network::Ci(cmd) => return cmd.execute(&dev).await,
         Network::Restart | Network::Node(Node::Restart) => {
             json!(crate::node::restart(&dev, None).await?)
         }

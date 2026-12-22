@@ -1,8 +1,10 @@
-# Sundancer 1.5 quick start
+# Sundancer 1.6 quick start
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
 **Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.6.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
+
+For a project with existing tests, run `sundancer init`, inspect `sundancer.json` and run `sundancer ci --preview`. The [project guide](https://github.com/aeilot/sundancer/blob/v1.6.0/docs/projects.md) covers worker approvals and reusing a revision.
 
 ## Try the harness
 

@@ -16,7 +16,7 @@
 
 让一个 Agent 同时在 Mac 和 Linux 上测试同一份代码，把向量检索交给 GPU 工作站，或在一台电脑上并行跑多项检查。Sundancer 会记录每个任务的设备、授权和核验结果。关掉终端，回来后仍能找到原来的运行。
 
-**[Sundancer 1.5](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)** 支持先对话、再提案，自选 Agent 和模型，启动前检查整个计划的授权预算，收取文件失败后从原任务补收。每个执行端自己决定运行环境。终端界面、CLI、MCP 服务和 Worker 共用一个 Rust 可执行文件。
+**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** 支持用一份项目配置在多台设备上测试同一份代码，也能把指定的已核验文件交给下一阶段。设备主人分别批准权限，控制器记录每次执行和结果。
 
 | 使用场景 | 可以验证什么 |
 | --- | --- |
@@ -34,7 +34,7 @@
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.5.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.6.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
 
@@ -45,7 +45,7 @@
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.5.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.6.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -98,6 +98,18 @@ sundancer
 *[终端测试](dev/v1/chat.py)运行真实脚本，使用固定模型回复。`/language` 可切换六种界面语言，`/theme` 提供 13 套主题。*
 
 执行端可以为适用的脚本选择[原生运行、新建 Docker 容器、已有可信容器或实验性的 BoxLite 微虚拟机](docs/execution.md)。原生脚本拥有执行账户的权限。指定的容器或虚拟机不可用时，任务会停止。调度、等待和校验无需调用模型，外部 Agent 的模型用量由相应客户端管理。
+
+## 项目 CI
+
+在两台设备上使用同一版本的 [Sundancer 1.6](docs/distribution.md)，配对后将工作站命名为 `@arch`。在项目目录运行以下命令，分享之前先检查 `sundancer.json`。
+
+```sh
+sundancer init --on @local,@arch
+sundancer ci --wait
+sundancer ci status
+```
+
+在工作站运行 `sundancer ci pending`，用 `sundancer ci review ID` 查看申请，确认后执行 `sundancer ci approve ID`。代码没变且授权还有余额时，再次运行 `sundancer ci` 就能复测。[项目 CI](docs/projects.md) 支持 Cargo、Python、shell 和自定义命令。需要跨设备分阶段处理数据时，可以[传递指定的已核验文件](docs/pipeline-inputs.md)。
 
 ## 复跑与核验
 

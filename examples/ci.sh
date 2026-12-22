@@ -2,11 +2,13 @@
 # Run only in a snapshot containing this script and a reviewed project/.
 # The worker owner chooses the permitted suite in the grant.
 set -eu
-test "$#" = 1
+test "$#" -gt 0
+suite=$1
+if [ "$suite" != command ]; then test "$#" = 1; fi
 : "${SUNDANCER_OUTPUT_DIR:?Missing output directory}"
 counts=
 cd project
-case "$1" in
+case "$suite" in
     python)
         passed=$(python3 -B - <<'PY'
 from contextlib import redirect_stdout
@@ -59,12 +61,19 @@ PY
     shell)
         /bin/sh -eu tests/check.sh
         ;;
+    command)
+        # One fixed argv vector, reviewed in full on each worker.
+        shift
+        test "$#" -gt 0
+        case "$1" in -*|*=*|'') exit 2 ;; esac
+        env "$@"
+        ;;
     *)
-        echo "Choose python, cargo or shell" >&2
+        echo "Choose python, cargo, shell or command" >&2
         exit 2
         ;;
 esac
-if [ "$1" != shell ]; then
+if [ "$suite" = python ] || [ "$suite" = cargo ]; then
     case "$passed" in
         ''|0*|*[!0-9]*) echo "Invalid passing test count" >&2; exit 1 ;;
     esac
@@ -81,4 +90,4 @@ case "$(uname -m)" in
     *) exit 4 ;;
 esac
 printf '{"suite":"%s","os":"%s","arch":"%s","passed":true%s}\n' \
-    "$1" "$system" "$arch" "$counts" > "$SUNDANCER_OUTPUT_DIR/ci.json"
+    "$suite" "$system" "$arch" "$counts" > "$SUNDANCER_OUTPUT_DIR/ci.json"

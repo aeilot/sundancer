@@ -1,0 +1,269 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::{fs::File, io::Read};
+use sundancer_runtime::{Ledger, valid_id};
+use uuid::Uuid;
+
+pub(super) struct History(PathBuf);
+
+impl History {
+    pub fn open(dev: &Device, project: &Path) -> Result<Self> {
+        Ok(Self(ci::state_dir(dev, project)?))
+    }
+
+    pub fn lock(&self) -> Result<File> {
+        let path = self.0.join("writer.lock");
+        let file = match File::create_new(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ledger::open_artifact(&path)?,
+            Err(e) => return Err(e.into()),
+        };
+        file.try_lock()
+            .context("a CI operation is already active, use sundancer ci status")?;
+        Ok(file)
+    }
+
+    fn key(&self) -> Result<&str> {
+        self.0
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("invalid project key")
+    }
+
+    pub fn load(&self, dev: &Device) -> Result<Option<Record>> {
+        let file = match Ledger::open_artifact(&self.0.join("current.json")) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut bytes = Vec::new();
+        file.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 1024 * 1024, "invalid CI record");
+        let rec: Record = wire::decode(&bytes).context("invalid private CI history")?;
+        rec.validate(self, dev)?;
+        Ok(Some(rec))
+    }
+
+    pub fn save(&self, rec: &Record) -> Result<()> {
+        let bytes = serde_json::to_vec(rec)?;
+        ensure!(bytes.len() <= 1024 * 1024, "CI request too large");
+        let mut temp = tempfile::NamedTempFile::new_in(&self.0)?;
+        temp.write_all(&bytes)?;
+        temp.as_file().sync_all()?;
+        temp.persist(self.0.join("current.json"))?;
+        File::open(&self.0)?.sync_all()?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Destination {
+    pub alias: String,
+    pub request: Offer,
+    pub delivered: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Run {
+    pub id: String,
+    pub confirmation: String,
+    pub systems: Vec<(String, String)>,
+}
+
+impl Run {
+    pub fn new(confirmation: String, systems: Vec<(String, String)>) -> Self {
+        Self {
+            id: format!("ci-{}", Uuid::new_v4().simple()),
+            confirmation,
+            systems,
+        }
+    }
+}
+
+/// One current revision per physical worktree. Completed attempts and
+/// earlier graphs remain available in the ordinary pipeline database.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Record {
+    version: u8,
+    pub id: String,
+    pub revision: String,
+    pub confirmation: String,
+    pub config: Config,
+    pub policy: Policy,
+    pub targets: Vec<Destination>,
+    pub run: Option<Run>,
+}
+
+impl Record {
+    pub fn prepare(
+        dev: &Device,
+        history: &History,
+        config: Config,
+        source: &Snapshot,
+        on: &[String],
+    ) -> Result<Self> {
+        let fleet = Fleet::read(dev)?;
+        let selectors = if on.is_empty() { &config.on } else { on };
+        let ids = fleet.select(&selectors.iter().map(String::as_str).collect::<Vec<_>>())?;
+        ensure!((1..=32).contains(&ids.len()), "choose 1 to 32 workers");
+        let controller = dev.id().to_string();
+        let controller_rev = dev.member(&controller)?;
+        let id = format!("ci-{}", Uuid::new_v4().simple());
+        let policy = config.policy(source.id.clone());
+        let expires_ms = now_ms() + (config.ttl_secs.min(3600) as i64) * 1000;
+        let mut targets = Vec::with_capacity(ids.len());
+        for worker in ids {
+            let alias = format!("@{}", fleet.label(&worker));
+            let worker_rev = dev.member(&worker)?;
+            let share = (worker != controller).then(|| format!("sh-{}", Uuid::new_v4().simple()));
+            let request = Offer {
+                id: id.clone(),
+                controller: controller.clone(),
+                controller_rev,
+                worker,
+                worker_rev,
+                policy: policy.clone(),
+                share,
+                expires_ms,
+            };
+            targets.push(Destination {
+                alias,
+                request,
+                delivered: false,
+            });
+        }
+        let mut record = Self {
+            version: 1,
+            id,
+            revision: String::new(),
+            confirmation: String::new(),
+            config,
+            policy,
+            targets,
+            run: None,
+        };
+        record.revision = record.fingerprint(history)?;
+        Ok(record)
+    }
+
+    fn fingerprint(&self, history: &History) -> Result<String> {
+        let members = self
+            .targets
+            .iter()
+            .map(|t| {
+                let o = &t.request;
+                (
+                    &o.controller,
+                    o.controller_rev,
+                    &o.worker,
+                    o.worker_rev,
+                    &t.alias,
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok(ci::digest(&serde_json::to_vec(&(
+            "sundancer/ci/revision/1",
+            history.key()?,
+            &self.config,
+            &self.policy,
+            members,
+        ))?))
+    }
+
+    pub fn token(&self, prior: Option<&Self>, operation: &str) -> Result<String> {
+        let prior = prior.map(|p| (&p.id, p.run.as_ref().map(|r| &r.id)));
+        Ok(ci::digest(&serde_json::to_vec(&(
+            "sundancer/ci/start/1",
+            &self.revision,
+            prior,
+            operation,
+        ))?))
+    }
+
+    fn validate(&self, history: &History, dev: &Device) -> Result<()> {
+        self.config.validate()?;
+        self.policy.validate()?;
+        ensure!(
+            self.version == 1
+                && valid_id(&self.id)
+                && self.id.starts_with("ci-")
+                && self.config.policy(self.policy.snapshot.clone()) == self.policy
+                && self.revision == self.fingerprint(history)?
+                && (1..=32).contains(&self.targets.len())
+                && self.confirmation.len() == 64,
+            "CI record has changed or is incompatible"
+        );
+        let controller = dev.id().to_string();
+        let mut seen = std::collections::BTreeSet::new();
+        for target in &self.targets {
+            let o = &target.request;
+            ensure!(
+                o.controller == controller
+                    && o.id == self.id
+                    && o.policy == self.policy
+                    && seen.insert(&o.worker),
+                "CI request no longer matches the controller"
+            );
+        }
+        if let Some(run) = &self.run {
+            ensure!(
+                run.systems.len() == self.targets.len()
+                    && valid_id(&run.id)
+                    && run.confirmation.len() == 64,
+                "invalid CI run record"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn check_members(&self, dev: &Device) -> Result<()> {
+        for t in &self.targets {
+            let o = &t.request;
+            ensure!(
+                dev.member(&o.controller).ok() == Some(o.controller_rev)
+                    && dev.member(&o.worker).ok() == Some(o.worker_rev),
+                "membership changed, review a new revision"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn spec(&self, run: &Run) -> Spec {
+        let stages = self
+            .targets
+            .iter()
+            .zip(&run.systems)
+            .enumerate()
+            .map(|(i, (t, (os, arch)))| Stage {
+                id: format!("worker-{}", i + 1),
+                needs: Vec::new(),
+                inputs: Vec::new(),
+                targets: vec![Target {
+                    device: t.request.worker.clone(),
+                    grant: self.id.clone(),
+                    agent: None,
+                }],
+                requires: Requirements {
+                    snapshot: Some(self.policy.snapshot.clone()),
+                    os: Some(os.clone()),
+                    arch: Some(arch.clone()),
+                    ..Default::default()
+                },
+                max_attempts: 1,
+                args: self.policy.test.args(),
+                expect: self.policy.outputs.clone(),
+                digest: Some(ci::digest(ci::RUNNER.as_bytes())),
+                analysis: None,
+            })
+            .collect();
+        Spec {
+            id: run.id.clone(),
+            mission: self.policy.mission.clone(),
+            parallelism: self.config.parallelism,
+            stages,
+        }
+    }
+}

@@ -19,9 +19,11 @@ pub mod harness;
 pub mod history;
 pub mod inputs;
 mod ledger;
+mod local_files;
 pub mod matrix;
 pub mod pipeline;
 pub mod plan;
+pub mod project;
 mod read_only;
 pub mod recent;
 pub mod refine;
@@ -571,6 +573,7 @@ impl Context {
                 Ok(review::capabilities(&self.dev, &self.options))
             }
             "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
+            "ci.offer" | "ci.status" => project::handle(&self.dev, peer, method, value),
             "pilot.offer" | "pilot.submit" | "pilot.result" => {
                 delegation::handle(self, peer, method, value)
             }

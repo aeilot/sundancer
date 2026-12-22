@@ -271,6 +271,18 @@ impl Pipelines {
         Ok((a.clone(), item))
     }
 
+    /// Recheck a saved output against the successful attempt without
+    /// copying it or applying the inline display limit.
+    pub fn verify_output(&self, id: &str, stage: &str, name: &str) -> Result<Artifact> {
+        let (a, item) = self.output(id, stage, name)?;
+        ensure!(
+            a.receipt.as_ref().is_some_and(|r| r["verified"] == true),
+            "unverified receipt"
+        );
+        crate::inputs::verify(&self.output_dir(&a.id)?.join(&item.name), &item)?;
+        Ok(item)
+    }
+
     /// Export an already collected result, even when the original worker
     /// is offline. Never publish a partial copy or replace an existing file.
     pub fn export(&self, id: &str, stage: &str, name: &str, into: &Path) -> Result<Value> {

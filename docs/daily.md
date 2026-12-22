@@ -4,6 +4,8 @@ These procedures use the same Sundancer 1.5 build on both devices and the `examp
 
 The helper [daily.py](../examples/daily.py) prints a plan, verifies completed work or keeps an optional local journal. It never creates an authorization or starts a task. Review the JSON from `pipeline preview` before running `pipeline start`.
 
+For 1.6, [project CI](projects.md) automates the snapshot, grant requests, launch and per-worker checks. The manual steps below remain useful when inspecting individual grants and receipts.
+
 ## Prepare the devices
 
 1. [Pair once](quick-start.md#pair-once). Start the worker on each device with `/node`. Check `sundancer node status` after replacing an executable.

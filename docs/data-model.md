@@ -57,7 +57,9 @@ The [worker ledger](../crates/runtime/src/ledger.rs) is `runtime/runtime.db`. A 
 | 6–8 | `agent_grants` and `agent_calls` persist delegated authority, request digests, deadlines and outcomes. `snapshot_shares` binds an immutable snapshot to a peer revision. Earlier agent grants retain analysis scope. |
 | 9–10 | Queue run and slot limits are nullable for older attempts. `review_inbox` and `review_outbox` retain offers, membership revisions, decisions and expiry separately from execution history. |
 | [11](../crates/runtime/src/ledger_v11.sql) | `grants.execution` records the owner's execution choice. Existing grants remain native. Rebuild model tables transactionally with an optional model, keeping previous grants, revocations, scopes and spent calls. |
-| [12](../crates/runtime/src/ledger_v12.sql) | `grants.file_policy` records per-file recipients and permitted input sources. `attempts.bound_inputs` stores the original producing receipt identities and file metadata. Old rows receive no file permissions or bindings. |
+| [12](../crates/runtime/src/ledger_v12.sql) | `grants.file_policy` records per-file recipients and permitted input sources. `attempts.bound_inputs` stores the original producing receipt identities and file metadata. Old rows receive no file permissions or bindings. `project_reviews` stores CI requests, membership, expiry and the local decision. |
+
+The controller stores the current [project CI](projects.md) request and latest pipeline identity in `runtime/projects/<worktree-key>/current.json`. A single writer persists the reviewed recipients and share IDs before delivery, then the run ID before launch. The ordinary pipeline store retains earlier graphs and receipts.
 
 A receiver writes its pending request to `runtime/attempts/<job>/incoming/.binding.json` before fetching any bytes. It can resume a partial transfer for the same request. The ledger charges the attempt after verification. The task receives a fresh copy of each verified file. See [file transfer and recovery](pipeline-inputs.md#recover-the-original-transfer).
 

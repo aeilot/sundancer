@@ -15,6 +15,7 @@ mod net;
 mod node;
 mod output;
 mod pipeline;
+mod project;
 mod reviews;
 mod tasks;
 use clap::Parser;

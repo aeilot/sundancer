@@ -2,6 +2,14 @@
 
 Use a disposable home per device and a new output directory per test. Keep production identities, model accounts and project files out of the lab. These instructions separate verified local behavior from field work. See the [release strategy](roadmap.md), [measurement method](benchmarks.md) and [earlier releases](v1.md).
 
+## 1.6 project and file transfer checks
+
+The [project drill](../dev/v1/project.py) used two loopback workers on one Mac with separate identities. The first run waited for worker approval. Replaying the confirmation preserved both task IDs and counters. The next run used one more attempt per worker. A changed source required a new review. A decline, a bad confirmation and an exhausted budget started no jobs. Editing a collected report failed status verification. Stopping a controller after admission and editing the working file still recovered the original task with one spent use.
+
+Four real offline Cargo projects exercised empty, ignored-only, passing and failing suites. Only the passing suite qualified. Separate tests covered Python counts, a literal custom argument, JSON fields and bounds, and a failing shell process.
+
+The [file transfer cases](../crates/cli/tests/pipeline/inputs.rs) cover the three-stage packaged example, explicit grants, retries, transfer limits, a missing reverse route, partial files, revocation, expiry, cancellation followed by late delivery, altered bytes, links and snapshot collisions. These local checks do not establish field reliability on two physical machines.
+
 ## 1.5 development verification
 
 Local checks on December 22, 2026 used an Apple M4 host. Linux nodes in this table are processes inside isolated Docker networks on the same host. Model fixtures simulate provider responses.

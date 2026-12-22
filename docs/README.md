@@ -7,7 +7,7 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | I want to… | Guide | Evidence of success |
 | --- | --- | --- |
 | Install and run a local task | [Quick start](quick-start.md) | Open the original receipt and verify its output. |
-| Test the same revision on macOS and Linux | [Daily CI](daily.md#run-the-same-tests-on-two-machines) | Two independent workers report the same pinned input. |
+| Test the same revision on macOS and Linux | [Project CI in 1.6](projects.md), [manual CI](daily.md#run-the-same-tests-on-two-machines) | Two independent workers report the same pinned input. |
 | Query a local embedding index on a GPU | [Retrieval](daily.md#query-an-existing-embedding-index) | The expected accelerator and top matches appear in a verified result. |
 | Discuss a project or review an agent proposal | [Terminal reference](tui.md), [agents and models](pilot.md) | A proposal remains pending until reviewed. |
 | Give a trusted client specific tools | [MCP](mcp.md) | The client sees only the intended catalog and can recover an existing task. |
