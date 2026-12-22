@@ -65,6 +65,32 @@ class Replay(unittest.TestCase):
 
 
 class Scoring(unittest.TestCase):
+    def test_layered_pipeline_has_a_four_wave_schedule_and_distinct_outputs(self):
+        from bench_policy import _layered_stages
+
+        stages = _layered_stages("write", "digest")
+        self.assertEqual([s["args"] for s in stages], [[str(i)] for i in range(1, 25)])
+        self.assertEqual(sum(len(s["needs"]) for s in stages), 96)
+        done = set()
+        for batch in (range(6), range(6, 12), (12, 13, 14, 15, 22, 23), range(16, 22)):
+            for i in batch:
+                self.assertTrue(set(stages[i]["needs"]) <= done)
+            done.update(stages[i]["id"] for i in batch)
+        self.assertEqual(len(done), 24)
+
+    def test_layered_pipeline_scores_only_complete_matching_runs(self):
+        self.assertTrue(set(SUITES["layered"]).isdisjoint(SUITES["all"]))
+        for label, delay in zip(SUITES["layered"], (25, 250)):
+            row = sample(verified=24, attempts=24, delay_ms=delay, slots=6, edges=96,
+                         wall_ms=5 * delay, worker_ms=24 * delay, first_leaf_ms=2 * delay)
+            score = summarize(label, [row], PRICES)
+            self.assertEqual(score["ideal_throughput_fraction"], 0.8)
+            self.assertAlmostEqual(score["ideal_roi_fraction"], math.sqrt(0.8))
+            for change in (dict(verified=23), dict(attempts=25), dict(slots=8), dict(edges=95),
+                           dict(delay_ms=100), dict(first_leaf_ms=5 * delay + 1)):
+                with self.assertRaises(ValueError):
+                    summarize(label, [dict(row, **change)], PRICES)
+
     def test_grant_sweep_checks_distinct_programs_and_includes_preview(self):
         self.assertTrue(set(SUITES["grants"]).isdisjoint(SUITES["all"]))
         row = sample(verified=16, attempts=16, grants=16, preview_ms=50, run_ms=950)
