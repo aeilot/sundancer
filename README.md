@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>A distributed agent harness for machines you own.</strong>
+  <strong>Personal Computing Infrastructure + Distributed Harness</strong><br>
+  Bring your machines, data, and agents into one conversation.
 </p>
 
 <p align="center">
@@ -15,9 +16,11 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Ask one agent to test the same revision on macOS and Linux, send an embedding search to a GPU workstation, or run several independent checks on a single computer. Sundancer keeps each task's identity, worker approval and verified results together so you can close the terminal and come back later.
+Start with one computer or pair your Mac with a Linux workstation. On each machine, you decide which programs can run, which files to share, and which agents to authorize.
 
-**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** runs project tests on several machines from one configuration. Pipeline stages can pass named, verified files to the next worker. Each worker approves its own permissions and the controller records every attempt.
+Launch a workflow in Mission chat, from the CLI, or through MCP. Sundancer schedules each step on a machine with the right resources and permissions, records each attempt, and verifies the output files. You can close the terminal and return to the same workspace later to collect the results.
+
+**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** lets pipeline stages pass named, verified files to the next worker. You can also run project tests on several machines from one configuration.
 
 **[3.37× the verified throughput at 13% lower modeled cost](#performance)** than Sundancer 1.4 across seven workloads on one Apple Silicon Mac. The current development build and 1.4 each delivered all 880 expected results.
 

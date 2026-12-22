@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Distributed Agent Harness · 用一个对话管理自己的设备和任务。</strong>
+  <strong>Personal Computing Infrastructure + Distributed Harness</strong><br>
+  在同一个对话里，调度你的设备和 Agent。
 </p>
 
 <p align="center">
@@ -15,9 +16,11 @@
   <a href="README.md">English</a>
 </p>
 
-让一个 Agent 同时在 Mac 和 Linux 上测试同一份代码，把向量检索交给 GPU 工作站，或在一台电脑上并行跑多项检查。Sundancer 会记录每个任务的设备、授权和核验结果。关掉终端，回来后仍能找到原来的运行。
+从手边的一台电脑开始，也可以把 Mac 和 Linux 工作站配对。你可以为每台设备单独设置权限，决定允许运行哪些程序、共享哪些文件、调用哪些 Agent。
 
-**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** 支持用一份项目配置在多台设备上测试同一份代码，也能把指定的已核验文件交给下一阶段。设备主人分别批准权限，控制器记录每次执行和结果。
+通过任务对话、命令行或 MCP 启动工作流。Sundancer 根据每一步所需的资源和权限分配任务，记录每次执行并核验输出文件。关掉终端后，你可以稍后回到同一个工作空间取回结果。
+
+**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** 支持在流水线中把指定文件核验后传给下一阶段，也能用一份项目配置在多台设备上运行测试。
 
 **[每秒交付的有效结果达到 1.4 版的 3.37 倍，估算总成本降低 13%](#性能实测)**。在同一台 Apple 芯片 Mac 上，当前开发版和 1.4 版都完成了七项基准测试，预期的 880 个结果全部通过核验。
 
