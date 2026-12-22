@@ -704,3 +704,55 @@ fn preview_and_dispatch_match_across_future_only_grants() {
         }
     }
 }
+
+#[test]
+fn activity_pages_past_an_entire_page_of_pipeline_children() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    program_with_budget(&d, &d, "cpu", SCRIPT, 53);
+    let task = "p-1234567890abcdef1234567890abcdef";
+    ok(
+        &d.home,
+        &[
+            "task",
+            "start",
+            "--mission",
+            "lab",
+            "--id",
+            task,
+            "--grant",
+            "cpu",
+        ],
+    );
+    let stages: Vec<_> = (0..26)
+        .map(|index| {
+            json!({
+                "id":format!("stage{index}"), "targets":[{"device":"@local","grant":"cpu"}]
+            })
+        })
+        .collect();
+    for id in ["first-batch", "second-batch"] {
+        let graph = json!({"id":id,"mission":"lab","parallelism":8,"stages":stages});
+        input(&d, &["pipeline", "start", "-"], &graph);
+        let state = finish(&d, id);
+        assert_eq!(state["state"], "succeeded", "{state}");
+    }
+    let first = json(&d.home, &["task", "list"]);
+    assert_eq!(first["tasks"].as_array().unwrap().len(), 50);
+    assert!(
+        first["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["task"] != task)
+    );
+    let feed = json(&d.home, &["activity", "--mission", "lab", "--limit", "3"]);
+    assert_eq!(feed["unavailable"], json!([]));
+    let items = feed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{feed}");
+    assert_eq!(items.iter().filter(|i| i["kind"] == "pipeline").count(), 2);
+    assert_eq!(items[2]["id"], task);
+    assert_eq!(items[2]["kind"], "task");
+    assert_eq!(items[2]["device"], d.id);
+}
