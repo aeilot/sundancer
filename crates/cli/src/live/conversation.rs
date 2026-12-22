@@ -105,7 +105,7 @@ impl Action {
                 review(dev, fleet, chat::pending(dev, &mission, &id)?, execution).await
             }
             Self::Approve(mission, id) => {
-                chat::approve(dev, &mission, &id, true)?;
+                chat::approve(dev, &mission, &id, true).await?;
                 Ok(Answer::Message(ui_format!(
                     "Plan accepted   ·   /pipeline {id}",
                     id = id,
@@ -137,7 +137,22 @@ pub(super) async fn review(
         return super::share::dispatch_page(fleet, dispatch, notes);
     }
     let plan = turn.plan.as_ref().context(ui_text!("no proposed plan"))?;
+    if turn.state == "accepted"
+        && let Some(p) = pipeline::Pipelines::open(dev.home())?.lookup(&plan.id)?
+    {
+        ensure!(
+            &p.spec == plan,
+            ui_text!("pipeline ID already belongs to a different plan")
+        );
+        return Ok(Answer::Pipeline(plan.id.clone()));
+    }
     let preview = pipeline::preview(dev, plan).await?;
+    if preview["budget"]["status"] == "insufficient" {
+        return Ok(Answer::Page(
+            ui_text!("Insufficient grant budget").into(),
+            pipelines::review(plan, &preview, fleet),
+        ));
+    }
     let mut lines = vec![turn.question, turn.answer, String::new()];
     lines.extend(pipelines::review(plan, &preview, fleet));
     Ok(Answer::Confirm(

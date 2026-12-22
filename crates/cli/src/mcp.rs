@@ -236,7 +236,7 @@ async fn call(
             if name == "preview_pipeline" {
                 sundancer_runtime::pipeline::preview(dev, &spec).await
             } else {
-                crate::pipeline::start(dev, spec, allow_agents)
+                crate::pipeline::start(dev, spec, allow_agents).await
             }
         }
         "pipeline_status" => crate::pipeline::status(dev, &text(args, "id")?),

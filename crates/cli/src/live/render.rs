@@ -1022,6 +1022,8 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         ui_text!("expired"),
         ui_text!("exhausted"),
         ui_text!("No attempts left"),
+        ui_text!("Insufficient grant budget"),
+        ui_text!("Some targets are unconfirmed. Check their status below."),
         ui_text!("uncapped attempts"),
         ui_text!("all eligible files"),
         ui_text!("No new attempts. Press A to request a new grant or L to inspect previous tasks."),
@@ -1058,6 +1060,7 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
     if line.starts_with('@')
         || [
             ui_template!("Caller @{}   {}"),
+            ui_template!("Preferred   @{}   ·   grant {}"),
             ui_template!("Mission {}   ·   grant {}   ·   pool {}"),
             ui_template!("Planner   {agent}   ·   {handoffs}   ·   /usage for recorded tokens"),
             ui_template!("Device   {}"),

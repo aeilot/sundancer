@@ -1994,4 +1994,34 @@ format_catalog! {
         "인계 {}회",
         "{} traspasos"
     ],
+
+    // recovery
+    "Grant coverage   {} / {} first attempts" => [
+        "授权可覆盖首次执行   {} / {}",
+        "授權可覆蓋首次執行   {} / {}",
+        "初回実行の許可   {} / {}",
+        "첫 실행 권한   {} / {}",
+        "Permisos para primeros intentos   {} / {}"
+    ],
+    "At least {} more uses needed. Nothing started. Check /grants and request access or change targets." => [
+        "至少还缺 {} 次授权。尚未启动。请检查 /grants，申请授权或调整目标。",
+        "至少還缺 {} 次授權。尚未啟動。請檢查 /grants，申請授權或調整目標。",
+        "あと最低 {} 回必要です。未開始です。/grants を確認し、許可を申請するか対象を変更してください。",
+        "최소 {}회 더 필요합니다. 시작하지 않았습니다. /grants 를 확인해 권한을 요청하거나 대상을 바꾸세요.",
+        "Faltan al menos {} usos. No se inició el trabajo. Revisa /grants y solicita acceso o cambia los destinos."
+    ],
+    "Preferred   @{}   ·   grant {}" => [
+        "首选   @{}   ·   授权 {}",
+        "首選   @{}   ·   授權 {}",
+        "優先   @{}   ·   許可 {}",
+        "우선   @{}   ·   권한 {}",
+        "Preferido   @{}   ·   permiso {}"
+    ],
+    "Collecting existing results for {} completed attempts. These scripts will not run again." => [
+        "正在补收 {} 次已完成执行的结果，不会重跑这些脚本。",
+        "正在補收 {} 次已完成執行的結果，不會重跑這些指令碼。",
+        "完了済みの {} 件から結果を再取得します。対象のスクリプトは再実行しません。",
+        "완료된 시도 {}건의 결과를 다시 수집합니다. 해당 스크립트를 다시 실행하지 않습니다.",
+        "Recuperando los resultados de {} intentos completados. No se volverán a ejecutar esos scripts."
+    ],
 }

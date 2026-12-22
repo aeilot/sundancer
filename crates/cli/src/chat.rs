@@ -81,10 +81,21 @@ pub(crate) fn selected(fleet: &Fleet, question: &str) -> Result<Vec<String>> {
     fleet.select(&names)
 }
 
-pub(crate) fn approve(dev: &Device, mission: &str, id: &str, allow_agents: bool) -> Result<Value> {
-    let db = Conversation::open(dev.home(), mission)?;
-    let turn = db.decide(id, true, allow_agents)?;
-    pipeline::start(dev, turn.plan.context("missing plan")?, allow_agents)
+pub(crate) async fn approve(
+    dev: &Device,
+    mission: &str,
+    id: &str,
+    allow_agents: bool,
+) -> Result<Value> {
+    let turn = pending(dev, mission, id)?;
+    let plan = turn
+        .plan
+        .context("review the full source with /plan in the terminal before sharing")?;
+    ensure!(plan.id == id && plan.mission == mission, "wrong plan");
+    let prepared = pipeline::prepare(dev, plan, allow_agents).await?;
+    Conversation::open(dev.home(), mission)?.decide(id, true, allow_agents)?;
+    prepared
+        .launch(dev)
         .with_context(|| format!("accepted, repeat approval of {id} to recover this exact launch"))
 }
 
@@ -172,7 +183,7 @@ impl Command {
                 mission,
                 id,
                 allow_agents,
-            } => approve(dev, &mission, &id, allow_agents)?,
+            } => approve(dev, &mission, &id, allow_agents).await?,
             Self::Decline { mission, id } => {
                 json!(Conversation::open(dev.home(), &mission)?.decide(&id, false, false)?)
             }

@@ -89,7 +89,7 @@ impl Command {
         Ok(match self {
             Self::Preview { file } => pipeline::preview(dev, &resolve(dev, read(&file)?)?).await?,
             Self::Start { file, allow_agents } => {
-                start(dev, resolve(dev, read(&file)?)?, allow_agents)?
+                start(dev, resolve(dev, read(&file)?)?, allow_agents).await?
             }
             Self::Status { id } => status(dev, &id)?,
             Self::Resume { id, allow_agents } => resume(dev, &id, allow_agents, false)?,
@@ -114,15 +114,38 @@ impl Command {
     }
 }
 
-pub(crate) fn start(dev: &Device, spec: Spec, allow_agents: bool) -> Result<Value> {
+/// Preflight the exact proposal before recording a chat approval. Never
+/// charge retries or reject an idempotent start because its own work ran.
+pub(crate) struct Prepared(Spec);
+
+pub(crate) async fn prepare(dev: &Device, spec: Spec, allow_agents: bool) -> Result<Prepared> {
     ensure!(
         allow_agents || !spec.has_agents(),
         "analysis stages require explicit --allow-agents and matching analysis grants"
     );
-    let mut db = Pipelines::open(dev.home())?;
-    let _guard = db.launch_guard(&spec.id)?;
-    let p = db.create(dev, spec)?;
-    launch(dev, &db, &p)
+    let existing = Pipelines::open(dev.home())?.lookup(&spec.id)?;
+    if let Some(p) = existing {
+        ensure!(
+            p.spec == spec,
+            "pipeline ID already belongs to a different plan"
+        );
+    } else {
+        pipeline::preflight(dev, &spec).await?;
+    }
+    Ok(Prepared(spec))
+}
+
+impl Prepared {
+    pub(crate) fn launch(self, dev: &Device) -> Result<Value> {
+        let mut db = Pipelines::open(dev.home())?;
+        let _guard = db.launch_guard(&self.0.id)?;
+        let p = db.create(dev, self.0)?;
+        launch(dev, &db, &p)
+    }
+}
+
+pub(crate) async fn start(dev: &Device, spec: Spec, allow_agents: bool) -> Result<Value> {
+    prepare(dev, spec, allow_agents).await?.launch(dev)
 }
 
 pub(crate) fn resume(dev: &Device, id: &str, allow_agents: bool, cancel: bool) -> Result<Value> {

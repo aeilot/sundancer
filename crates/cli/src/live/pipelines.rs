@@ -49,8 +49,21 @@ impl Action {
                     ui_text!("select a regular JSON pipeline file")
                 );
                 let spec = pipeline::resolve(dev, pipeline::read(&path)?)?;
+                if let Some(p) = Pipelines::open(dev.home())?.lookup(&spec.id)? {
+                    ensure!(
+                        p.spec == spec,
+                        ui_text!("pipeline ID already belongs to a different plan")
+                    );
+                    return Ok(Answer::Pipeline(spec.id));
+                }
                 let preview = runtime::preview(dev, &spec).await?;
                 let lines = review(&spec, &preview, fleet);
+                if preview["budget"]["status"] == "insufficient" {
+                    return Ok(Answer::Page(
+                        ui_text!("Insufficient grant budget").into(),
+                        lines,
+                    ));
+                }
                 Ok(Answer::Confirm(
                     ui_format!("Review pipeline   /   {}", spec.id),
                     lines,
@@ -59,7 +72,7 @@ impl Action {
             }
             Self::Start(spec) => {
                 let id = spec.id.clone();
-                pipeline::start(dev, spec, true)?;
+                pipeline::start(dev, spec, true).await?;
                 Ok(Answer::Pipeline(id))
             }
             Self::Control(id, stop) => {
@@ -220,8 +233,27 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
             spec.parallelism
         ),
         ui_format!("At most {} and {}.", attempts, analysts),
-        ui_text!("Native tasks have no sandbox. Retries can use any listed target.").into(),
+        ui_format!(
+            "Grant coverage   {} / {} first attempts",
+            preview["budget"]["matched"],
+            preview["budget"]["required"]
+        ),
     ];
+    match preview["budget"]["status"].as_str() {
+        Some("insufficient") => {
+            lines.push(ui_text!("Insufficient grant budget").into());
+            lines.push(ui_format!("At least {} more uses needed. Nothing started. Check /grants and request access or change targets.",preview["budget"]["shortfall"]));
+        }
+        Some("unconfirmed") => {
+            lines.push(ui_text!("Some targets are unconfirmed. Check their status below.").into())
+        }
+        _ => {}
+    }
+    if tasks > 0 {
+        lines.push(
+            ui_text!("Native tasks have no sandbox. Retries can use any listed target.").into(),
+        );
+    }
     if calls > 0 {
         lines.push(ui_text!("Agent calls may cost money. Questions, dependency metrics, benchmark measurements and prior answers go to the listed agents.").into());
     }
@@ -242,6 +274,16 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
             },
             deps = deps,
         ));
+        let preferred = &preview["stages"][&s.id]["preferred"];
+        if let (Some(device), Some(grant)) =
+            (preferred["device"].as_str(), preferred["grant"].as_str())
+        {
+            lines.push(ui_format!(
+                "Preferred   @{}   ·   grant {}",
+                fleet.label(device),
+                grant
+            ));
+        }
         if let Some(a) = &s.analysis {
             lines.push(ui_format!(
                 "Question   {}   ·   {}s",

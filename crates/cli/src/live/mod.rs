@@ -1323,11 +1323,15 @@ impl Live {
                 let run = self.run_id(args)?;
                 let response = controller::resume(&self.dev, &run)?;
                 self.focus(run)?;
-                self.note(match response["state"].as_str() {
+                if let Some(n) = response["resuming_collections"].as_u64().filter(|&n| n > 0) {
+                    self.note(ui_format!("Collecting existing results for {} completed attempts. These scripts will not run again.", n));
+                } else {
+                    self.note(match response["state"].as_str() {
                     Some("complete") => ui_text!("All samples are complete."),
                     Some("needs_review") => ui_text!("Nothing to resume. Check /report for missing samples."),
                     _ => ui_text!("Scheduling enabled."),
-                });
+                    });
+                }
             }
             "/report" => self.dispatch(Work::Report(self.run_id(args)?))?,
             "/setup" => {

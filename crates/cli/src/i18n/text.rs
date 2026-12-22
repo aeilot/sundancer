@@ -6619,4 +6619,41 @@ text_catalog! {
         "인계 1회",
         "1 traspaso"
     ],
+
+    // recovery
+    "Insufficient grant budget" => [
+        "授权次数不足",
+        "授權次數不足",
+        "許可の残り回数が不足しています",
+        "남은 권한 횟수 부족",
+        "Permisos insuficientes"
+    ],
+    "Some targets are unconfirmed. Check their status below." => [
+        "部分目标暂时无法确认，详见下方状态。",
+        "部分目標暫時無法確認，詳見下方狀態。",
+        "未確認の対象があります。下の状態を確認してください。",
+        "확인되지 않은 대상이 있습니다. 아래 상태를 확인하세요.",
+        "Hay destinos sin confirmar. Consulta su estado a continuación."
+    ],
+    "budget reserved for another stage" => [
+        "授权次数已留给其他阶段",
+        "授權次數已留給其他階段",
+        "別のステージに残す許可枠です",
+        "다른 단계를 위해 남긴 권한입니다",
+        "uso reservado para otra etapa"
+    ],
+    "Remaining stages need more grant uses. Check /grants before planning only unfinished work." => [
+        "剩余阶段的授权次数不足。请先检查 /grants，仅重新安排未完成的工作。",
+        "剩餘階段的授權次數不足。請先檢查 /grants，僅重新安排未完成的工作。",
+        "残りのステージに許可が足りません。/grants を確認し、未完了の作業のみ計画してください。",
+        "남은 단계에 더 많은 권한이 필요합니다. /grants 를 확인한 뒤 미완료 작업만 다시 계획하세요.",
+        "Las etapas pendientes requieren más usos. Revisa /grants y planifica solo el trabajo pendiente."
+    ],
+    "pipeline ID already belongs to a different plan" => [
+        "此流水线 ID 已用于其他计划",
+        "此流水線 ID 已用於其他計劃",
+        "このパイプライン ID は別のプランで使用されています",
+        "다른 계획이 이미 사용하는 파이프라인 ID입니다",
+        "el ID del flujo ya pertenece a otro plan"
+    ],
 }

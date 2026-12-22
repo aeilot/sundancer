@@ -127,7 +127,7 @@ impl Pipelines {
         self.lookup(id)?.context("unknown pipeline")
     }
 
-    pub(crate) fn lookup(&self, id: &str) -> Result<Option<Pipeline>> {
+    pub fn lookup(&self, id: &str) -> Result<Option<Pipeline>> {
         let checkpoint: Option<String> = self
             .db
             .query_row("SELECT checkpoint FROM pipelines WHERE id=?1", [id], |r| {

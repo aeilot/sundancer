@@ -70,8 +70,13 @@ pub(super) fn reason(reason: &str) -> &str {
         }
         "load unknown" => ui_text!("load unknown"),
         "load above limit" => ui_text!("load above limit"),
-        "budget reserved for another ready stage" => {
-            ui_text!("budget reserved for another ready stage")
+        "budget reserved for another ready stage" | "budget reserved for another stage" => {
+            ui_text!("budget reserved for another stage")
+        }
+        "insufficient grant budget for remaining stages" => {
+            ui_text!(
+                "Remaining stages need more grant uses. Check /grants before planning only unfinished work."
+            )
         }
         "waiting for dependencies" => ui_text!("waiting for dependencies"),
         "cancelled before dispatch" => ui_text!("cancelled before dispatch"),

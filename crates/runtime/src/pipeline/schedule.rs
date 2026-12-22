@@ -252,17 +252,12 @@ fn assess(
     if matches!(grant, None | Some(Lookup::Unavailable)) {
         return Ok(Candidate::blocked(t, "worker unreachable or busy", true));
     }
-    if let Err((reason, retry)) = fit(&s.requires, node) {
-        return Ok(Candidate::blocked(t, reason, retry));
-    }
     let mut c = Candidate::blocked(t, "", false);
     let (availability, used) = if let Some(Lookup::Analyst(offer)) = grant {
         if offer.grant_id != t.grant || offer.remaining == 0 {
-            return Ok(Candidate::blocked(
-                t,
-                "analysis grant changed or spent",
-                false,
-            ));
+            c.reason = "analysis grant changed or spent".into();
+            c.remaining = (offer.grant_id == t.grant).then_some(offer.remaining);
+            return Ok(c);
         }
         if offer.installed == Some(false) {
             return Ok(Candidate::blocked(t, "agent CLI unavailable", false));
@@ -272,16 +267,14 @@ fn assess(
         let (availability, used, label) = quota(dev, &pool, offer)?;
         c.pool = Some(pool);
         if availability == 2 {
-            return Ok(Candidate::blocked(t, "agent quota exhausted", true));
+            c.reason = "agent quota exhausted".into();
+            c.retryable = true;
+            return Ok(c);
         }
         c.quota = Some(label);
         (availability, used)
     } else if let Some(Lookup::Script(g)) = grant {
-        if g.mission != mission
-            || g.grant != t.grant
-            || g.expires_ms <= now_ms()
-            || g.remaining_runs == Some(0)
-        {
+        if g.mission != mission || g.grant != t.grant || g.expires_ms <= now_ms() {
             return Ok(Candidate::blocked(
                 t,
                 "script grant expired, changed or spent",
@@ -303,6 +296,10 @@ fn assess(
         c.program_digest = Some(g.digest.clone());
         c.backend = Some(g.backend.clone());
         c.remaining = g.remaining_runs;
+        if c.remaining == Some(0) {
+            c.reason = "script grant expired, changed or spent".into();
+            return Ok(c);
+        }
         (0, 0)
     } else {
         return Ok(Candidate::blocked(
@@ -311,6 +308,11 @@ fn assess(
             false,
         ));
     };
+    if let Err((reason, retryable)) = fit(&s.requires, node) {
+        c.reason = reason.into();
+        c.retryable = retryable;
+        return Ok(c);
+    }
     c.eligible = true;
     c.rank = (0, availability, used, 0);
     Ok(c)
@@ -418,103 +420,8 @@ fn reserve(
 
 type Plan<'a> = (&'a str, Vec<Candidate>);
 
-/// Estimate later demand using the same observations as the ready stages.
-/// Never contact another worker or start a dependency just to look ahead.
-pub(super) fn later<'a>(
-    dev: &Device,
-    snapshot: &Snapshot,
-    mission: &str,
-    ready: &[Plan<'_>],
-    pending: impl Iterator<Item = &'a Stage>,
-) -> Vec<Plan<'a>> {
-    if !ready.iter().any(|(_, choices)| {
-        choices.iter().filter(|c| c.eligible).count() > 1
-            && choices.iter().any(|c| c.eligible && c.remaining.is_some())
-    }) {
-        return Vec::new();
-    }
-    pending
-        .filter(|s| !ready.iter().any(|(id, _)| *id == s.id))
-        .map(|s| (s.id.as_str(), rank(dev, snapshot, mission, s, &[])))
-        .filter(|(_, choices)| choices.iter().any(|c| c.eligible))
-        .collect()
-}
-
-/// Match ready stages before any descendants. A future stage can move a
-/// tentative choice to another grant, but can never displace a ready stage
-/// or consume a slot. No future reservation survives this scheduling pass.
-pub(super) fn assign<'a>(
-    snapshot: &Snapshot,
-    mut plans: Vec<Plan<'a>>,
-    mut future: Vec<Plan<'a>>,
-    reservations: BTreeMap<String, usize>,
-    slots: usize,
-) -> BTreeMap<String, Vec<Candidate>> {
-    plans.sort_by_key(|(_, choices)| choices.iter().filter(|c| c.eligible).count());
-    let ready = plans.len();
-    future.sort_by_key(|(_, choices)| choices.iter().filter(|c| c.eligible || c.retryable).count());
-    plans.extend(future);
-    let tight = plans.iter().any(|(_, choices)| {
-        choices
-            .iter()
-            .any(|c| c.eligible && c.remaining.is_some_and(|n| (n as usize) < plans.len()))
-    });
-    let mut selected = Vec::<Option<Target>>::with_capacity(plans.len());
-    let mut filled = 0;
-    for i in 0..plans.len() {
-        if filled == slots && !tight {
-            break;
-        }
-        let choices = &mut plans[i].1;
-        for c in choices.iter_mut().filter(|c| c.eligible) {
-            let device = &c.target.device;
-            let reserved = reservations.get(device).copied().unwrap_or_default()
-                + selected
-                    .iter()
-                    .flatten()
-                    .filter(|t| &t.device == device)
-                    .count();
-            score_load(c, &snapshot.nodes[device].capabilities, reserved);
-        }
-        choices.sort_by_key(|c| c.rank);
-        selected.push(None);
-        if reserve(i, &plans, &mut selected, &mut [false; MAX_STAGES]) {
-            filled += 1;
-        }
-    }
-
-    let mut result = BTreeMap::new();
-    let mut available = slots;
-    for ((id, mut choices), pick) in plans.into_iter().zip(&selected).take(ready) {
-        if available == 0 {
-            break;
-        }
-        if tight {
-            for c in choices.iter_mut().filter(|c| c.eligible) {
-                if pick.as_ref() != Some(&c.target)
-                    && let Some(left) = c.remaining
-                    && selected
-                        .iter()
-                        .flatten()
-                        .filter(|&t| t == &c.target)
-                        .count()
-                        >= left as usize
-                {
-                    c.eligible = false;
-                    c.reason = "budget reserved for another stage".into();
-                    c.retryable = true;
-                }
-            }
-        }
-        debug_assert_eq!(
-            choices.iter().find(|c| c.eligible).map(|c| &c.target),
-            pick.as_ref()
-        );
-        available -= usize::from(pick.is_some());
-        result.insert(id.to_owned(), choices);
-    }
-    result
-}
+mod budget;
+pub(super) use budget::select;
 
 /// Stable ordering preserves the operator's order on a tie. A confirmed
 /// failed attempt moves behind the other eligible placements on a retry.
@@ -544,24 +451,31 @@ pub(super) fn rank(
     choices
 }
 
-pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
+async fn initial(dev: &Device, spec: &Spec) -> Result<budget::Selection> {
     spec.validate(dev)?;
     let connections = crate::harness::Connections::new(dev, MAX_CANDIDATES);
     let snapshot = observe(dev, &spec.mission, spec.stages.iter(), &connections).await;
     connections.close().await;
+    Ok(select(
+        dev,
+        &snapshot,
+        &spec.mission,
+        ordered(spec).into_iter(),
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        spec.parallelism,
+    ))
+}
+
+/// Reject a provable grant deficit before persisting acceptance or starting
+/// a controller. The worker still checks every grant at admission.
+pub async fn preflight(dev: &Device, spec: &Spec) -> Result<()> {
+    initial(dev, spec).await?.budget.check()
+}
+
+pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
+    let mut allocation = initial(dev, spec).await?;
     let mut stages = BTreeMap::new();
-    let ready: Vec<_> = ordered(spec)
-        .into_iter()
-        .filter(|s| s.needs.is_empty())
-        .map(|stage| {
-            (
-                stage.id.as_str(),
-                rank(dev, &snapshot, &spec.mission, stage, &[]),
-            )
-        })
-        .collect();
-    let future = later(dev, &snapshot, &spec.mission, &ready, spec.stages.iter());
-    let mut assigned = assign(&snapshot, ready, future, BTreeMap::new(), usize::MAX);
     let mut calls = 0;
     let mut tasks = 0;
     for stage in &spec.stages {
@@ -570,16 +484,10 @@ pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
         } else {
             tasks += stage.max_attempts;
         }
-        // A dependent stage may see a different load and remaining budget
-        // by the time its inputs are ready. Preview it independently.
-        let choices = assigned.remove(&stage.id).unwrap_or_else(|| {
-            let mut choices = rank(dev, &snapshot, &spec.mission, stage, &[]);
-            for c in choices.iter_mut().filter(|c| c.eligible) {
-                score_load(c, &snapshot.nodes[&c.target.device].capabilities, 0);
-            }
-            choices.sort_by_key(|c| c.rank);
-            choices
-        });
+        let choices = allocation
+            .choices
+            .remove(&stage.id)
+            .expect("all stages ranked");
         stages.insert(
             &stage.id,
             json!({"needs":stage.needs,"candidates":choices,
@@ -587,7 +495,7 @@ pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
         );
     }
     Ok(
-        json!({"spec":spec,"stages":stages,"max_agent_calls":calls,"max_task_attempts":tasks,"started":false}),
+        json!({"spec":spec,"stages":stages,"budget":allocation.budget,"max_agent_calls":calls,"max_task_attempts":tasks,"started":false}),
     )
 }
 

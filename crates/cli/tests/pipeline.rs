@@ -606,3 +606,101 @@ fn a_single_slot_preserves_a_feasible_assignment_across_dispatches() {
         assert_eq!(attempts[0]["receipt"]["verified"], true);
     }
 }
+
+#[test]
+fn a_dependency_is_not_another_grant_budget() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    for (grant, limit) in [("single", 1), ("enough", 2)] {
+        program_with_budget(&d, &d, grant, SCRIPT, limit);
+        let target = json!({"device":"@local","grant":grant});
+        let graph = json!({"id":grant,"mission":"lab","parallelism":1,"stages":[
+            {"id":"second","needs":["first"],"targets":[target],"expect":["data.txt"]},
+            {"id":"first","targets":[target],"max_attempts":2,"expect":["data.txt"]}
+        ]});
+        let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+        assert_eq!(preview["max_task_attempts"], 3);
+        let budget = &preview["budget"];
+        assert_eq!(budget["required"], 2);
+        assert_eq!(budget["matched"], limit);
+        assert_eq!(preview["stages"]["first"]["preferred"]["grant"], grant);
+        if limit == 1 {
+            assert_eq!(budget["status"], "insufficient");
+            assert_eq!(budget["shortfall"], 1);
+            assert_eq!(budget["unassigned"], json!(["second"]));
+            assert!(preview["stages"]["second"]["preferred"].is_null());
+            let denied = sd(
+                &d.home,
+                &["pipeline", "start", "-"],
+                Some(&graph.to_string()),
+            );
+            assert!(!denied.status.success());
+            assert!(String::from_utf8_lossy(&denied.stderr).contains("insufficient grant budget"));
+            let response = mcp(&d, None, "start_pipeline", json!({"spec":graph}));
+            assert_eq!(response["result"]["isError"], true, "{response}");
+            assert!(response.to_string().contains("insufficient grant budget"));
+            assert!(ok(&d.home, &["job", "list"]).is_empty());
+            assert_eq!(json(&d.home, &["pipeline", "list"]), json!([]));
+            assert_eq!(
+                input(&d, &["pipeline", "preview", "-"], &graph)["stages"]["first"]["candidates"]
+                    [0]["remaining"],
+                1
+            );
+        } else {
+            assert_eq!(budget["status"], "sufficient");
+            assert_eq!(budget["shortfall"], 0);
+            let started = input(&d, &["pipeline", "start", "-"], &graph);
+            let result = finish(&d, grant);
+            assert_eq!(result["state"], "succeeded", "{result}");
+            let again = input(&d, &["pipeline", "start", "-"], &graph);
+            assert_eq!(again["job"], started["job"]);
+            assert_eq!(again["state"], "succeeded");
+            let mut new_plan = graph;
+            new_plan["id"] = json!("fresh");
+            let spent = input(&d, &["pipeline", "preview", "-"], &new_plan);
+            assert_eq!(spent["budget"]["shortfall"], 2, "{spent}");
+        }
+    }
+}
+
+#[test]
+fn preview_and_dispatch_match_across_future_only_grants() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    for slots in [1, 2, 4] {
+        let [a, b, c, e] = ["a", "b", "c", "d"].map(|g| {
+            let grant = format!("{g}{slots}");
+            program_with_budget(&d, &d, &grant, SCRIPT, 1);
+            json!({"device":"@local","grant":grant})
+        });
+        let id = format!("allocation{slots}");
+        // Only root is ready. C and D are invisible to a ready-only probe.
+        let mut stages = vec![
+            json!({"id":"root","targets":[a,b]}),
+            json!({"id":"x","needs":["root"],"targets":[a,c]}),
+            json!({"id":"y","needs":["root"],"targets":[b,e]}),
+            json!({"id":"z","needs":["root"],"targets":[e]}),
+        ];
+        stages.rotate_left(slots % 4);
+        for stage in &mut stages {
+            stage["expect"] = json!(["data.txt"]);
+        }
+        let graph = json!({"id":id,"mission":"lab","parallelism":slots,"stages":stages});
+        let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+        assert_eq!(preview["budget"]["status"], "sufficient");
+        assert_eq!(preview["budget"]["matched"], 4);
+        input(&d, &["pipeline", "start", "-"], &graph);
+        let result = finish(&d, &id);
+        assert_eq!(result["state"], "succeeded", "{result}");
+        for (name, grant) in [("root", "a"), ("x", "c"), ("y", "b"), ("z", "d")] {
+            let choice = &preview["stages"][name]["preferred"];
+            assert_eq!(choice["grant"], format!("{grant}{slots}"));
+            let attempts = result["stages"][name]["attempts"].as_array().unwrap();
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts[0]["target"], *choice);
+            assert_eq!(attempts[0]["receipt"]["verified"], true);
+        }
+    }
+}

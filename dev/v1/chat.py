@@ -214,6 +214,32 @@ def exercise(root, capture=None):
         assert len(get("pipeline", "list")) == 1 and calls() == 7
         print("Follow-up context, mission separation, request replay, rejection and malformed plans passed.")
 
+        # A different launch can spend a grant after a proposal was saved.
+        # Approval must remain pending if a fresh preflight can prove a gap.
+        pending = get(*ask("bench", "Plan only", "before-other-run"))
+        assert pending["state"] == "review"
+        other = dict(id="other-run", mission="bench", stages=[
+            dict(id=f"task{i}", targets=[dict(device="@local", grant="cpu")],
+                 args=["1"], expect=["benchmark.json"]) for i in range(3)])
+        native(env, "pipeline", "start", "-", data=json.dumps(other))
+        until(lambda: get("pipeline", "status", "other-run")["state"] == "succeeded",
+              "consume local allowance", timeout=30)
+        denied("chat", "approve", "bench", pending["id"])
+        assert history()[-1]["state"] == "review"
+        assert len(get("pipeline", "list")) == 2
+        with Terminal(env, command=[NATIVE]) as ui:
+            ui.send("/chat bench\r")
+            ui.expect("Awaiting approval")
+            ui.send("/plan\r")
+            ui.expect("Insufficient grant budget")
+            ui.send("\x1b[Fy")
+            ui.settle()
+            assert history()[-1]["state"] == "review"
+            ui.close_sheet()
+            ui.exit_twice()
+        assert calls() == 8
+        print("CLI and terminal leave a blocked proposal pending after an external grant spend.")
+
 
 if __name__ == "__main__":
     if not __debug__:

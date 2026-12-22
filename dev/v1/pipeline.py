@@ -124,17 +124,36 @@ def exercise(root, container):
         with client(NATIVE, env, read_only=True) as read:
             plan = read("preview_pipeline", spec=spec)
             assert plan["max_agent_calls"] == 0 and plan["max_task_attempts"] == 3
+            assert plan["budget"]["status"] == "sufficient" and plan["budget"]["matched"] == 3
             assert plan["stages"]["worker"]["preferred"]["device"] == worker
             resources = read("list_programs", device=worker)["capabilities"]
             print("Worker", resources["os"], resources["arch"], resources["resources"]["memory_mib"], "MiB")
             if container:
                 assert resources["os"] == "linux"
         path = root / "reviewed graph.json"
+        # First route all three stages to a single two-use grant. A
+        # dependency does not create another allowance. Reading to the end
+        # and pressing Y must not start a partial graph.
+        blocked = json.loads(json.dumps(spec))
+        blocked["stages"][0]["targets"] = blocked["stages"][1]["targets"]
+        path.write_text(json.dumps(blocked))
+        with Terminal(env, command=[NATIVE]) as panel:
+            panel.send(f"/pipeline start {shlex.quote(str(path))}\r")
+            panel.expect("Insufficient grant budget")
+            panel.expect("2 / 3 first attempts")
+            panel.send("\x1b[Fy")
+            panel.settle()
+            assert "Y Start pipeline" not in panel.screen()
+            assert json.loads(native(env, "pipeline", "list")) == []
+            panel.close_sheet()
+            panel.exit_twice()
         path.write_text(json.dumps(spec))
         with Terminal(env, command=[NATIVE]) as panel:
             panel.send(f"/pipeline start {shlex.quote(str(path))}\r")
             panel.expect("Review pipeline")
             panel.expect("3 task attempts and 0 agent calls")
+            panel.expect("3 / 3 first attempts")
+            panel.expect("Preferred   @local")
             panel.resize(40, 14)
             panel.expect("Read to end")
             panel.send("y")

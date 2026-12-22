@@ -8,7 +8,7 @@ mod schedule;
 mod store;
 
 pub use drive::drive;
-pub use schedule::preview;
+pub use schedule::{preflight, preview};
 pub use store::Pipelines;
 
 use crate::{plan, review::printable, valid_id, valid_name};

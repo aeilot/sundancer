@@ -24,64 +24,64 @@ async fn place(
         *reservations.entry(target.device.clone()).or_default() += 1;
         slots = slots.saturating_sub(1);
     }
-    let candidates = if stop || slots == 0 { &[] } else { order };
-    let ready = candidates.iter().map(|&i| &p.spec.stages[i]).filter(|s| {
-        matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
-            && s.needs
+    // Visit dependencies before children so a failed ancestor cannot make
+    // an unreachable descendant compete for a live stage's last grant.
+    let mut pending = Vec::new();
+    let mut blocked = BTreeSet::new();
+    let mut any_ready = false;
+    for &i in order {
+        let stage = &p.spec.stages[i];
+        let state = p.stages[&stage.id].state;
+        if state.terminal() && state != Phase::Succeeded
+            || stage.needs.iter().any(|id| blocked.contains(id.as_str()))
+        {
+            blocked.insert(stage.id.as_str());
+        } else if matches!(state, Phase::Pending | Phase::Waiting) {
+            any_ready |= stage
+                .needs
                 .iter()
-                .all(|id| p.stages[id].state == Phase::Succeeded)
-    });
-    let snapshot = schedule::observe(dev, &p.spec.mission, ready.clone(), connections).await;
-    let plans: Vec<_> = ready
-        .map(|stage| {
-            let choices = schedule::rank(
-                dev,
-                &snapshot,
-                &p.spec.mission,
-                stage,
-                &p.stages[&stage.id].attempts,
-            );
-            (stage.id.as_str(), choices)
-        })
-        .collect();
-    let future = schedule::later(
+                .all(|id| p.stages[id].state == Phase::Succeeded);
+            pending.push(stage);
+        }
+    }
+    if stop || slots == 0 || !any_ready {
+        pending.clear();
+    }
+    let snapshot =
+        schedule::observe(dev, &p.spec.mission, pending.iter().copied(), connections).await;
+    let mut allocation = schedule::select(
         dev,
         &snapshot,
         &p.spec.mission,
-        &plans,
-        p.spec.stages.iter().filter(|s| {
-            matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
-                && s.needs.iter().all(|id| {
-                    let state = p.stages[id].state;
-                    !state.terminal() || state == Phase::Succeeded
-                })
-        }),
+        pending.into_iter(),
+        &p.stages,
+        reservations,
+        slots,
     );
-    let mut assigned = schedule::assign(&snapshot, plans, future, reservations, slots);
     for stage in &p.spec.stages {
         if !matches!(p.stages[&stage.id].state, Phase::Pending | Phase::Waiting) {
             continue;
         }
-        let mut waiting = false;
-        let mut blocked = false;
-        for dep in &stage.needs {
-            let state = p.stages[dep].state;
-            if state != Phase::Succeeded {
-                waiting = true;
-                blocked |= state.terminal();
-            }
-        }
+        let waiting = stage
+            .needs
+            .iter()
+            .any(|id| p.stages[id].state != Phase::Succeeded);
         let s = p.stages.get_mut(&stage.id).unwrap();
+        if let Some(choices) = allocation.choices.remove(&stage.id) {
+            s.candidates = choices;
+        }
         if stop {
             s.state = Phase::Cancelled;
             s.reason = "cancelled before dispatch".into();
-        } else if blocked {
+        } else if blocked.contains(stage.id.as_str()) {
             s.state = Phase::Skipped;
             s.reason = "dependency did not succeed".into();
+        } else if allocation.budget.insufficient() {
+            s.state = Phase::NeedsReview;
+            s.reason = "insufficient grant budget for remaining stages".into();
         } else if waiting {
             s.reason = "waiting for dependencies".into();
-        } else if let Some(choices) = assigned.remove(&stage.id) {
-            s.candidates = choices;
+        } else if allocation.round.contains(&stage.id) {
             if let Some(c) = s.candidates.iter().find(|c| c.eligible) {
                 s.state = Phase::Running;
                 s.reason = c.reason.clone();

@@ -54,11 +54,21 @@ fn decide(
     stages: &[Stage],
     slots: usize,
 ) -> BTreeMap<String, Vec<Candidate>> {
-    let plans = stages
-        .iter()
-        .map(|s| (s.id.as_str(), rank(dev, snapshot, "lab", s, &[])))
-        .collect();
-    assign(snapshot, plans, Vec::new(), BTreeMap::new(), slots)
+    let selection = select(
+        dev,
+        snapshot,
+        "lab",
+        stages.iter(),
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        slots,
+    );
+    // Measure placement even when admission would reject the entire plan.
+    selection
+        .choices
+        .into_iter()
+        .filter(|(id, _)| selection.round.contains(id))
+        .collect()
 }
 
 // Each bit is one device. The reference explores assignment and omission
@@ -235,12 +245,24 @@ fn bench_limited_grants() -> Result<()> {
             // Only the first stage is ready. It observes all three grants,
             // so the remaining stages need no extra network probes.
             if stages[0].targets.len() == 3 {
-                let root = &stages[0];
-                let plans = vec![(root.id.as_str(), rank(&dev, &snapshot, "lab", root, &[]))];
-                let future = later(&dev, &snapshot, "lab", &plans, stages.iter());
-                let plan = assign(&snapshot, plans, future, BTreeMap::new(), 1);
-                assert_eq!(plan.len(), 1);
-                let pick = plan["s0"].iter().find(|c| c.eligible).unwrap();
+                let mut graph = stages.clone();
+                for s in &mut graph[1..] {
+                    s.needs = vec!["s0".to_string()];
+                }
+                let allocation = select(
+                    &dev,
+                    &snapshot,
+                    "lab",
+                    graph.iter(),
+                    &BTreeMap::new(),
+                    BTreeMap::new(),
+                    1,
+                );
+                assert_eq!(allocation.budget.insufficient(), best < stages.len());
+                let pick = allocation.choices["s0"]
+                    .iter()
+                    .find(|c| c.eligible)
+                    .unwrap();
                 let mut left = limits;
                 left[targets.iter().position(|t| t == &pick.target).unwrap()] -= 1;
                 assert_eq!(1 + optimum(&masks[1..], left), best);
@@ -414,4 +436,77 @@ fn bench_dag() {
         );
         assert_eq!(missed, 0);
     }
+}
+
+#[test]
+fn an_offline_alternative_cannot_steal_a_dependent_stages_last_use() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dev = Device::open(&tmp.path().join("controller"))?;
+    let (mut snapshot, targets) = fixture(2, 1);
+    let mut stages = [stage(0, &targets), stage(1, &targets[..1])];
+    stages[1].needs = vec!["s0".into()];
+    let observe = |s: &Snapshot| {
+        select(
+            &dev,
+            s,
+            "lab",
+            stages.iter(),
+            &BTreeMap::new(),
+            BTreeMap::new(),
+            1,
+        )
+    };
+    let offline = snapshot.nodes.remove(&targets[1].device).unwrap();
+    let waiting = observe(&snapshot);
+    assert_eq!(json!(waiting.budget)["status"], "unconfirmed");
+    assert!(
+        waiting.choices["s0"]
+            .iter()
+            .all(|c| !c.eligible && c.retryable)
+    );
+    assert!(waiting.choices["s1"][0].eligible);
+    assert!(!waiting.round.contains("s1"));
+    // Once the missing target returns the graph can complete without
+    // spending another attempt, or assigning the dependency prematurely.
+    snapshot.nodes.insert(targets[1].device.clone(), offline);
+    let restored = observe(&snapshot);
+    assert_eq!(json!(restored.budget)["status"], "sufficient");
+    assert_eq!(
+        restored.choices["s0"]
+            .iter()
+            .find(|c| c.eligible)
+            .unwrap()
+            .target,
+        targets[1]
+    );
+    assert_eq!(restored.round, BTreeSet::from(["s0".to_string()]));
+    Ok(())
+}
+
+#[test]
+fn a_busy_worker_does_not_give_one_grant_two_independent_budgets() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dev = Device::open(&tmp.path().join("controller"))?;
+    let (mut snapshot, targets) = fixture(1, 1);
+    snapshot
+        .nodes
+        .get_mut(&targets[0].device)
+        .unwrap()
+        .capabilities["resources"]["load_1m"] = json!(8);
+    let mut stages = [stage(0, &targets), stage(1, &targets)];
+    stages[1].needs = vec!["s0".into()];
+    stages[1].requires.max_load_per_cpu = Some(0.25);
+    let selection = select(
+        &dev,
+        &snapshot,
+        "lab",
+        stages.iter(),
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        1,
+    );
+    assert!(selection.budget.insufficient());
+    assert_eq!(selection.choices["s1"][0].reason, "load above limit");
+    assert_eq!(selection.choices["s1"][0].remaining, Some(1));
+    Ok(())
 }
