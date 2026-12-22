@@ -48,6 +48,7 @@ const COMMANDS: &[Command] = &[
         || ui_text!("Results and pending approvals across missions"),
         false,
     ),
+    ("diagnostics", || ui_text!("Local diagnostics"), false),
     (
         "tracking",
         || ui_text!("Follow active tasks and approvals"),

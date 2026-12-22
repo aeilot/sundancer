@@ -38,6 +38,7 @@ Native scripts use the worker account with no OS sandbox. Read all source with �
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter Details   T Prepare task   L Tasks   ·   /grants here   ·   /revoke ID
 
+/diagnostics   Local storage and recovery counts
 /tracking   See status checks   ·   /tracking off Stop following without cancelling work
 /alerts   Results and pending approvals   ·   /activity [MISSION] Recent work
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID

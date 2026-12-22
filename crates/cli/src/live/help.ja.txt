@@ -38,6 +38,7 @@ C 非公開の招待をコピー   ·   M 手動   ·   V 表示   ·   /join �
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 詳細   T タスク準備   L タスク   ·   /grants here   ·   /revoke ID
 
+/diagnostics   ローカル容量と復旧件数
 /tracking   状況確認の一覧   ·   /tracking off 作業を止めずに追跡を終了
 /alerts   結果と承認待ち   ·   /activity [MISSION] 最近の作業
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID

@@ -4,6 +4,7 @@ mod agents;
 mod chat;
 mod containers;
 mod controller;
+mod diagnostics;
 mod fleet;
 mod integration;
 mod jobs;

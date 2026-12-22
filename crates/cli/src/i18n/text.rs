@@ -6712,4 +6712,39 @@ text_catalog! {
         "작업 및 승인 진행 상황 추적",
         "Seguir tareas y aprobaciones activas"
     ],
+    "Local diagnostics" => [
+        "本机诊断",
+        "本機診斷",
+        "ローカル診断",
+        "로컬 진단",
+        "Diagnóstico local"
+    ],
+    "Checking local storage and job records…" => [
+        "正在检查本机存储和作业记录…",
+        "正在檢查本機儲存和作業紀錄…",
+        "ローカルの容量とジョブの記録を確認中…",
+        "로컬 저장소와 작업 기록 확인 중…",
+        "Comprobando el almacenamiento y los registros locales…"
+    ],
+    "Check the original job before submitting again." => [
+        "再次提交前请先核对原作业。",
+        "再次提交前請先核對原作業。",
+        "再送信前に元のジョブを確認してください。",
+        "다시 제출하기 전에 원래 작업을 확인하세요.",
+        "Revisa el trabajo original antes de volver a enviarlo."
+    ],
+    "Inspect /history, fix the destination, then use /resume RUN." => [
+        "查看 /history，修复目标目录后使用 /resume RUN。",
+        "查看 /history，修復目標目錄後使用 /resume RUN。",
+        "/history で確認し、保存先を修正して /resume RUN で再開します。",
+        "/history 확인 후 대상 경로를 수정하고 /resume RUN 으로 재개하세요.",
+        "Revisa /history, corrige el destino y usa /resume RUN."
+    ],
+    "Export counts, version and platform locally. No upload." => [
+        "导出统计、版本和平台信息，仅保存在本机。",
+        "導出統計、版本和平台資訊，僅儲存在本機。",
+        "集計、バージョンと環境をローカルに保存します。アップロードしません。",
+        "통계, 버전과 플랫폼을 로컬에만 저장합니다.",
+        "Exporta recuentos, versión y plataforma en local. Sin subir datos."
+    ],
 }

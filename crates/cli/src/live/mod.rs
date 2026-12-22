@@ -84,6 +84,7 @@ impl Compose {
 }
 
 enum Work {
+    Diagnostics,
     Docker(String),
     Microvm(String),
     File(files::Action),
@@ -722,6 +723,7 @@ impl Live {
             Work::Grants | Work::Run(_) => {
                 ui_text!("Checking devices and grants…")
             }
+            Work::Diagnostics => ui_text!("Checking local storage and job records…"),
             Work::Microvm(_) => ui_text!("Checking BoxLite…"),
             Work::Docker(_) => ui_text!("Checking Docker…"),
             Work::PreviewGrant(_) => ui_text!("Checking the local script…"),
@@ -1130,6 +1132,10 @@ impl Live {
             "/chats" => self.threads()?,
             "/alerts" => self.show_alerts()?,
             "/tracking" => self.tracking(args)?,
+            "/diagnostics" => {
+                ensure!(args.is_empty(), "/diagnostics");
+                self.dispatch(Work::Diagnostics)?;
+            }
             "/plan" | "/dismiss" => self.plan_action(cmd, args)?,
             "/status" | "/activity" if args.is_empty() && self.thread.is_some() => {
                 self.pipelines("/activity", &self.thread.clone().unwrap())?

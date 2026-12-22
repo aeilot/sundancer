@@ -2045,4 +2045,74 @@ format_catalog! {
         "주소가 바뀌면 /route @{} HOST:PORT 를 사용하세요.",
         "Si cambió la dirección, usa /route @{} HOST:PORT."
     ],
+    "Local files   {}   ·   {} allocated   ·   {} files" => [
+        "本机文件   {}   ·   占用磁盘 {}   ·   {} 个文件",
+        "本機檔案   {}   ·   佔用磁盤 {}   ·   {} 個檔案",
+        "ローカル   {}   ·   使用領域 {}   ·   {} ファイル",
+        "로컬 파일   {}   ·   할당 {}   ·   파일 {}개",
+        "Archivos locales   {}   ·   {} asignados   ·   {} archivos"
+    ],
+    "Results   {}   ·   Work directories   {}   ·   Snapshots   {}" => [
+        "结果   {}   ·   任务工作目录   {}   ·   快照   {}",
+        "結果   {}   ·   任務工作目錄   {}   ·   快照   {}",
+        "結果   {}   ·   作業フォルダ   {}   ·   スナップショット   {}",
+        "결과   {}   ·   작업 디렉터리   {}   ·   스냅샷   {}",
+        "Resultados   {}   ·   Directorios de trabajo   {}   ·   Instantáneas   {}"
+    ],
+    "Partial scan   ·   {} entries skipped   ·   links excluded" => [
+        "扫描范围有限   ·   已跳过 {} 项   ·   排除符号链接",
+        "掃描範圍有限   ·   已跳過 {} 項   ·   排除符號連結",
+        "一部のみ確認   ·   {} 件スキップ   ·   リンクを除外",
+        "일부만 확인   ·   {}개 건너뜀   ·   링크 제외",
+        "Exploración parcial   ·   {} elementos omitidos   ·   enlaces excluidos"
+    ],
+    "Last known state   ·   up to {} recent records per table" => [
+        "最近记录的状态   ·   每张表最多查看最近 {} 条",
+        "最近紀錄的狀態   ·   每張表最多查看最近 {} 條",
+        "前回の状態   ·   テーブルごとに直近 {} 件まで",
+        "마지막 상태   ·   테이블당 최근 {}개까지",
+        "Último estado conocido   ·   hasta {} registros recientes por tabla"
+    ],
+    "Jobs   {} active   ·   {} failed or timed out   ·   {} unknown" => [
+        "作业   {} 个进行中   ·   {} 个失败或超时   ·   {} 个状态不明",
+        "作業   {} 個進行中   ·   {} 個失敗或逾時   ·   {} 個狀態不明",
+        "ジョブ   {} 件実行中   ·   {} 件失敗または時間切れ   ·   {} 件不明",
+        "작업   활성 {}개   ·   실패 또는 시간 초과 {}개   ·   알 수 없음 {}개",
+        "Trabajos   {} activos   ·   {} fallidos o agotados   ·   {} desconocidos"
+    ],
+    "Matrix   {} failed   ·   {} blocked   ·   {} awaiting collection" => [
+        "矩阵   {} 个失败   ·   {} 个受阻   ·   {} 个待补收",
+        "矩陣   {} 個失敗   ·   {} 個受阻   ·   {} 個待補收",
+        "行列   {} 件失敗   ·   {} 件停止   ·   {} 件回収待ち",
+        "행렬   실패 {}개   ·   차단 {}개   ·   수집 대기 {}개",
+        "Matriz   {} fallidos   ·   {} bloqueados   ·   {} pendientes de recogida"
+    ],
+    "Pipelines   {} active   ·   {} need review   ·   /activity" => [
+        "流水线   {} 条进行中   ·   {} 条待核对   ·   /activity",
+        "流水線   {} 條進行中   ·   {} 條待核對   ·   /activity",
+        "パイプライン   {} 件実行中   ·   {} 件要確認   ·   /activity",
+        "파이프라인   활성 {}개   ·   검토 필요 {}개   ·   /activity",
+        "Flujos   {} activos   ·   {} por revisar   ·   /activity"
+    ],
+    "Pending script reviews   {}   ·   /inbox" => [
+        "待审批脚本   {}   ·   /inbox",
+        "待審批指令碼   {}   ·   /inbox",
+        "スクリプト審査待ち   {}   ·   /inbox",
+        "스크립트 검토 대기   {}   ·   /inbox",
+        "Scripts por revisar   {}   ·   /inbox"
+    ],
+    "Saved checks   {} tasks   ·   {} approvals   ·   /tracking" => [
+        "已保存的跟踪   {} 个任务   ·   {} 项审批   ·   /tracking",
+        "已儲存的跟蹤   {} 個任務   ·   {} 項審批   ·   /tracking",
+        "保存済みの確認   タスク {} 件   ·   承認 {} 件   ·   /tracking",
+        "저장한 확인 항목   작업 {}개   ·   승인 {}개   ·   /tracking",
+        "Seguimiento guardado   {} tareas   ·   {} aprobaciones   ·   /tracking"
+    ],
+    "Unavailable local stores   {}" => [
+        "无法读取的本机存储   {}",
+        "無法讀取的本機儲存   {}",
+        "読み取れないローカルデータ   {}",
+        "읽을 수 없는 로컬 저장소   {}",
+        "Almacenes locales no disponibles   {}"
+    ],
 }

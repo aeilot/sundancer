@@ -38,6 +38,7 @@ C 複製私密邀請   ·   M 手動   ·   V 顯示   ·   /join 貼上
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 詳情   T 準備任務   L 任務   ·   /grants here   ·   /revoke ID
 
+/diagnostics   本機儲存佔用與待恢復任務統計
 /tracking   查看後台狀態查詢   ·   /tracking off 停止跟蹤，任務繼續執行
 /alerts   結果與待審批事項   ·   /activity [MISSION] 最近工作
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID

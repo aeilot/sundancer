@@ -25,6 +25,12 @@ pub enum Action {
     Network(Box<crate::net::Network>),
     /// Preview or install the bundled skill and MCP server for a local agent.
     Setup(crate::integration::Setup),
+    /// Inspect local disk usage and recovery counts. Never contact workers or upload a report.
+    Diagnostics {
+        /// Also write a private JSON report. The destination must not exist.
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+    },
     /// Manage real, trusted native processes on this machine.
     Job(Jobs),
     /// Serve trusted local JSON Lines requests on stdin/stdout. No network listener.
@@ -242,6 +248,7 @@ pub fn execute(action: Action) -> Result<()> {
     let home = home()?;
     match action {
         Action::Setup(setup) => setup.execute(&home),
+        Action::Diagnostics { save } => crate::diagnostics::run(&home, save.as_deref()),
         Action::Network(action) => crate::net::execute(&home, *action),
         Action::ContainerJob {
             home,

@@ -38,6 +38,7 @@ C 复制私密邀请   ·   M 手动   ·   V 显示   ·   /join 粘贴
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 详情   T 准备任务   L 任务   ·   /grants here   ·   /revoke ID
 
+/diagnostics   本机存储占用与待恢复任务统计
 /tracking   查看后台状态查询   ·   /tracking off 停止跟踪，任务继续运行
 /alerts   结果与待审批事项   ·   /activity [MISSION] 最近工作
 /task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID

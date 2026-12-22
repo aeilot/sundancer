@@ -171,6 +171,9 @@ def test(root, legacy, current):
             report = run("matrix", "report", key)
             assert report["verified"] == report["summary"]["attempts"] == 3
         if recover:
+            stats = run("diagnostics")
+            assert stats["matrix"]["collect_existing"] == stats["matrix"]["blocked"] == 1
+            assert not stats["unavailable"] and not stats["storage"]["partial"]
             assert conflict.read_text() == "preserve\n"
             conflict.rename(root / "retained")
             assert run("matrix", "resume", "recover")["resuming_collections"] == 1
@@ -180,6 +183,7 @@ def test(root, legacy, current):
                 time.sleep(.1)
             assert conflict.read_text() == "4\n" and (root / "retained").read_text() == "preserve\n"
             assert run("matrix", "report", "recover")["summary"]["attempts"] == 1
+            assert run("diagnostics")["matrix"]["collect_existing"] == 0
             print("PASS  Collected an interrupted 1.4.0 result with the original grant fully spent.")
         if new_version != "sundancer 1.0.0":
             assert run("task", "list")["tasks"] == [], "matrix attempts leaked into direct tasks"

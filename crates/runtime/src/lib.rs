@@ -11,6 +11,7 @@ pub mod control;
 pub mod conversation;
 pub mod delegation;
 pub mod design;
+pub mod diagnostics;
 pub mod draft;
 pub mod events;
 pub mod execution;

@@ -141,12 +141,21 @@ def approvals(root):
             approve(ui)
             ui.expect("Waiting for @station")
             key, = follows(env)
+            report = json.loads(native(env, "diagnostics"))
+            assert report["tracking"] == {"tasks": 0, "approvals": 1}
+            assert not report["unavailable"] and key not in json.dumps(report)
+            assert json.loads(native(peer, "diagnostics"))["approvals"]["pending"] == 1
             return key
 
         with Terminal(env, command=[NATIVE]) as ui:
             ui.send(f"/name @{worker[:8]} station\r")
             ui.expect("Device name updated.")
             first = request(ui)
+            ui.send("/diagnostics\r")
+            ui.expect("Local diagnostics")
+            ui.expect("Saved checks")
+            assert follows(env) == [first]
+            ui.close_sheet()
             ui.exit_twice()
         with Terminal(peer, command=[NATIVE]) as remote:
             remote.send(f"/review {first}\r")

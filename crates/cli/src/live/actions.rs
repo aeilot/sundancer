@@ -236,6 +236,13 @@ pub(super) async fn perform(
     execution: Option<sundancer_runtime::execution::Target>,
 ) -> Result<Answer> {
     match work {
+        Work::Diagnostics => {
+            let report = sundancer_runtime::diagnostics::inspect(dev.home());
+            Ok(Answer::Page(
+                ui_text!("Local diagnostics").into(),
+                crate::diagnostics::rows(&report),
+            ))
+        }
         Work::Microvm(input) => super::containers::microvm(root, &input),
         Work::Docker(input) => super::containers::perform(&input, execution),
         Work::File(action) => action.perform(dev).await,
