@@ -8,6 +8,8 @@ Pilot asks an installed Codex, Claude Code, Gemini CLI or OpenCode client for a 
 
 ## Local decisions
 
+[Pilot 1.5.1](https://github.com/aeilot/sundancer-pilot/releases/tag/v1.5.1) accepts a reasoning preference for each local Codex or Claude Code master turn. [Live progress](../pilot.md#reasoning-effort-and-live-progress) separates explicitly public summaries from provisional answers. An event without a public summary can still signal that the model is working.
+
 `/design @codex @local @arch GOAL` asks a local CLI for one script, a finite parameter grid and named outputs. It shares the goal and a short capability summary. Sundancer chooses permissions independently of model output. Review the source and limits, let each recipient approve, then confirm the plan to start. For tasks on two devices, review the partitions and recipients. Use `@all` only when all paired devices and the local worker should be considered.
 
 In `sundancer`, discuss a goal in Chat and use **Shift+Tab** to select Plan when ready. Review the model call. A planner can select approved programs, arguments, repeats and expected output names from the current catalog. The runtime validates the proposal and presents the resulting plan for a second confirmation. Use `/run` for a deterministic script-only flow.

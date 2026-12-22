@@ -17,4 +17,7 @@ case "$(uname -s)/$(uname -m)" in
     Linux/x86_64)          kit=linux-x86_64 ;;
     *) echo 'Sundancer requires Apple Silicon or Linux on x86-64 or ARM64.' >&2; exit 1 ;;
 esac
-exec "$(dirname "$self")/native/$kit" "$@"
+# Keep the worker's launch path stable across npm prefixes. Resolve in a
+# subshell so the CLI still starts in the user's project directory.
+package=$(CDPATH='' cd -P "$(dirname "$self")" && pwd -P)
+exec "$package/native/$kit" "$@"

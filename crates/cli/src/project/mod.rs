@@ -2,6 +2,8 @@
 //! Only an explicit launch or resume may submit work.
 mod config;
 mod history;
+pub(crate) mod interactive;
+pub(crate) mod registry;
 mod report;
 mod run;
 mod view;
@@ -124,13 +126,14 @@ fn confirm(machine: bool, supplied: Option<&str>, review: &Value, question: &str
 async fn inspect(
     dev: &Device,
     id: &str,
-    route: Route,
+    route: Dial,
     file: Option<String>,
 ) -> Result<(ci::Review, Value)> {
-    let review = ci::review(dev, id, route.into()).await?;
+    let review = ci::review(dev, id, route).await?;
     let o = review.request();
     let mut body = view::scope(&o.policy, review.snapshot())?;
     body["state"] = json!("review");
+    body["transfer"] = json!(review.transfer);
     body["id"] = json!(id);
     body["controller"] = json!(o.controller);
     body["worker"] = json!(o.worker);
@@ -156,13 +159,15 @@ impl Command {
             }
             Some(Action::Status) => return run::status(dev, &self.project, machine).await,
             Some(Action::Pending) => json!({"state":"inbox","requests":ci::pending(dev)?}),
-            Some(Action::Review { id, file, route }) => inspect(dev, &id, route, file).await?.1,
+            Some(Action::Review { id, file, route }) => {
+                inspect(dev, &id, route.into(), file).await?.1
+            }
             Some(Action::Approve {
                 id,
                 confirm: token,
                 route,
             }) => {
-                let (review, body) = inspect(dev, &id, route, None).await?;
+                let (review, body) = inspect(dev, &id, route.into(), None).await?;
                 confirm(
                     machine,
                     token.as_deref(),

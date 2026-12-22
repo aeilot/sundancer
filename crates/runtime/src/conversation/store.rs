@@ -35,6 +35,8 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<sundancer_pilot::Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<super::Draft>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
@@ -76,6 +78,10 @@ impl Conversation {
             state TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(mission,request_key)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS trusted_workspaces (identity TEXT PRIMARY KEY) STRICT;
+        CREATE TABLE IF NOT EXISTS workspace_chats (
+            position INTEGER PRIMARY KEY, workspace TEXT NOT NULL, mission TEXT NOT NULL,
+            UNIQUE(workspace,mission)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS terminal_focus (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), mission TEXT
         ) STRICT;",
@@ -110,6 +116,14 @@ impl Conversation {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn has_turns(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE mission=?1)",
+            [&self.mission],
+            |r| r.get(0),
+        )?)
     }
 
     /// Local UI navigation only. Never restore a draft, a prompt to send or
@@ -216,6 +230,7 @@ impl Conversation {
             allow_agents: options.allow_agents,
             mode: options.mode,
             model: options.model.clone(),
+            effort: options.effort,
             experiment: None,
             reads: vec![],
             decisions: vec![],
@@ -358,6 +373,7 @@ impl Conversation {
             agent: "Sundancer".into(),
             mode: super::Mode::Plan,
             model: None,
+            effort: None,
             experiment: None,
             reads: vec![],
             decisions: vec![],
@@ -463,6 +479,15 @@ impl Conversation {
             {
                 ensure!(Some(&p.spec) == turn.plan.as_ref(), "stored plan mismatch");
                 view["progress"] = branches(&p);
+                if turn.mode == super::Mode::Team && view["progress"]["state"] == "succeeded" {
+                    let last = view["progress"]["stages"]
+                        .as_array()
+                        .and_then(|s| s.last())
+                        .filter(|s| s["id"] == "synthesis" && s["state"] == "succeeded")
+                        .context("missing team synthesis")?;
+                    let conclusion = last["answer"].clone();
+                    view["conclusion"] = conclusion;
+                }
                 view["controller_active"] = json!(db.running(&turn.id)?);
                 view["cancel_requested"] = json!(db.cancelling(&turn.id)?);
             }
@@ -564,6 +589,39 @@ fn branches(p: &Pipeline) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_uses_recorded_turns_in_one_physical_directory() -> Result<()> {
+        use crate::conversation::{Trust, Workspace};
+        let home = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("checkout");
+        std::fs::create_dir(&path)?;
+        let w = Workspace::open(home.path(), &path)?;
+        let add_turn = |mission: &str| -> Result<()> {
+            let chat = Conversation::open(home.path(), mission)?;
+            let (mut turn, key) = chat.reserve("codex", "saved".into(), false, None)?;
+            turn.state = "answered".into();
+            chat.finish(&turn, &key)
+        };
+        add_turn("global")?;
+        Conversation::select(home.path(), Some("global"))?;
+        assert_eq!(w.last_chat()?, None);
+        add_turn(&w.mission())?;
+        assert_eq!(w.last_chat()?, Some(w.mission()));
+        w.remember_chat("explicit")?;
+        add_turn("explicit")?;
+        w.remember_chat("never-sent")?;
+        assert_eq!(w.last_chat()?.as_deref(), Some("explicit"));
+        assert_eq!(w.trust(), Trust::Restricted);
+        assert!(w.remember_chat("../invalid").is_err());
+        std::fs::rename(&path, root.path().join("old"))?;
+        std::fs::create_dir(&path)?;
+        assert!(w.last_chat().is_err());
+        assert_eq!(Workspace::open(home.path(), &path)?.last_chat()?, None);
+        assert_eq!(Conversation::list(home.path())?.len(), 3);
+        Ok(())
+    }
 
     #[test]
     fn a_pending_plan_outlives_the_history_page_and_is_scoped_to_its_mission() -> Result<()> {

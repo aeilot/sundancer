@@ -23,7 +23,7 @@ impl History {
         Ok(file)
     }
 
-    fn key(&self) -> Result<&str> {
+    pub(super) fn key(&self) -> Result<&str> {
         self.0
             .file_name()
             .and_then(|s| s.to_str())
@@ -106,7 +106,16 @@ impl Record {
         on: &[String],
     ) -> Result<Self> {
         let fleet = Fleet::read(dev)?;
-        let selectors = if on.is_empty() { &config.on } else { on };
+        let defaults = if on.is_empty() {
+            registry::selectors(dev, history.key()?)?
+        } else {
+            None
+        };
+        let selectors = if on.is_empty() {
+            defaults.as_deref().unwrap_or(&config.on)
+        } else {
+            on
+        };
         let ids = fleet.select(&selectors.iter().map(String::as_str).collect::<Vec<_>>())?;
         ensure!((1..=32).contains(&ids.len()), "choose 1 to 32 workers");
         let controller = dev.id().to_string();

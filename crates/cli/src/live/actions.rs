@@ -236,6 +236,15 @@ pub(super) async fn perform(
     execution: Option<sundancer_runtime::execution::Target>,
 ) -> Result<Answer> {
     match work {
+        Work::Ci(op) => op.run(dev, root).await,
+        Work::Maintenance(action) => action.run(dev).await,
+        Work::Storage(days) => {
+            let report = sundancer_runtime::storage::inspect(dev.home(), days, false, None)?;
+            Ok(Answer::Page(
+                ui_text!("Local storage and retention").into(),
+                crate::storage::rows(&report),
+            ))
+        }
         Work::Diagnostics => {
             let report = sundancer_runtime::diagnostics::inspect(dev.home());
             Ok(Answer::Page(

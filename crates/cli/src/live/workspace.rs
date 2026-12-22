@@ -46,14 +46,23 @@ impl Live {
                 self.workspace.path().join(path)
             };
             let next = Workspace::open(self.dev.home(), &path)?;
-            if next.mission() != self.workspace.mission() {
-                self.open_thread(&next.mission())?;
-                self.workspace = next;
-                self.execution = None;
-                self.consent = None;
-            }
+            self.use_workspace(next)?;
         }
         self.workspace_menu()
+    }
+
+    pub(super) fn use_workspace(&mut self, next: Workspace) -> Result<()> {
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first")
+        );
+        if next.identity() != self.workspace.identity() {
+            self.workspace = next;
+            self.board = Default::default();
+            self.execution = None;
+            self.new_chat()?;
+        }
+        Ok(())
     }
 
     pub(super) fn workspace_menu(&mut self) -> Result<()> {

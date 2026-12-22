@@ -1,4 +1,4 @@
-# Reliability strategy for 1.5 and 1.6
+# Reliability strategy through 1.7
 
 The target is one month of ordinary development from a laptop with an intermittently available workstation. A user should be able to close the terminal, return on another network and identify the work that finished, the work still in progress and the decisions that need attention. The [field procedure](daily.md) measures that outcome. A passing CI run cannot establish a month of availability.
 
@@ -87,9 +87,22 @@ The [flow tests](../crates/cli/tests/pipeline/inputs.rs) exercise these requirem
 3. Preserve the binding across controller restarts. Reuse already verified bytes when recovering a transfer. A new producer attempt must never silently change the input of a reviewed or running consumer.
 4. Exercise a laptop → workstation → laptop flow with a lost connection during transfer, an expired grant, a failed digest check and a retried producer. In every refusal case, check which transfer finished and that the consumer did not launch with a substituted input.
 
-## Later work on storage retention and other clients
+## Daily use in 1.7
 
-Start with the read-only storage report. A future cleanup command should show a dry run, exclude in-flight transfers and referenced snapshots, and preserve grant consumption, attempt identities and replay protection across restarts. Its key regression should spend a one-use grant, clean eligible files, restart the worker and replay the original request. The original ID must remain recognizable, with no new use available. Never remove a ledger to make a plan runnable again.
+Sundancer 1.7.0 combines worker restart and recovery fixes with project shortcuts, a dashboard and team planning. Use the [operations guide](operations.md) to exercise these paths.
+
+| Priority | Delivery | Acceptance evidence |
+| --- | --- | --- |
+| P0 | Recognize a managed worker across npm prefixes and refuse a restart during active work | [Busy upgrade](../dev/v1/restart.py) |
+| P0 | Recover interrupted controllers while preserving the original worker attempts | [Concurrent recovery and service lifecycle](../dev/v1/continuity.py) |
+| P0 | Bound worker cache growth without restoring spent permissions | [Prune, restart, replay](../crates/cli/tests/storage.rs) |
+| P1 | Return to a project with saved device choices and transfer only missing content | [Review and pinning](../dev/v1/projects_ui.py), [transfer counters](../dev/v1/project.py) |
+| P1 | Show verified project results and decisions in the terminal and offer opt-in desktop delivery | [Dashboard](../crates/cli/src/live/dashboard.rs), [notifications](../crates/cli/src/notifications.rs) |
+| P1 | Divide a reviewed question among funded agents and gather a local answer | [Parallel analysis and explicit resume](../dev/v1/team.py) |
+
+The next field test is the [four-week Mac and Linux exercise](#one-month-on-two-machines). Record controller replacement separately from repeated work. Compare new and reused bytes on a second run, service lifecycle across sleep and login, skipped cleanup entries and every decision that unexpectedly needs to be repeated.
+
+## Later client work
 
 Evaluate Windows, browser and mobile clients against the same identity, approval, cancellation and recovery rules after the desktop path has field evidence.
 

@@ -5,9 +5,12 @@ Space after a command   Show arguments   ·   ↑↓ Select   Tab Complete   Esc
 /theme   ↑↓ Preview   Enter Use   S Save   Esc Back   ·   /theme reset
 
 Chat to refine a goal. Switch to Plan to request a proposal.
+/new   New conversation   ·   sundancer resume --last
 /chat MISSION   One conversation across devices   ·   /chats   ·   /chat off
+/team @codex @claude GOAL   Parallel questions and local synthesis. Review with /plan.
 /plan [ID]   Review the proposal   ·   /dismiss [ID] Decline
 /model   ↑↓ Agent   Enter Current model   → Models   ← Back
+/effort [codex|claude [LEVEL|default]]   Reasoning effort for master chats
 /model AGENT ID   Save a default. Type @ to choose for one message.
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all includes this device and paired peers. Check the list before sharing.
@@ -39,6 +42,13 @@ Native scripts use the worker account with no OS sandbox. Read all source with �
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter Details   T Prepare task   L Tasks   ·   /grants here   ·   /revoke ID
 
+F2   /dashboard [devices|activity|approvals|system]   Devices, work, approvals and settings
+/project [remember|on @local @arch|config]   Remember this project and its targets
+/ci [@device…|status|resume|renew]   ·   /ci pending
+/ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   Review CI requests, source and permissions
+/storage [30d]   Preview finished caches without deleting files
+/recovery [on|off]   ·   /notifications [on|off]
+/service   Login service status   ·   /update [check]   Offline guidance or an explicit release check
 /diagnostics   Local storage and recovery counts
 /tracking   See status checks   ·   /tracking off Stop following without cancelling work
 /alerts   Results and pending approvals   ·   /activity [MISSION] Recent work

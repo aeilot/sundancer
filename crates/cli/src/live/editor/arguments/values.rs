@@ -202,6 +202,31 @@ impl Arguments {
 
     pub(super) fn values(&mut self, app: &Live, command: &str, words: &[&str]) {
         match (command, words) {
+            ("dashboard", []) => {
+                self.add("devices", ui_text!("Devices"));
+                self.add("activity", ui_text!("Activity"));
+                self.add("approvals", ui_text!("Approvals"));
+                self.add("system", ui_text!("System"));
+            }
+            ("project", []) => {
+                self.add("remember", ui_text!("Remember this project"));
+                self.add("on", ui_text!("Targets"));
+                self.add("config", "sundancer.json");
+            }
+            ("ci", []) => {
+                for action in [
+                    "status", "resume", "renew", "pending", "review", "approve", "decline",
+                ] {
+                    self.add(action, ui_text!("Project CI"));
+                }
+                self.references(&app.editor);
+            }
+            ("ci", ["review" | "approve" | "decline"]) => {
+                for (id, mission) in app.alerts.ci_requests() {
+                    self.add(id, mission);
+                }
+            }
+            ("ci", _) | ("project", ["on", ..]) => self.references(&app.editor),
             ("launch", []) => {
                 self.history(app, Index::Deliveries, "/sent");
                 if self.rows.is_empty() {
@@ -263,7 +288,9 @@ impl Arguments {
             ("start" | "doctor" | "request" | "device" | "route" | "name", _) => {
                 self.references(&app.editor)
             }
-            ("design" | "matrix" | "analyze" | "followup", []) => self.references(&app.editor),
+            ("team" | "design" | "matrix" | "analyze" | "followup", []) => {
+                self.references(&app.editor)
+            }
             ("draft", []) => self.scripts(),
             ("draft", [_]) => {
                 self.info().syntax = "[@agent…] GOAL";
@@ -289,6 +316,21 @@ impl Arguments {
                 }
             }
             ("agents", ["allow", _]) => self.info().syntax = "[CALLS] 1…100",
+            ("effort", []) => {
+                for agent in ["codex", "claude"] {
+                    self.add(agent, ui_text!("Reasoning effort"));
+                }
+            }
+            ("effort", [agent]) => {
+                let levels =
+                    sundancer_runtime::pilot::Effort::levels(agent.trim_start_matches('@'));
+                if !levels.is_empty() {
+                    self.add("default", ui_text!("CLI default"));
+                    for &level in levels {
+                        self.add(level, ui_text!("Reasoning effort"));
+                    }
+                }
+            }
             ("model", [agent]) => self.model(app, agent),
             ("language", []) => {
                 for lang in language::CHOICES {
@@ -326,6 +368,12 @@ impl Arguments {
                 "off",
                 ui_text!("Native process with your file and network permissions. No OS sandbox."),
             ),
+            ("storage", []) => self.add("30d", ui_text!("Local storage and retention")),
+            ("recovery" | "notifications", []) => {
+                self.add("on", ui_text!("Enabled"));
+                self.add("off", ui_text!("Disabled"));
+            }
+            ("update", []) => self.add("check", "GitHub"),
             ("tracking", []) => self.add("off", ui_text!("Stop tracking without cancelling work")),
             ("grants", []) => self.add("here", "/revoke"),
             ("join", []) => self.add("--via", "HOST:PORT INVITATION"),

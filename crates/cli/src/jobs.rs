@@ -23,6 +23,8 @@ pub struct Cli {
 pub enum Action {
     #[command(flatten)]
     Network(Box<crate::net::Network>),
+    /// Reopen a local conversation. With no arguments, show the conversation picker.
+    Resume(crate::live::Resume),
     /// Preview or install the bundled skill and MCP server for a local agent.
     Setup(crate::integration::Setup),
     /// Inspect local disk usage and recovery counts. Never contact workers or upload a report.
@@ -31,6 +33,10 @@ pub enum Action {
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
     },
+    /// Inspect disk usage, reclaim finished task caches or configure retention.
+    Storage(crate::storage::Command),
+    /// Show upgrade instructions for this installation. Use --check to contact GitHub.
+    Update(crate::update::Command),
     /// Manage real, trusted native processes on this machine.
     Job(Jobs),
     /// Serve trusted local JSON Lines requests on stdin/stdout. No network listener.
@@ -247,7 +253,10 @@ pub fn home() -> Result<PathBuf> {
 pub fn execute(action: Action) -> Result<()> {
     let home = home()?;
     match action {
+        Action::Resume(selection) => crate::live::run(Some(selection)),
         Action::Setup(setup) => setup.execute(&home),
+        Action::Storage(command) => command.execute(&home),
+        Action::Update(command) => command.execute(),
         Action::Diagnostics { save } => crate::diagnostics::run(&home, save.as_deref()),
         Action::Network(action) => crate::net::execute(&home, *action),
         Action::ContainerJob {

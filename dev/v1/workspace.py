@@ -101,7 +101,7 @@ printf 'finished\\n' > run.log
         stage, = turn["plan"]["stages"]
         assert stage["args"] == [] and stage["max_attempts"] == 1
         assert stage["targets"][0]["device"] == worker
-        with Terminal(env, command=[NATIVE]) as ui:
+        with Terminal(env, command=[NATIVE, "resume", "demo"]) as ui:
             ui.expect("Awaiting approval")
             ui.send("/alerts\r")
             ui.expect("Notifications")
@@ -113,7 +113,7 @@ printf 'finished\\n' > run.log
             ui.expect("Plan accepted")
             ui.exit_twice()
         until(lambda: get("pipeline", "list")[0]["state"] == "succeeded", "finish while away")
-        with Terminal(env, command=[NATIVE]) as ui:
+        with Terminal(env, command=[NATIVE, "resume", "--last"]) as ui:
             ui.expect("While away")
             ui.expect("Complete")
             ui.expect("demo")
@@ -264,7 +264,7 @@ def squares(root, capture):
 
         plan = until(finished, "squares after closing both terminals", timeout=50)
         assert plan["mission"] == "lab" and plan["completed"] == 1
-        with Terminal(env, command=[NATIVE]) as ui:
+        with Terminal(env, command=[NATIVE, "resume", "lab"]) as ui:
             ui.expect("While away")
             ui.expect("Complete")
             ui.send("/results\r")

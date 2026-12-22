@@ -9,15 +9,21 @@ mod fleet;
 mod integration;
 mod jobs;
 mod live;
+mod local_state;
 mod mcp;
 mod models;
 mod net;
 mod node;
+mod notifications;
 mod output;
 mod pipeline;
 mod project;
+mod recovery;
 mod reviews;
+mod service;
+mod storage;
 mod tasks;
+mod update;
 use clap::Parser;
 mod ui;
 mod worker;
@@ -435,7 +441,7 @@ fn entry() -> anyhow::Result<()> {
         return jobs::execute(action);
     }
     if !cli.demo {
-        return live::run();
+        return live::run(None);
     }
     let result = run(true);
     ratatui::restore();

@@ -5,6 +5,7 @@ mod catalog;
 mod experiment;
 pub use experiment::{Distribution, Draft};
 mod store;
+mod team;
 mod workspace;
 use crate::{
     analysis::{self, Decision, Request},
@@ -27,6 +28,31 @@ pub enum Mode {
     #[default]
     Plan,
     Design,
+    Team,
+}
+
+/// Locate the same explicit agent, model and device selectors in a terminal
+/// or CLI prompt. Offsets are UTF-8 byte positions in the original question.
+/// A selector may touch Han text or punctuation. Skip embedded email addresses.
+pub fn selectors(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let id = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    text.match_indices('@').filter_map(move |(offset, _)| {
+        if text[..offset].ends_with(id) {
+            return None;
+        }
+        let tail = &text[offset + 1..];
+        let mut len = tail.find(|c| !id(c)).unwrap_or(tail.len());
+        if len == 0 {
+            return None;
+        }
+        if tail[len..].starts_with([':', '/']) {
+            let suffix = &tail[len..];
+            len += suffix
+                .find(|c| !id(c) && !".:/+[]".contains(c))
+                .unwrap_or(suffix.len());
+        }
+        Some((offset, &text[offset..offset + len + 1]))
+    })
 }
 
 /// A caller chooses these constraints before inference. Only the local
@@ -35,6 +61,7 @@ pub enum Mode {
 pub struct Options {
     pub mode: Mode,
     pub model: Option<String>,
+    pub effort: Option<sundancer_pilot::Effort>,
     pub allow_agents: bool,
     pub request: Option<String>,
     pub selected: Vec<String>,
@@ -50,6 +77,7 @@ struct Proposal {
     #[serde(default)]
     stages: Vec<Step>,
     experiment: Option<experiment::Experiment>,
+    team: Option<team::Draft>,
     #[serde(default)]
     reads: Vec<workspace::ReadRequest>,
 }
@@ -73,6 +101,7 @@ pub(crate) fn valid(value: &Value) -> bool {
             && [
                 !p.stages.is_empty(),
                 p.experiment.is_some(),
+                p.team.is_some(),
                 !p.reads.is_empty(),
                 !p.request_device.is_empty(),
             ]
@@ -98,7 +127,9 @@ pub(crate) fn schema(context: &Value) -> Value {
         fields.remove("stages");
         fields.remove("request_device");
     }
-    if context["mode"] != "chat" {
+    if context["mode"] == "team" {
+        fields.insert("team".into(), team::schema());
+    } else if context["mode"] != "chat" {
         fields.insert(
             "experiment".into(),
             json!({"anyOf":[experiment::schema(),{"type":"null"}]}),
@@ -256,6 +287,19 @@ pub async fn submit(
             && !question.contains("sd1."),
         "enter a question of up to 4096 bytes without invitations"
     );
+    if let Some(effort) = options.effort {
+        sundancer_pilot::Effort::parse(agent, effort.as_str())?;
+    }
+    if options.mode == Mode::Team {
+        ensure!(
+            options.allow_agents,
+            "team proposals require --allow-agents"
+        );
+        ensure!(
+            options.workspace.is_none(),
+            "team proposals cannot inspect a workspace"
+        );
+    }
     let db = Conversation::open(dev.home(), mission)?;
     let _lease = db.lease()?;
     if let Some(key) = &options.request {
@@ -266,7 +310,8 @@ pub async fn submit(
                     && previous.agent == agent
                     && previous.allow_agents == options.allow_agents
                     && previous.mode == options.mode
-                    && previous.model == options.model,
+                    && previous.model == options.model
+                    && previous.effort == options.effort,
                 "request key was already used for another question"
             );
             return Ok(previous);
@@ -277,11 +322,17 @@ pub async fn submit(
     }
     let (mut turn, key) = db.begin(agent, question, &options)?;
     let result = answer(dev, &db, labels, &mut turn, options).await;
-    if result.is_err() {
+    if let Err(error) = &result {
         turn.state = "failed".into();
-        turn.answer =
-            "No valid answer or plan. No work started. Check /usage and the available grants."
-                .into();
+        if let Some(failure) = error.downcast_ref::<analysis::AgentFailure>() {
+            turn.answer = failure.hint().into();
+            turn.decision = json!(failure.decision);
+            turn.decisions.push(failure.decision.clone());
+        } else {
+            turn.answer =
+                "No valid answer or plan. No work started. Check /usage and the available grants."
+                    .into();
+        }
         turn.experiment = None;
         turn.plan = None;
     }
@@ -332,8 +383,21 @@ async fn answer(
         .map(|id| labels.get(id).context("unknown device"))
         .collect::<Result<_>>()?;
     ensure!(selected.len() <= 16, "select at most 16 devices");
-    let (devices, choices) = catalog::collect(dev, mission, labels, options.allow_agents).await?;
+    let (devices, mut choices) = catalog::collect(dev, mission, labels, &options).await?;
     let mut context = db.context(labels)?;
+    let group = if options.mode == Mode::Team {
+        let group = team::Group::select(
+            &dev.id().to_string(),
+            &turn.agent,
+            &turn.question,
+            &options,
+            &mut choices,
+        )?;
+        context["team"] = group.context();
+        Some(group)
+    } else {
+        None
+    };
     context["mode"] = json!(options.mode);
     context["devices"] = json!(devices);
     context["controller"] = json!(labels.get(&dev.id().to_string()));
@@ -368,6 +432,7 @@ async fn answer(
             &context,
             Decision::Conversation {
                 model: options.model.as_deref(),
+                effort: options.effort,
             },
         )
         .await?;
@@ -432,7 +497,23 @@ async fn answer(
     if let Some(experiment) = proposal.experiment.take() {
         turn.experiment = Some(experiment.bind(dev, turn, labels, &devices, &options.selected)?);
     }
-    turn.plan = build(dev, turn, proposal, &choices)?;
+    if let Some(group) = group {
+        ensure!(
+            turn.experiment.is_none()
+                && proposal.stages.is_empty()
+                && proposal.request_device.is_empty(),
+            "a team can only assign analysis questions"
+        );
+        if let Some(draft) = proposal.team {
+            turn.plan = Some(group.bind(dev, turn, &choices, draft)?);
+        }
+    } else {
+        ensure!(
+            proposal.team.is_none(),
+            "team assignments require team mode"
+        );
+        turn.plan = build(dev, turn, proposal, &choices)?;
+    }
     if let Some(plan) = &turn.plan {
         let ids = plan
             .stages

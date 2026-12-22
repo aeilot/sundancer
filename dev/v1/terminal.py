@@ -292,7 +292,10 @@ def example(mac, arch, root):
         ctl.expect("All samples received", 20)
         ctl.exit_twice()
     with Terminal(mac) as ctl:
-        ctl.expect("Complete", 35)
+        ctl.expect("What would you like to run?")
+        # The argument hint briefly includes "Tab Complete" before /watch
+        # takes effect. Wait for the selected run's actual terminal status.
+        command(ctl, "/watch " + trial, "Complete   compare / " + trial, 45)
         command(ctl, "/report", "12 / 12 verified")
         ctl.exit_twice()
     result = json.loads(checked(mac, "matrix", "report", trial))
@@ -473,7 +476,9 @@ def followup(mac, arch, root, trial, earlier, capture):
         f'cat "{fixture}"\n'
     )
     with Terminal(mac) as ctl:
-        ctl.expect("Design   /   codex")
+        ctl.expect("What would you like to run?")
+        assert "Design   /   codex" not in ctl.screen()
+        command(ctl, "/watch " + trial, "Design   /   codex")
         command(ctl, "现在跑到哪了？", "8 / 8 valid")
         ctl.close_sheet()
         command(ctl, "/note private-note-42", "Note saved locally")
@@ -483,7 +488,9 @@ def followup(mac, arch, root, trial, earlier, capture):
         command(ctl, "/watch " + earlier, earlier)
         ctl.exit_twice()
     with Terminal(mac) as ctl:
-        ctl.expect(earlier)
+        ctl.expect("What would you like to run?")
+        assert earlier not in ctl.screen()
+        command(ctl, "/watch " + earlier, earlier)
         command(ctl, "/watch " + trial, "Design   /   codex")
         question = "/followup @arch/claude 两台设备都跑完了吗？有重试吗？"
         command(ctl, question, "Previous question")
@@ -521,7 +528,9 @@ def followup(mac, arch, root, trial, earlier, capture):
     detail, = [item["details"] for item in full if "details" in item]
     assert detail == {key: answer[key] for key in ("findings", "next_steps")}
     with Terminal(mac) as ctl:
-        ctl.expect("全部通过验证")
+        ctl.expect("What would you like to run?")
+        assert "全部通过验证" not in ctl.screen()
+        command(ctl, "/watch " + trial, "全部通过验证")
         assert "private-note-42" not in ctl.screen()
         ctl.resize(40, 14)
         ctl.expect("PgUp/PgDn")

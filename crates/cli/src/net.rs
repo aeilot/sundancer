@@ -21,6 +21,18 @@ use sundancer_runtime::{
 pub enum Network {
     /// Create sundancer.json with a reviewable source list and test suite.
     Init(crate::project::Init),
+    /// Remember a physical worktree, its chat and private device preferences.
+    #[command(subcommand)]
+    Project(crate::project::registry::Command),
+    /// Track and recover interrupted controllers. Never approves requests or calls a model.
+    #[command(subcommand)]
+    Recovery(crate::recovery::Command),
+    /// Opt into private, generic desktop notifications for approvals and results.
+    #[command(subcommand)]
+    Notifications(crate::notifications::Command),
+    /// Manage the optional per-user login service. No system-wide changes.
+    #[command(subcommand)]
+    Service(crate::service::Command),
     /// Run a pinned project revision on approved workers, or inspect CI status.
     Ci(crate::project::Command),
     /// Inspect this device or serve trusted peers over direct QUIC.
@@ -63,6 +75,13 @@ pub enum Network {
         agent: Option<String>,
         #[arg(requires = "agent")]
         id: Option<String>,
+    },
+    /// Inspect or save reasoning effort for local master conversations.
+    Effort {
+        #[arg(value_parser=["codex","claude"])]
+        agent: Option<String>,
+        #[arg(requires = "agent", value_name="LEVEL", value_parser=["default","low","medium","high","xhigh","max"])]
+        level: Option<String>,
     },
     /// Schedule a dependency graph on explicitly authorized workers.
     #[command(subcommand)]
@@ -791,7 +810,11 @@ pub fn execute(home: &Path, action: Network) -> Result<()> {
 
 async fn run(dev: Device, action: Network) -> Result<()> {
     let value = match action {
-        Network::Init(cmd) => cmd.execute()?,
+        Network::Init(cmd) => cmd.execute(&dev)?,
+        Network::Project(cmd) => cmd.execute(&dev)?,
+        Network::Recovery(cmd) => cmd.execute(&dev)?,
+        Network::Notifications(cmd) => cmd.execute(&dev).await?,
+        Network::Service(cmd) => cmd.execute(&dev).await?,
         Network::Ci(cmd) => return cmd.execute(&dev).await,
         Network::Restart | Network::Node(Node::Restart) => {
             json!(crate::node::restart(&dev, None).await?)
@@ -880,6 +903,9 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         Network::Task(cmd) => cmd.execute(&dev).await?,
         Network::Model { agent, id } => {
             crate::models::settings(dev.home(), agent.as_deref(), id.as_deref())?
+        }
+        Network::Effort { agent, level } => {
+            crate::models::effort_settings(dev.home(), agent.as_deref(), level.as_deref())?
         }
         Network::Chat(cmd) => cmd.execute(&dev).await?,
         Network::Pipeline(cmd) => cmd.execute(&dev).await?,

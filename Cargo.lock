@@ -3452,15 +3452,18 @@ dependencies = [
 
 [[package]]
 name = "sundancer-cli"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "clap",
  "crossterm",
  "csv",
  "ratatui",
+ "reqwest",
  "rpassword",
  "rusqlite",
+ "rustls",
+ "semver",
  "serde",
  "serde_json",
  "shlex",
@@ -3492,9 +3495,9 @@ dependencies = [
 
 [[package]]
 name = "sundancer-pilot"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "445bd52b137cefad440b64eef845c08f67cee8b91c0849d56e79a8c8b420d96c"
+checksum = "dfc0f1ec971e67eb40eecdea89066befc3987d5fedea83dec77ae9bd2e9ceda8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3507,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-runtime"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

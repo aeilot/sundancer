@@ -250,8 +250,11 @@ pub async fn status(dev: &Device, o: &Offer) -> Result<Decision> {
 }
 
 pub fn pending(dev: &Device) -> Result<Vec<Offer>> {
-    let ledger = Ledger::open(dev.home())?;
-    let mut stmt = ledger.db.prepare(
+    let ledger = Ledger::inbox(dev.home())?;
+    if !ledger.table_exists(None, "project_reviews")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = ledger.prepare(
         "SELECT offer FROM project_reviews WHERE state='pending' AND expires_ms>?1 ORDER BY rowid",
     )?;
     let mut active = Vec::new();
@@ -268,6 +271,7 @@ pub struct Review {
     offer: Offer,
     grant: GrantPreview,
     snapshot: Snapshot,
+    pub transfer: Option<Value>,
 }
 impl Review {
     pub fn request(&self) -> &Offer {
@@ -285,7 +289,7 @@ pub async fn review(dev: &Device, id: &str, dial: Dial) -> Result<Review> {
         .into_iter()
         .find(|o| o.id == id)
         .context("no current pending CI request with that ID")?;
-    if let Some(share) = &o.share {
+    let transfer = if let Some(share) = &o.share {
         let session = dial
             .node(dev, o.controller.parse()?)
             .await
@@ -300,18 +304,21 @@ pub async fn review(dev: &Device, id: &str, dial: Dial) -> Result<Review> {
                 sharing::pull_manifest(dev, &session, share, None, BTreeMap::new(), manifest)
                     .await?;
             ensure!(report["snapshot"] == o.policy.snapshot, "CI source changed");
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(report)
         }
         .await;
         session.close().await;
-        result?;
-    }
+        Some(result?)
+    } else {
+        None
+    };
     let grant = o.policy.preview(dev, &o.controller, &o.id)?;
     let snapshot = Strata::open(dev.home())?.get(&o.policy.snapshot)?;
     Ok(Review {
         offer: o,
         grant,
         snapshot,
+        transfer,
     })
 }
 

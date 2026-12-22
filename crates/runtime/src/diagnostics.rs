@@ -172,7 +172,7 @@ impl Scan {
     }
 }
 
-fn storage(home: &Path) -> Storage {
+pub(crate) fn storage(home: &Path) -> Storage {
     let mut scan = Scan {
         total: Storage::default(),
         seen: HashSet::new(),

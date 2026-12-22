@@ -20,9 +20,11 @@ Start with one computer or pair your Mac with a Linux workstation. On each machi
 
 Launch a workflow in Mission chat, from the CLI, or through MCP. Sundancer schedules each step on a machine with the right resources and permissions, records each attempt, and verifies the output files. You can close the terminal and return to the same workspace later to collect the results.
 
-**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** lets pipeline stages pass named, verified files to the next worker. You can also run project tests on several machines from one configuration.
+**[Sundancer 1.7](https://github.com/aeilot/sundancer/releases/tag/v1.7.0)** Press **F2** for [devices, jobs and approvals](docs/tui.md#dashboard). Run CI in a [saved project](docs/projects.md#remember-a-checkout) or ask a [team of agents](docs/pilot.md#review-a-team-plan) to compare approaches.
 
-**[3.37× the verified throughput at 13% lower modeled cost](#performance)** than Sundancer 1.4 across seven workloads on one Apple Silicon Mac. The current development build and 1.4 each delivered all 880 expected results.
+`sundancer` starts a new conversation. Use `sundancer resume --last` in the same directory to continue, or `sundancer resume` to pick a [saved conversation](docs/tui.md#start-a-conversation). In the terminal, use `/new`, `/chats` and [`/effort`](docs/pilot.md#reasoning-effort-and-live-progress) to start fresh, switch threads or set the master's reasoning effort.
+
+**[3.37× the verified throughput at 13% lower modeled cost](#performance)** than Sundancer 1.4 across seven workloads on one Apple Silicon Mac. The [scheduler benchmark](docs/benchmark-validation.md) recorded all 880 expected results for each build.
 
 | Start with a real task | What to check |
 | --- | --- |
@@ -40,7 +42,7 @@ Install Sundancer on each machine. Choose one method per device.
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.6.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
 
@@ -51,7 +53,7 @@ Use [`/setup`](docs/quick-start.md#set-up-local-agents) to check Codex and Claud
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.6.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.7.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -107,7 +109,7 @@ The worker owner can choose [native execution, a fresh Docker container, a trust
 
 ## Project CI
 
-With [Sundancer 1.6](docs/distribution.md) on both machines and a paired worker named `@arch`, run these commands from a project directory. Inspect `sundancer.json` before sharing any files.
+With [Sundancer 1.7](docs/distribution.md) on both machines and a paired worker named `@arch`, run these commands from a project directory. Inspect `sundancer.json` before sharing any files.
 
 ```sh
 sundancer init --on @local,@arch
@@ -116,6 +118,8 @@ sundancer ci status
 ```
 
 On the workstation, use `sundancer ci pending`, then `sundancer ci review ID` and `sundancer ci approve ID`. Run `sundancer ci` again to retest the same revision within its approved budget. [Project CI](docs/projects.md) covers Cargo, Python, shell and custom commands. [Stage inputs](docs/pipeline-inputs.md) can also pass a verified file to a different worker.
+
+Use `sundancer project open . --on @local,@arch` to save your device choices privately. Enter `run ci` in the terminal to review the current revision. Repeated reviews reuse verified file contents. Follow [project setup](docs/projects.md#remember-a-checkout) and [controller recovery](docs/operations.md#after-an-interruption) for the next run.
 
 ## Repeat and verify
 
@@ -127,7 +131,7 @@ To evaluate [daily reliability](docs/roadmap.md), keep a [field journal](docs/da
 
 ## Performance
 
-Across 140 timed trials per build, the same 880 verified results took **83.6 seconds** on the development build and **281.8 seconds** on 1.4. The seven workloads cover MCP, conversation, two pipeline orders and three matrix runs. Workers ran locally or over loopback. The conversation used fixed model replies. Costs use example rates for attempts, worker time and tokens.
+Across 140 timed trials per build, the same 880 verified results took **83.6 seconds** on the scheduler candidate (SHA-256 prefix `e6ccbbefcecb`) and **281.8 seconds** on 1.4. The seven workloads cover MCP, conversation, two pipeline orders and three matrix runs. Workers ran locally or over loopback. The conversation used fixed model replies. Costs use example rates for attempts, worker time and tokens.
 
 Against 1.5, the default seven-workload ROI index was nearly flat at **100.33** (baseline 100). Sharing three execution slots across four workers showed a clearer gain. With timing history and `--roi=10`, the scheduler started a short job alongside two long ones. Median time fell **24%**, from 1,228 to 931 ms, at essentially the same cost. Both builds verified all seven outputs in each of 20 trials. Including calibration, the ROI index was 103.24.
 

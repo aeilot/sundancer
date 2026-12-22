@@ -25,13 +25,29 @@ The effective order is an explicit local message override, `SUNDANCER_<AGENT>_MO
 
 Use `SUNDANCER_<AGENT>_BIN` for a local executable path and `SUNDANCER_<AGENT>_POOL` for its accounting pool. A model switch preserves the pool and existing consumption. Remote selectors such as `@arch/claude` select an owner-authorized provider. Only that owner chooses the model on their machine.
 
+## Reasoning effort and live progress
+
+Open `/effort` or the effort row under `/model`. Pick a local master, select a level and check the next send review. To inspect or change the preference from a shell, run these commands.
+
+```sh
+sundancer effort
+sundancer effort codex high
+sundancer effort claude default
+```
+
+Sundancer accepts `low`, `medium`, `high`, `xhigh` and `max` for Codex and Claude Code. The model, account and installed CLI determine which requests are available. See the [Codex configuration reference](https://developers.openai.com/codex/config-reference/) and [Claude Code model configuration](https://code.claude.com/docs/en/model-config). Use `default` to remove the saved override. Sundancer leaves the provider's configuration files alone.
+
+For one billable turn, run `sundancer chat ask review "Compare the options" --mode chat --agent codex --effort medium`. An explicit `--effort default` skips a saved preference for that turn. The setting applies to local master conversations, including a team planner. Analysts, remote workers, Gemini and OpenCode keep their own settings. The requested effort is part of the reviewed decision and request identity. A change requires a fresh review and a new request key.
+
+During generation the terminal shows progress. If Codex emits an explicitly labeled public reasoning summary, the preview updates as those events arrive. Many clients emit only a phase such as **Thinking**. Pilot ignores raw reasoning text and Claude thinking blocks. The live summary stays out of conversation history. Answer drafts are provisional until the final turn is recorded. An error never triggers an automatic resend.
+
 ## Conversation lifecycle
 
 The [master instructions](../crates/runtime/src/conversation/instructions.txt) define the role, mode and allowed form of a response. They ask for replies in the user's language. The runtime validates choices, targets, budgets, dependencies, argument rules and allowed output names independently of what the agent says.
 
 | Mode | User action | Maximum effect of a successful response |
 | --- | --- | --- |
-| Chat | Type into the default conversation | Answer, explanation or clarification |
+| Chat | Type into a new or resumed conversation | Answer, explanation or clarification |
 | Plan | Select **Plan** with **Shift+Tab** | An answer, proposed graph using current grants or a script proposal |
 | Design | `/design @codex @all GOAL` | A draft experiment or clarification |
 | Analyze results | `/analyze QUESTION` | A saved assessment of checked results |
@@ -70,6 +86,38 @@ sundancer agent list
 ```
 
 Planning and analysis grants are distinct. An authorization is limited to 24 hours and the declared call count. A failed launch can consume a call. Replacing a grant changes the approved record. Preserve original receipt IDs when a network call is unresolved. `sundancer agent result --from WORKER_ID --id CALL_ID` reads a recorded decision. See [limits and accounting](quota.md).
+
+## Review a team plan
+
+In 1.7, `/team` asks one local master to divide a goal into independent questions. It creates a proposal in the current conversation. Model planning, worker permission and launch are separate decisions. Each provider call can consume quota. Use a dedicated mission to control which earlier turns the master sees.
+
+For a local team with configured Codex and Claude Code CLIs, enter these lines one at a time. Inspect each grant before accepting.
+
+```text
+/chat design-review
+/agents allow codex 2
+/agents allow claude 1
+/team @codex @claude Compare the reliability and cost of two cache eviction policies
+/plan
+```
+
+The first named agent in the terminal plans locally. With both names specified, Codex and Claude answer one question each. Codex then combines the answers. This example costs **one planning call plus three approved analysis calls**. Check the stage questions and recipients in `/plan` before starting. Use `/dismiss ID` to decline. The master can also ask for clarification without generating a plan.
+
+- With no devices named, selection stays local. To add a worker use `@local @arch` or `@all`. The local device must participate. Each selected remote device needs a funded analyst. Remote delegation supports Codex and Claude Code. Gemini CLI and OpenCode can participate locally.
+- The controller selects the smallest eligible team of two to four distinct device and agent pairs. When naming multiple agents, include all the agents you want as analysts. Unavailable grants or insufficient budgets block planning. A preflight cannot reserve calls against concurrent work.
+- Remote teams add a local shared brief before the parallel branches. If Codex writes the brief, answers one branch and synthesizes, allow **three** local Codex calls plus the remote branch budget. Grant the remote analyst on its own worker for the exact controller and mission, as in the example above. An inline model choice applies to the planner. Each worker uses its own settings.
+- The master receives the question and bounded mission context. Team mode disables workspace reads. The master can put sensitive text into questions or the shared brief. Review the text before sending. Analysts receive their question and relevant upstream evidence. The final local stage consumes their answers. No branch receives an unrestricted history or a shell through this workflow.
+
+For the CLI, prepare the same grants, then use a unique request key. Replace `TURN_ID` with the returned identifier. Only run the approval line after reviewing the proposal.
+
+```sh
+sundancer chat ask design-review '@codex @claude Compare two eviction policies' --agent codex --mode team --allow-agents --request compare-1
+sundancer chat review design-review TURN_ID
+sundancer chat approve design-review TURN_ID --allow-agents
+sundancer chat history design-review
+```
+
+Repeating the same planning request key retrieves the stored turn. After a successful run, the terminal displays the conclusion and the history entry includes `conclusion`. If the controller is interrupted, inspect `sundancer pipeline status TURN_ID`. Automatic recovery leaves analysis waiting for review. An explicit `sundancer pipeline resume TURN_ID --allow-agents` can continue an accepted plan using the existing attempt IDs. Check usage and the worker's recorded outcome before authorizing any additional calls. The [team regression](../dev/v1/team.py) exercises these steps with deterministic local providers.
 
 ## Adapter behavior
 

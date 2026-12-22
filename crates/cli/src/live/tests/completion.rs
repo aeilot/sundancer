@@ -7,6 +7,32 @@ fn candidates(app: &mut Live, line: &str) -> Vec<String> {
     app.editor.options().into_iter().map(|r| r.name).collect()
 }
 
+#[test]
+fn prose_after_mentions_and_complete_ci_targets_submit_verbatim() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("ui"))?)?;
+    for line in [
+        "/team 让@codex、@claude一起评审",
+        "/team Review with @codex, @claude.",
+        "检查@local的状态",
+        "跑一下 CI @all",
+        "run ci @local",
+        "/ci @local",
+        "/project on @all",
+    ] {
+        app.editor.clear();
+        type_text(&mut app, line);
+        assert!(
+            matches!(app.editor.key(Enter.into()), Edit::Submit(s) if s == line),
+            "{line}"
+        );
+    }
+    candidates(&mut app, "/ci @loc");
+    assert!(matches!(app.editor.key(Enter.into()), Edit::None));
+    assert_eq!(app.editor.text, "/ci @local ");
+    Ok(())
+}
+
 fn contains(app: &mut Live, w: u16, needle: &str) -> bool {
     let screen = draw(app, w, 18);
     (0..18).any(|y| row(&screen, y).contains(needle))
@@ -164,12 +190,33 @@ fn argument_sources_and_optional_commands_do_not_mutate_preferences_or_permissio
         ("/task ", "local"),
         ("/run lab ", "all"),
         ("/tracking ", "off"),
+        ("/storage ", "30d"),
+        ("/notifications ", "on"),
+        ("/recovery ", "off"),
+        ("/update ", "check"),
+        ("/dashboard ", "approvals"),
+        ("/ci ", "review"),
+        ("/ci ", "all"),
+        ("/ci renew ", "local"),
+        ("/team ", "codex"),
+        ("/project on ", "all"),
+        ("/project on ", "local"),
+        ("/project ", "on"),
         ("/join ", "--via"),
     ] {
         let opts = candidates(&mut app, line);
         assert!(opts.iter().any(|v| v == value), "{line}: {opts:?}");
         assert!(app.editor.hint().is_some());
         assert!(matches!(app.editor.key(Enter.into()), Edit::Submit(s) if s == line.trim()));
+    }
+    for input in [
+        "/ci @all ",
+        "/ci review ID ",
+        "/ci status ",
+        "/project on @all ",
+        "/project config ",
+    ] {
+        assert!(candidates(&mut app, input).is_empty(), "{input}");
     }
     assert_eq!(candidates(&mut app, "/device "), ["local"]);
     key(&mut app, Tab);

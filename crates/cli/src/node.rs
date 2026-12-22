@@ -65,6 +65,34 @@ fn legacy_receipt_matches(bytes: &[u8], endpoint: &str) -> bool {
         && receipt["addresses"].is_array()
 }
 
+// The macOS npm launcher through 1.6 passed the spelling of a relative
+// bin symlink to exec. The kernel reports the physical executable instead.
+// Only reconstruct the two standard npm link targets for fingerprint
+// comparison. These paths are never opened, launched or used as signal targets.
+fn legacy_npm_paths(binary: &std::path::Path) -> Vec<std::path::PathBuf> {
+    if !binary.ends_with("node_modules/sundancer/native/macos-arm64") {
+        return Vec::new();
+    }
+    let modules = binary.ancestors().nth(3).unwrap();
+    let mut paths = vec![modules.join(".bin/../sundancer/native/macos-arm64")];
+    if let Some(lib) = modules.parent()
+        && lib.ends_with("lib")
+        && let Some(prefix) = lib.parent()
+    {
+        paths.push(prefix.join("bin/../lib/node_modules/sundancer/native/macos-arm64"));
+    }
+    // Darwin's temporary directories are commonly invoked via /var or
+    // /tmp. proc_pidpath resolves the leading /private symlink too.
+    if binary.starts_with("/private/var") || binary.starts_with("/private/tmp") {
+        for index in 0..paths.len() {
+            if let Ok(relative) = paths[index].strip_prefix("/private") {
+                paths.push(std::path::Path::new("/").join(relative));
+            }
+        }
+    }
+    paths
+}
+
 fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool> {
     if !job.active()
         || job.pid.is_none()
@@ -86,9 +114,14 @@ fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool>
             return Ok(false);
         }
     }
-    for binary in [Some(std::env::current_exe()?), job.executable()]
-        .into_iter()
-        .flatten()
+    let physical = job.executable();
+    let aliases = physical
+        .as_deref()
+        .map(legacy_npm_paths)
+        .unwrap_or_default();
+    for binary in std::iter::once(std::env::current_exe()?)
+        .chain(physical)
+        .chain(aliases)
     {
         let spec = Spec::new(
             Some(job.id.clone()),
@@ -231,9 +264,66 @@ pub(crate) async fn restart(dev: &Device, reviewed: Option<&Status>) -> Result<S
     Ok(running)
 }
 
+/// Called only by an explicitly started login service. Keep custom and
+/// newer workers intact. The normal restart guard defers a busy upgrade.
+pub(crate) async fn maintain(dev: &Device) -> Result<Option<String>> {
+    let _lease = dev.lifecycle_lease()?;
+    if let Some(info) = probe(dev).await {
+        let Some(worker) = info["version"]
+            .as_str()
+            .and_then(|s| semver::Version::parse(s).ok())
+        else {
+            return Ok(None);
+        };
+        if worker >= semver::Version::parse(env!("CARGO_PKG_VERSION"))? {
+            return Ok(None);
+        }
+        let old = status(dev).await?;
+        let Some(job) = old.job else { return Ok(None) };
+        stop(dev, &job)?;
+    } else {
+        ensure!(!dev.listener_active()?, "worker is starting or unavailable");
+    }
+    launch(dev).await?;
+    Ok(status(dev).await?.job)
+}
+
+/// Stopping the login service never takes ownership of a pre-existing
+/// worker. A busy worker is deliberately left serving its accepted work.
+pub(crate) async fn release(dev: &Device, owned: &str) -> Result<()> {
+    let _lease = dev.lifecycle_lease()?;
+    if status(dev).await?.job.as_deref() == Some(owned) {
+        stop(dev, owned)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npm_compatibility_only_reconstructs_known_launcher_spellings() {
+        use std::path::Path;
+        let global = Path::new("/a b/lib/node_modules/sundancer/native/macos-arm64");
+        let aliases = legacy_npm_paths(global);
+        assert_eq!(aliases.len(), 2);
+        assert_eq!(
+            aliases[1],
+            Path::new("/a b/bin/../lib/node_modules/sundancer/native/macos-arm64")
+        );
+        let local = Path::new("/local/node_modules/sundancer/native/macos-arm64");
+        assert_eq!(
+            legacy_npm_paths(local),
+            [Path::new(
+                "/local/node_modules/.bin/../sundancer/native/macos-arm64"
+            )]
+        );
+        assert!(legacy_npm_paths(Path::new("/tmp/native/macos-arm64")).is_empty());
+        assert!(
+            legacy_npm_paths(Path::new("/lib/node_modules/other/native/macos-arm64")).is_empty()
+        );
+    }
 
     #[test]
     fn legacy_worker_identity_is_independent_of_discovery() {

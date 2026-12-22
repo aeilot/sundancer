@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
+import sys
 import sqlite3
 import subprocess
 import tempfile
@@ -44,14 +46,14 @@ def exercise(root, legacy):
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
             version = native(env, "--version", binary=legacy).split()[1]
-            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1"), version
+            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")
                 ui.exit_twice()
             previous = status()
             assert previous["version"] == version and previous["job"], previous
-            schemas = (11, 7) if version.startswith("1.5.") else (10, 6)
+            schemas = {"1.5": (11, 7), "1.6": (12, 7)}.get(version[:3], (10, 6))
             check_busy_upgrade(root, env, legacy, identity, refuse, schemas)
             assert status() == previous
         initial = run("node", "restart")
@@ -139,7 +141,10 @@ def check_busy_upgrade(root, env, legacy, identity, refuse, schemas):
             ui.exit_twice()
         assert (version("runtime.db"), version("runs.db")) == schemas, "passive refresh migrated a live home"
         blocked = subprocess.run([NATIVE, "grant", "list"], env=env, text=True, capture_output=True, timeout=20)
-        assert blocked.returncode and "sundancer restart" in blocked.stderr, blocked
+        if schemas == (12, 7):
+            assert blocked.returncode == 0, blocked  # 1.6 and 1.7 share this schema
+        else:
+            assert blocked.returncode and "sundancer restart" in blocked.stderr, blocked
         refuse("active tasks")
         assert version("runtime.db") == schemas[0], "refused restart migrated the active worker's ledger"
         live = old("task", "status", "--mission", "earlier", "held")
@@ -151,10 +156,41 @@ def check_busy_upgrade(root, env, legacy, identity, refuse, schemas):
           "legacy job to finish")
 
 
+def npm_prefix(root, executable, local):
+    """Recreate 1.6's relative npm symlink without the registry or an npm account."""
+    prefix = root / ("local modules" if local else "global prefix")
+    modules = prefix / "node_modules" if local else prefix / "lib/node_modules"
+    package = modules / "sundancer"
+    link = (modules / ".bin" if local else prefix / "bin") / "sundancer"
+    link.parent.mkdir(parents=True)
+    (package / "native").mkdir(parents=True)
+    # --legacy-bin accepts either the archive executable or the actual npm
+    # link. Stage the bundled Mach-O, never a second copy of the launcher.
+    source = executable.resolve()
+    if source.name == "sundancer.sh":
+        source = source.parent / "native/macos-arm64"
+    shutil.copy2(source, package / "native/macos-arm64")
+    launcher = package / "sundancer.sh"
+    # Before 1.7 the launcher preserved the link's ../ path segments.
+    launcher.write_text('#!/bin/sh\nself=$(dirname "$0")/$(readlink "$0")\n'
+                        'exec "$(dirname "$self")/native/macos-arm64" "$@"\n')
+    launcher.chmod(0o700)
+    link.symlink_to(os.path.relpath(launcher, link.parent))
+    return link
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--legacy-bin", type=Path)
+    previous = parser.parse_args().legacy_bin
     with tempfile.TemporaryDirectory() as temp:
-        exercise(Path(temp), parser.parse_args().legacy_bin)
+        exercise(Path(temp), previous)
+    if sys.platform == "darwin" and previous and subprocess.check_output(
+            [previous, "--version"], text=True).strip() == "sundancer 1.6.0":
+        for local in (False, True):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                exercise(root, npm_prefix(root, previous, local))
+                print("PASS  Cross-prefix upgrade from a", "local" if local else "global", "npm launcher.")

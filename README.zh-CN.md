@@ -20,9 +20,11 @@
 
 通过任务对话、命令行或 MCP 启动工作流。Sundancer 根据每一步所需的资源和权限分配任务，记录每次执行并核验输出文件。关掉终端后，你可以稍后回到同一个工作空间取回结果。
 
-**[Sundancer 1.6](https://github.com/aeilot/sundancer/releases/tag/v1.6.0)** 支持在流水线中把指定文件核验后传给下一阶段，也能用一份项目配置在多台设备上运行测试。
+**[Sundancer 1.7](https://github.com/aeilot/sundancer/releases/tag/v1.7.0)** 按 **F2** 查看[设备、任务和待审批事项](docs/tui.md#dashboard)。在[已保存的项目](docs/projects.md#remember-a-checkout)里运行 CI，或让[多个 Agent](docs/pilot.md#review-a-team-plan) 分别分析再汇总结论。
 
-**[每秒交付的有效结果达到 1.4 版的 3.37 倍，估算总成本降低 13%](#性能实测)**。在同一台 Apple 芯片 Mac 上，当前开发版和 1.4 版都完成了七项基准测试，预期的 880 个结果全部通过核验。
+每次运行 `sundancer` 都会打开新对话。在同一目录运行 `sundancer resume --last` 继续上次对话，或用 `sundancer resume` [选择历史对话](docs/tui.md#start-a-conversation)。进入主屏后，用 `/new` 新开对话，`/chats` 切换对话，[`/effort`](docs/pilot.md#reasoning-effort-and-live-progress) 设置主 Agent 的思考强度。
+
+**[每秒交付的有效结果达到 1.4 版的 3.37 倍，估算总成本降低 13%](#性能实测)**。在同一台 Apple 芯片 Mac 上，[调度器基准测试](docs/benchmark-validation.md)的两个版本都完成了七项负载，预期的 880 个结果全部通过核验。
 
 | 使用场景 | 可以验证什么 |
 | --- | --- |
@@ -40,7 +42,7 @@
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.6.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
 
@@ -51,7 +53,7 @@
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.6.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.7.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -107,7 +109,7 @@ sundancer
 
 ## 项目 CI
 
-在两台设备上使用同一版本的 [Sundancer 1.6](docs/distribution.md)，配对后将工作站命名为 `@arch`。在项目目录运行以下命令，分享之前先检查 `sundancer.json`。
+在两台设备上使用同一版本的 [Sundancer 1.7](docs/distribution.md)，配对后将工作站命名为 `@arch`。在项目目录运行以下命令，分享之前先检查 `sundancer.json`。
 
 ```sh
 sundancer init --on @local,@arch
@@ -116,6 +118,8 @@ sundancer ci status
 ```
 
 在工作站运行 `sundancer ci pending`，用 `sundancer ci review ID` 查看申请，确认后执行 `sundancer ci approve ID`。代码没变且授权还有余额时，再次运行 `sundancer ci` 就能复测。[项目 CI](docs/projects.md) 支持 Cargo、Python、shell 和自定义命令。需要跨设备分阶段处理数据时，可以[传递指定的已核验文件](docs/pipeline-inputs.md)。
+
+运行 `sundancer project open . --on @local,@arch` 就能把设备选择保存在本机。以后在主屏输入 `跑一下 CI` 即可检查当前版本，重复审查会复用已核验的文件。详见[项目设置](docs/projects.md#remember-a-checkout)和[中断恢复](docs/operations.md#after-an-interruption)。
 
 ## 复跑与核验
 
@@ -127,7 +131,7 @@ sundancer ci status
 
 ## 性能实测
 
-每个版本各跑 140 次计时测试。交付同样的 880 个核验结果，开发版累计用时 **83.6 秒**，1.4 版用时 **281.8 秒**。七项负载覆盖 MCP、对话编排、两种流水线声明顺序和三种矩阵运行方式。执行端都在同一台 Mac 上，通过本机接口或回环网络通信。对话采用固定模型回复，成本按执行次数、执行时间和 token 示例单价估算。
+每个版本各跑 140 次计时测试。交付同样的 880 个核验结果，调度器候选版本（SHA-256 前缀 `e6ccbbefcecb`）累计用时 **83.6 秒**，1.4 版用时 **281.8 秒**。七项负载覆盖 MCP、对话编排、两种流水线声明顺序和三种矩阵运行方式。执行端都在同一台 Mac 上，通过本机接口或回环网络通信。对话采用固定模型回复，成本按执行次数、执行时间和 token 示例单价估算。
 
 以 1.5 版为 100，七项默认负载的综合 ROI 为 **100.33**，整体持平。四个执行端共享三个并发槽时，收益更明显。有历史耗时数据并启用 `--roi=10` 后，调度器让一个短任务和两个长任务同时启动。中位耗时从 1,228 毫秒降到 931 毫秒，**缩短 24%**，成本基本不变。两版各测 20 轮，每轮 7 个结果全部通过核验。计入校准开销后，ROI 为 103.24。
 

@@ -4,7 +4,7 @@
 mod capture;
 mod inbox;
 
-pub use capture::{capture, read_file, state_dir};
+pub use capture::{CaptureStats, capture, capture_incremental, read_file, state_dir};
 pub(crate) use inbox::handle;
 pub use inbox::{Decision, Offer, Review, State, approve, decline, offer, pending, review, status};
 

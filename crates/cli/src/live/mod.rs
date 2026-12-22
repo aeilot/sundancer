@@ -5,6 +5,7 @@ mod availability;
 mod clipboard;
 mod containers;
 mod conversation;
+mod dashboard;
 mod device;
 mod diagnostics;
 mod direct;
@@ -12,10 +13,12 @@ mod editor;
 mod files;
 mod grants;
 mod language;
+mod maintenance;
 mod models;
 mod nearby;
 mod picker;
 mod pipelines;
+mod projects;
 mod reader;
 mod render;
 mod request;
@@ -25,6 +28,8 @@ mod stream;
 mod theme;
 mod tracking;
 mod workspace;
+
+pub use conversation::Resume;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
 use anyhow::{Context, Result, bail, ensure};
@@ -85,6 +90,9 @@ impl Compose {
 
 enum Work {
     Diagnostics,
+    Storage(u32),
+    Ci(Box<projects::Operation>),
+    Maintenance(maintenance::Action),
     Docker(String),
     Microvm(String),
     File(files::Action),
@@ -173,6 +181,7 @@ enum Sheet {
     File(Box<files::View>),
     Request(Box<request::Form>),
     Device(Box<device::Profile>),
+    Dashboard,
     Appearance(theme::Appearance),
     Pipeline(String, Vec<String>),
     Fleet(Option<String>),
@@ -225,6 +234,7 @@ struct Live {
     compose: Compose,
     current: Option<String>,
     thread: Option<String>,
+    fresh_mission: String,
     chat: Option<reader::Chat>,
     direct: Option<direct::Activity>,
     availability: availability::Availability,
@@ -255,6 +265,8 @@ struct Live {
     pending_input: Option<String>,
     starting: bool,
     waiting: tracking::Approvals,
+    pulse: maintenance::Pulse,
+    board: dashboard::Board,
 }
 
 fn agent_label(name: &str) -> String {
@@ -348,15 +360,12 @@ fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
 
 impl Live {
     fn new(dev: Device) -> Result<Self> {
-        let (current, preference) = Runs::for_display(dev.home())?.focus()?;
-        let thread = sundancer_runtime::conversation::Conversation::focus(dev.home())?;
-        let current = if thread.is_some() { None } else { current };
+        let (_, preference) = Runs::for_display(dev.home())?.focus()?;
         let agent = models::preference(dev.home(), &preference);
         let workspace = sundancer_runtime::conversation::Workspace::open(
             dev.home(),
             &std::env::current_dir()?,
         )?;
-        let thread = thread.filter(|m| !m.starts_with("project-") || m == &workspace.mission());
         let mut app = Self {
             workspace,
             execution: None,
@@ -365,8 +374,9 @@ impl Live {
             fleet: Fleet::default(),
             editor: Editor::default(),
             compose: Compose::Chat,
-            current,
-            thread,
+            current: None,
+            thread: None,
+            fresh_mission: conversation::fresh_mission(),
             alerts: alerts::Feed::default(),
             chat: None,
             direct: None,
@@ -397,6 +407,8 @@ impl Live {
             pending_input: None,
             starting: false,
             waiting: tracking::Approvals::default(),
+            pulse: maintenance::Pulse::default(),
+            board: dashboard::Board::default(),
         };
         app.refresh()?;
         app.restore_tracking();
@@ -434,9 +446,6 @@ impl Live {
             }
         }
         let missions = runs.missions()?;
-        if self.current.is_none() && self.thread.is_none() {
-            self.current = missions.first().map(|(_, id)| id.clone());
-        }
         let (resources, tokens, turns) = usage(&self.dev, &self.fleet)?;
         let mut pending = Vec::new();
         let mut joining = Vec::new();
@@ -600,8 +609,8 @@ impl Live {
 
     fn focus(&mut self, run: String) -> Result<()> {
         Runs::open(self.dev.home())?.select_run(&run)?;
-        sundancer_runtime::conversation::Conversation::select(self.dev.home(), None)?;
         self.thread = None;
+        self.consent = None;
         self.current = Some(run);
         self.compose = Compose::Plan;
         Ok(())
@@ -681,6 +690,10 @@ impl Live {
         if let Work::Share(share::Action::Check(id)) = &work {
             self.waiting.remove(id);
         }
+        if let Work::Chat(conversation::Action::Ask(ask)) = &work {
+            self.workspace.remember_chat(&ask.mission)?;
+            self.access_hint = None;
+        }
         let label = match &work {
             Work::File(files::Action::Open(_)) => ui_text!("Verifying file…"),
             Work::File(files::Action::Save(..)) => {
@@ -724,7 +737,14 @@ impl Live {
             Work::Grants | Work::Run(_) => {
                 ui_text!("Checking devices and grants…")
             }
-            Work::Diagnostics => ui_text!("Checking local storage and job records…"),
+            Work::Maintenance(maintenance::Action::Update(true)) => {
+                ui_text!("Checking GitHub releases…")
+            }
+            Work::Ci(_) => ui_text!("Reading the pinned CI request…"),
+            Work::Maintenance(_) => ui_text!("Reading settings…"),
+            Work::Diagnostics | Work::Storage(_) => {
+                ui_text!("Checking local storage and job records…")
+            }
             Work::Microvm(_) => ui_text!("Checking BoxLite…"),
             Work::Docker(_) => ui_text!("Checking Docker…"),
             Work::PreviewGrant(_) => ui_text!("Checking the local script…"),
@@ -738,6 +758,7 @@ impl Live {
         self.note(label);
         self.starting = matches!(&work, Work::Direct(req) if req.committing())
             || matches!(&work, Work::Pipeline(action) if action.commits())
+            || matches!(&work, Work::Ci(action) if action.commits())
             || matches!(
                 work,
                 Work::Start(_)
@@ -760,9 +781,6 @@ impl Live {
         let (tx, rx) = mpsc::channel();
         let (pending, output) = stream::Pending::new(&work);
         self.stream = pending;
-        if matches!(work, Work::Chat(conversation::Action::Ask(..))) {
-            self.access_hint = None;
-        }
         let root = self.workspace.path().to_owned();
         let execution = self.execution.clone();
         let locale = language::current();
@@ -775,9 +793,13 @@ impl Live {
                 .and_then(|runtime| {
                     let run = actions::perform(&dev, &fleet, work, &root, execution);
                     match output {
-                        Some(tx) => {
-                            runtime.block_on(sundancer_runtime::pilot::progress::observe(tx, run))
-                        }
+                        Some(tx) => runtime.block_on(
+                            sundancer_runtime::pilot::progress::observe_with_summaries(
+                                tx.answer,
+                                tx.reasoning,
+                                run,
+                            ),
+                        ),
                         None => runtime.block_on(run),
                     }
                 });
@@ -1090,6 +1112,13 @@ impl Live {
             .trim_end_matches(['?', '？', '.', '。'])
             .trim()
             .to_ascii_lowercase();
+        if self.compose == Compose::Chat
+            && let Some(shortcut) = projects::shortcut(&input)
+            && self.workspace.path().join("sundancer.json").is_file()
+        {
+            self.ci(&shortcut)?;
+            return Ok(false);
+        }
         if matches!(
             plain.as_str(),
             "progress"
@@ -1129,10 +1158,26 @@ impl Live {
             _ => (cmd, args),
         };
         match cmd {
+            "/team" => self.submit_chat(args.into(),sundancer_runtime::conversation::Mode::Team)?,
+            "/dashboard" => self.dashboard(args)?,
+            "/service" => self.maintenance(cmd,args)?,
+            "/ci" => self.ci(args)?,
+            "/project"=>self.projects(args)?,
+            "/new" => {
+                ensure!(args.is_empty(), "/new");
+                self.new_chat()?;
+            }
             "/chat" => self.open_thread(args)?,
             "/chats" => self.threads()?,
             "/alerts" => self.show_alerts()?,
             "/tracking" => self.tracking(args)?,
+            "/notifications" | "/update" | "/recovery" => self.maintenance(cmd,args)?,
+            "/storage" => {
+                let days = if args.is_empty() { 30 } else {
+                    crate::storage::days(args).map_err(anyhow::Error::msg)?
+                };
+                self.dispatch(Work::Storage(days))?;
+            }
             "/diagnostics" => {
                 ensure!(args.is_empty(), "/diagnostics");
                 self.dispatch(Work::Diagnostics)?;
@@ -1357,6 +1402,7 @@ impl Live {
                 _ => bail!("/trust [off|session|always]"),
             },
             "/model" => self.model(args)?,
+            "/effort" => self.effort(args)?,
             "/agents" if !args.is_empty() => self.analysts(args)?,
             "/agents" => {
                 self.selected = self.agent;
@@ -1552,10 +1598,22 @@ impl Live {
             ));
             return Ok(false);
         }
+        if self.sheet.is_none()
+            && k.code == F(2)
+            && k.kind == KeyEventKind::Press
+            && !self.editor.open()
+        {
+            self.dashboard("")?;
+            return Ok(false);
+        }
         if let Some(sheet) = self.sheet.take() {
             let pressed = k.kind == KeyEventKind::Press
                 && k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
             let reviewed = std::mem::take(&mut self.review_end_visible);
+            if let Sheet::Dashboard = sheet {
+                self.board_key(k.code, pressed)?;
+                return Ok(false);
+            }
             if let Sheet::Appearance(mut menu) = sheet {
                 match k.code {
                     Esc => (),
@@ -1861,7 +1919,7 @@ impl Live {
     }
 }
 
-pub fn run() -> Result<()> {
+pub fn run(resume: Option<Resume>) -> Result<()> {
     ensure!(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
         "interactive terminal required. Use sundancer --help for CLI commands."
@@ -1871,6 +1929,9 @@ pub fn run() -> Result<()> {
     let mut app = Live::new(Device::open(&home)?)?;
     app.language = lang;
     app.theme = theme::Theme::detect(&home);
+    if let Some(selection) = resume {
+        app.resume_chat(selection)?;
+    }
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         execute!(io::stdout(), event::EnableBracketedPaste)?;
@@ -1902,6 +1963,8 @@ pub fn run() -> Result<()> {
                 dirty = true;
             }
             dirty |= app.setup.poll();
+            dirty |= app.background();
+            dirty |= app.poll_board();
             dirty |= app.stream.as_mut().is_some_and(stream::Pending::changed);
             let now = Instant::now();
             if app.exit_at.is_some_and(|t| t <= now) {

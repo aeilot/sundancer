@@ -3,6 +3,7 @@
 //! caller can grant trust or set a workspace.
 use super::Conversation;
 use anyhow::{Context, Result, ensure};
+use rusqlite::OptionalExtension;
 use rustix::fs::{AtFlags, Dir, FileType, statat};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,8 +82,51 @@ impl Workspace {
     pub fn trust(&self) -> Trust {
         self.trust
     }
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
     pub fn mission(&self) -> String {
         format!("project-{}", &self.identity[..12])
+    }
+
+    /// Local navigation only. Selecting a conversation never changes directory trust.
+    pub fn remember_chat(&self, mission: &str) -> Result<()> {
+        ensure!(crate::valid_id(mission), "invalid mission");
+        self.root()?;
+        Conversation::connection(&self.home)?.execute(
+            "INSERT OR REPLACE INTO workspace_chats(workspace,mission) VALUES(?1,?2)",
+            [&self.identity, mission],
+        )?;
+        Ok(())
+    }
+
+    /// An explicit resume may only infer the chat for this exact checkout.
+    /// Ignore cancelled prompts and empty named chats. Legacy home-wide
+    /// terminal focus cannot establish that a chat belongs to this directory.
+    pub fn last_chat(&self) -> Result<Option<String>> {
+        self.root()?;
+        let db = Conversation::connection(&self.home)?;
+        let last: Option<String> = db
+            .query_row(
+                "SELECT w.mission FROM workspace_chats w WHERE w.workspace=?1
+             AND EXISTS(SELECT 1 FROM turns t WHERE t.mission=w.mission)
+             ORDER BY w.position DESC LIMIT 1",
+                [&self.identity],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(name) = last {
+            ensure!(crate::valid_id(&name), "invalid mission");
+            return Ok(Some(name));
+        }
+        // Before 1.7 the implicit project conversation used a stable directory key.
+        let old = self.mission();
+        let known: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE mission=?1)",
+            [&old],
+            |r| r.get(0),
+        )?;
+        Ok(known.then_some(old))
     }
 
     fn saved(&self) -> Result<bool> {

@@ -91,6 +91,19 @@ fn review(v: &Value) -> Result<()> {
         "{label}Project CI  ·  {title}{label:#}  {}",
         policy["mission"].as_str().unwrap_or_default()
     )?;
+    for (key, operation) in [("capture", "stored"), ("transfer", "downloaded")] {
+        if let Some(stats) = v.get(key).filter(|s| s.is_object()) {
+            writeln!(
+                out,
+                "Sync        {} objects {} ({} B)   ·   {} reused ({} B)",
+                stats[format!("{operation}_objects")],
+                operation,
+                stats[format!("{operation}_bytes")],
+                stats["reused_objects"],
+                stats["reused_bytes"]
+            )?;
+        }
+    }
     writeln!(
         out,
         "Snapshot    {}",

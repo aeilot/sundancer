@@ -90,12 +90,25 @@ A collection error can leave `collection_failed` with recovery `collect_existing
 | Location | Contents |
 | --- | --- |
 | [`runtime/pipelines/index.db`](../crates/runtime/src/pipeline/store.rs) | Immutable specs, checkpoints, stage candidates, attempts, receipts, controller job and cancellation. A checkpoint cannot clear cancellation. Verified files live in per-attempt directories and are checked again on export. |
-| [`runtime/conversations/index.db`](../crates/runtime/src/conversation/store.rs) | Mission turns, request keys, proposed plans, usage references, decisions, `terminal_focus` and persistent workspace trust identities. Process locking serializes answers. Reopening an interrupted key cannot repeat inference. |
+| [`runtime/conversations/index.db`](../crates/runtime/src/conversation/store.rs) | Mission turns, request keys, proposed plans, usage references, decisions, requested effort, `workspace_chats` and persistent workspace trust identities. Each physical working directory can remember a conversation for explicit resume. Startup ignores legacy `terminal_focus`. Process locking serializes answers. Reopening an interrupted key cannot repeat inference. |
 | [`runtime/following.db`](../crates/runtime/src/activity/follow.rs) | Bounded local tracking of 16 direct tasks and eight approval requests. Restore the original device and membership revision. This database confers no authority. |
 | `runtime/missions/<mission>.db` | Per-group votes, log, assignments, snapshots and applied positions. Old queue fields default to absent. Only explicit voter groups require majority dispatch. |
 | `pilot/pilot.db` | Provider requests, status, usage and quota refresh records. A missing report is unknown. Deduplicate delegated IDs and coalesce explicit refreshes for the same pool. |
 
 `runtime/names.json` stores local aliases. `terminal-agent`, `terminal-theme` and `terminal-language` store user preferences. `terminal-alerts.json` tracks acknowledgements. The first session treats older completed pipelines and experiments as read. A single-script proposal can carry `mission_chat` in its local delivery record. The original request ID identifies the proposed plan. Checking again cannot launch it.
+
+In 1.7 the following files are private to a single Sundancer home. A missing preference file selects the default. A malformed record must be inspected before it can be changed.
+
+| State | Meaning |
+| --- | --- |
+| `projects.json` | Physical checkout identities, paths and optional device pins. Trust remains separate. |
+| `chat-effort.json` | Local master effort preferences by provider. A missing entry leaves the provider default in effect. |
+| `controller-tracking.json` | Detached controller job IDs, run identities, membership and settings digests, restart counters and registration times. Authoritative run state stays in the original databases. |
+| `notifications.json` | Opt-in preference, recent event digests and last delivery outcome. |
+| `login-service.json` and `login-service.lock` | Digest binding the installed definition to this workspace and the foreground service lease. |
+| `storage-retention.json` | Optional minimum age, last pass timestamp, removed counts and skipped entries. |
+
+The [operations guide](operations.md) explains recovery limits and data retained after cleanup.
 
 `node-lifecycle.lock` serializes startup and restart. The listener holds `listener.lock`. The mere presence of either file does not establish liveness. `runtime/control.json` contains a local secret. Do not distribute it.
 

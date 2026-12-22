@@ -177,7 +177,7 @@ impl Config {
 }
 
 impl Init {
-    pub fn execute(self) -> Result<Value> {
+    pub fn execute(self, dev: &Device) -> Result<Value> {
         let dir = self
             .project
             .canonicalize()
@@ -185,6 +185,11 @@ impl Init {
         ensure!(
             dir.is_dir() && dir.parent().is_some(),
             "choose a project directory"
+        );
+        let workspace = sundancer_runtime::conversation::Workspace::open(dev.home(), &dir)?;
+        ensure!(
+            !dir.starts_with(dev.home().canonicalize()?),
+            "choose a project outside the private Sundancer home"
         );
         let detected = if dir.join("Cargo.toml").is_file() {
             "cargo"
@@ -240,13 +245,14 @@ impl Init {
         tmp.persist_noclobber(&path)
             .context("cannot create sundancer.json, existing files are never replaced")?;
         File::open(&dir)?.sync_all()?;
+        let remembered = registry::remember(dev, &workspace, &config, &[], false).is_ok();
         let missing = config
             .files
             .iter()
             .filter(|s| !dir.join(s).exists())
             .collect::<Vec<_>>();
         Ok(
-            json!({"state":"initialized","path":path,"config":config,"missing":missing,
+            json!({"state":"initialized","remembered":remembered,"path":path,"config":config,"missing":missing,
             "next":"Review the file list and test command in sundancer.json, then run sundancer ci --preview"}),
         )
     }

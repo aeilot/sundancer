@@ -3,7 +3,57 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{env, path::Path};
-use sundancer_runtime::pilot::{Adapter, LOCAL_AGENTS, model};
+use sundancer_runtime::pilot::{Adapter, Effort, LOCAL_AGENTS, model};
+
+type Efforts = std::collections::BTreeMap<String, Effort>;
+const EFFORT_FILE: &str = "chat-effort.json";
+
+pub(crate) fn effort(home: &Path, agent: &str, level: Option<&str>) -> Result<Option<Effort>> {
+    match level {
+        Some("default") => Ok(None),
+        Some(level) => Ok(Some(Effort::parse(agent, level)?)),
+        None if Effort::levels(agent).is_empty() => Ok(None),
+        None => Ok(crate::local_state::load::<Efforts>(home, EFFORT_FILE)?
+            .get(agent)
+            .copied()),
+    }
+}
+
+pub(crate) fn effort_settings(
+    home: &Path,
+    agent: Option<&str>,
+    level: Option<&str>,
+) -> Result<Value> {
+    if let Some(level) = level {
+        let agent = agent
+            .filter(|a| !Effort::levels(a).is_empty())
+            .ok_or_else(|| anyhow::anyhow!("select codex or claude"))?;
+        let selected = effort(home, agent, Some(level))?;
+        crate::local_state::change(
+            home,
+            EFFORT_FILE,
+            "chat-effort.lock",
+            |prefs: &mut Efforts| {
+                if let Some(effort) = selected {
+                    prefs.insert(agent.into(), effort);
+                } else {
+                    prefs.remove(agent);
+                }
+                Ok(())
+            },
+        )?;
+    }
+    let prefs: Efforts = crate::local_state::load(home, EFFORT_FILE)?;
+    let mut rows = vec![];
+    for name in LOCAL_AGENTS {
+        let levels = Effort::levels(name);
+        if !levels.is_empty() && agent.is_none_or(|a| a == name) {
+            rows.push(json!({"agent":name, "effort":prefs.get(name).map_or("default", |v|v.as_str()), "levels":levels}));
+        }
+    }
+    ensure!(!rows.is_empty(), "select codex or claude");
+    Ok(Value::Array(rows))
+}
 
 pub(crate) fn settings(home: &Path, agent: Option<&str>, id: Option<&str>) -> Result<Value> {
     if let (Some(agent), Some(id)) = (agent, id) {

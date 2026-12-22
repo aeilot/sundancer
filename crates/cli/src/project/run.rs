@@ -81,20 +81,40 @@ async fn approvals(dev: &Device, rec: &mut Record, history: Option<&History>) ->
     })
 }
 
-pub(super) async fn status(dev: &Device, project: &Path, machine: bool) -> Result<()> {
+pub(super) async fn current(dev: &Device, project: &Path) -> Result<Value> {
     let Some(mut rec) = History::open(dev, project)?.load(dev)? else {
-        return view::print(
-            machine,
-            &json!({"state":"idle","next":"sundancer ci --preview"}),
-        );
+        return Ok(json!({"state":"idle","next":"sundancer ci --preview"}));
     };
-    if rec.run.is_some() {
-        return report::show(dev, &rec, machine, false).await;
+    if let Some(run) = &rec.run {
+        return report::read(dev, &rec, run);
     }
-    let observation = approvals(dev, &mut rec, None).await?;
-    view::print(machine, &observation.summary)?;
-    ensure!(!observation.blocked, "CI approval blocked");
+    pending_status(dev, &mut rec).await
+}
+
+pub(super) async fn pending_status(dev: &Device, rec: &mut Record) -> Result<Value> {
+    Ok(approvals(dev, rec, None).await?.summary)
+}
+
+pub(super) async fn status(dev: &Device, project: &Path, machine: bool) -> Result<()> {
+    let result = current(dev, project).await?;
+    view::print(machine, &result)?;
+    ensure!(result["state"] != "blocked", "CI approval blocked");
+    ensure!(
+        result["terminal"] != true || result["state"] == "succeeded",
+        "CI did not pass, inspect the worker results"
+    );
     Ok(())
+}
+
+enum Selection {
+    Approved(Box<Record>, String),
+    Preview(Value),
+}
+
+pub(super) enum Outcome {
+    Preview(Value),
+    Waiting(Value),
+    Launched(Box<Record>),
 }
 
 impl Command {
@@ -104,9 +124,10 @@ impl Command {
         h: &History,
         previous: Option<Record>,
         machine: bool,
-    ) -> Result<Option<(Record, String)>> {
+    ) -> Result<Selection> {
         let config = Config::load(&self.project)?;
-        let source = ci::capture(dev, &self.project, &config.files, &config.test)?;
+        let (source, capture) =
+            ci::capture_incremental(dev, &self.project, &config.files, &config.test)?;
         let mut new = Record::prepare(dev, h, config, &source, &self.on)?;
         let prior = previous.as_ref();
         let same = prior.filter(|p| p.revision == new.revision);
@@ -119,7 +140,7 @@ impl Command {
                     .as_ref()
                     .map_or(&old.confirmation, |run| &run.confirmation)
         {
-            return Ok(Some((old.clone(), token.clone())));
+            return Ok(Selection::Approved(Box::new(old.clone()), token.clone()));
         }
         let reusable = same.filter(|_| !self.renew);
         let mut operation = if self.renew {
@@ -160,6 +181,7 @@ impl Command {
         if self.preview || reusable.is_none() || self.confirm.is_some() {
             let mut body = view::scope(&new.policy, &source)?;
             body["state"] = json!("preview");
+            body["capture"] = json!(capture);
             body["action"] = json!(operation);
             body["confirmation"] = json!(token);
             body["controller"] = json!(dev.id().to_string());
@@ -171,8 +193,7 @@ impl Command {
                 "Repeat this command without --preview and add --confirm followed by the confirmation digest"
             );
             if self.preview {
-                view::print(machine, &body)?;
-                return Ok(None);
+                return Ok(Selection::Preview(body));
             }
             confirm(
                 machine,
@@ -182,7 +203,7 @@ impl Command {
             )?;
         }
         if let Some(old) = reusable {
-            return Ok(Some((old.clone(), token)));
+            return Ok(Selection::Approved(Box::new(old.clone()), token));
         }
         if let Some(old) = previous {
             for t in old.targets {
@@ -191,22 +212,54 @@ impl Command {
         }
         new.confirmation = token.clone();
         h.save(&new)?;
-        Ok(Some((new, token)))
+        Ok(Selection::Approved(Box::new(new), token))
     }
 
     pub(super) async fn run(&self, dev: &Device, machine: bool, resume: bool) -> Result<()> {
+        match self.drive(dev, machine, resume).await? {
+            Outcome::Preview(body) => view::print(machine, &body),
+            Outcome::Waiting(body) => {
+                view::print(machine, &body)?;
+                bail!("CI has not started, check worker decisions and routes")
+            }
+            Outcome::Launched(rec) => report::show(dev, &rec, machine, !self.detach).await,
+        }
+    }
+
+    pub(super) async fn drive(&self, dev: &Device, machine: bool, resume: bool) -> Result<Outcome> {
         let history = History::open(dev, &self.project)?;
         let guard = history.lock()?;
         let old = history.load(dev)?;
         let (mut rec, token) = if resume {
             let rec = old.context("no saved CI request")?;
+            if self.preview || self.confirm.is_some() {
+                rec.check_members(dev)?;
+                let snapshot = rec.policy.verify(dev)?;
+                let token = rec.token(Some(&rec), "continue")?;
+                if self.preview {
+                    let mut body = view::scope(&rec.policy, &snapshot)?;
+                    body["state"] = json!("preview");
+                    body["action"] = json!("resume");
+                    body["id"] = json!(rec.id);
+                    body["pipeline"] = json!(rec.run.as_ref().map(|r| &r.id));
+                    body["targets"]=json!(rec.targets.iter().map(|t|json!({"alias":t.alias,"device":t.request.worker,"membership":t.request.worker_rev})).collect::<Vec<_>>());
+                    body["confirmation"] = json!(token);
+                    body["checks"] = json!(rec.config.checks);
+                    body["min_passed"] = json!(rec.config.min_passed);
+                    return Ok(Outcome::Preview(body));
+                }
+                ensure!(
+                    self.confirm.as_ref() == Some(&token),
+                    "CI request changed. Review again"
+                );
+            }
             let token = rec.confirmation.clone();
-            (rec, token)
+            (Box::new(rec), token)
         } else {
-            let Some(selection) = self.select(dev, &history, old, machine)? else {
-                return Ok(());
-            };
-            selection
+            match self.select(dev, &history, old, machine)? {
+                Selection::Approved(rec, token) => (rec, token),
+                Selection::Preview(body) => return Ok(Outcome::Preview(body)),
+            }
         };
         if let Some(run) = &rec.run
             && (resume || token == run.confirmation)
@@ -233,8 +286,7 @@ impl Command {
                     || !self.wait
                     || rec.targets.iter().any(|t| t.request.expires_ms <= now_ms())
                 {
-                    view::print(machine, &obs.summary)?;
-                    bail!("CI has not started, check worker decisions and routes")
+                    return Ok(Outcome::Waiting(obs.summary));
                 }
                 if !notified {
                     output::diagnostic(
@@ -254,6 +306,6 @@ impl Command {
             plan.launch(dev)?;
         }
         drop(guard);
-        report::show(dev, &rec, machine, !self.detach).await
+        Ok(Outcome::Launched(rec))
     }
 }

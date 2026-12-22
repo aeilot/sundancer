@@ -2,7 +2,48 @@
 //! error is still displayed verbatim and can never supply a command to run.
 use super::language;
 
+pub(super) fn agent_hint(hint: &str) -> &str {
+    match hint {
+        "Sign-in failed. Check claude auth status and sign in with claude auth login." => {
+            ui_text!("Sign-in failed. Check claude auth status and sign in with claude auth login.")
+        }
+        "Sign-in failed. Check codex login status." => {
+            ui_text!("Sign-in failed. Check codex login status.")
+        }
+        "Sign-in failed. Check the provider on its device." => {
+            ui_text!("Sign-in failed. Check the provider on its device.")
+        }
+        "Quota exhausted. Check /usage before retrying." => {
+            ui_text!("Quota exhausted. Check /usage before retrying.")
+        }
+        "Request timed out. Check /usage before retrying." => {
+            ui_text!("Request timed out. Check /usage before retrying.")
+        }
+        "Cannot start the agent. Check /setup and the executable path." => {
+            ui_text!("Cannot start the agent. Check /setup and the executable path.")
+        }
+        "Invalid structured reply. Check /model and the CLI version." => {
+            ui_text!("Invalid structured reply. Check /model and the CLI version.")
+        }
+        "Model or effort rejected. Check /model and /effort." => {
+            ui_text!("Model or effort rejected. Check /model and /effort.")
+        }
+        "No usable reply. Check agent sign-in, /model and /usage." => {
+            ui_text!("No usable reply. Check agent sign-in, /model and /usage.")
+        }
+        _ => hint,
+    }
+}
+
 pub(super) fn error(err: &anyhow::Error) -> String {
+    if let Some(failure) = err.downcast_ref::<sundancer_runtime::analysis::AgentFailure>() {
+        return format!(
+            "{}   ·   {}   ·   {}",
+            failure.agent,
+            agent_hint(failure.hint()),
+            failure.decision
+        );
+    }
     let code = err
         .downcast_ref::<sundancer_beacon::wire::Failure>()
         .map(|e| e.code.as_str())
@@ -11,6 +52,12 @@ pub(super) fn error(err: &anyhow::Error) -> String {
                 .map(|e| e.0)
         });
     let detail = format!("{err:#}");
+    if detail.starts_with("cannot reach the controller,") {
+        return format!(
+            "{}   ·   /ci review",
+            ui_text!("use /route @device HOST:PORT")
+        );
+    }
     let next = match code {
         Some("EXPIRED" | "BUDGET_EXCEEDED") => ui_text!("Grant expired or spent. Check /grants or use /request to ask for another run."),
         Some("DENIED") => ui_text!("Access denied. Verify /fleet and /grants on the worker."),

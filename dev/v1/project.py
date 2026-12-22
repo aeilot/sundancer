@@ -53,6 +53,10 @@ def exercise(root):
         path.write_text(json.dumps(cfg))
         preview = ci("--preview", "--on", "@local,@arch")
         assert len(preview["files"]) == 2 and len(preview["targets"]) == 2
+        assert preview["capture"]["stored_objects"] == 2
+        cached = ci("--preview")
+        assert cached["capture"]["stored_bytes"] == 0 and cached["capture"]["reused_objects"] == 2
+        assert cached["confirmation"] == preview["confirmation"]
         token = preview["confirmation"]
         assert ci(success=False)["confirmation"] == token
         ci("--confirm", "0" * 64, success=False)
@@ -67,6 +71,11 @@ def exercise(root):
         info = ci("review", req, "--file", "project/tests/check.sh", "--via", here,
                   "--no-mdns", worker=True)
         assert info["source"]["content"] == source.read_text()
+        assert info["transfer"]["downloaded_objects"] == 2
+        assert info["transfer"]["downloaded_bytes"] == sum(f["size"] for f in preview["files"])
+        again = ci("review", req, "--via", here, "--no-mdns", worker=True)
+        assert again["transfer"]["downloaded_bytes"] == 0 and again["transfer"]["reused_objects"] == 2
+        assert again["confirmation"] == info["confirmation"]
         ci("approve", req, "--confirm", token, worker=True, success=False)
         assert ci("approve", req, "--confirm", info["confirmation"], worker=True)["state"] == "approved"
         assert ci("status")["state"] == "ready" and attempts() == [0, 0]
@@ -84,11 +93,20 @@ def exercise(root):
         assert ci("status", success=False)["workers"][0]["state"] == "invalid"
         original.write_bytes(saved)
         assert ci("status")["state"] == "succeeded"
-        source.write_text("exit 7\n")
+        stamp = source.stat()
+        source.write_text("exit 7\n".ljust(stamp.st_size))
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        delta = ci("--preview")
+        assert delta["capture"]["stored_objects"] == 1 and delta["capture"]["stored_bytes"] == stamp.st_size
+        assert delta["capture"]["reused_objects"] == 1 and delta["confirmation"] != token
         ci("--confirm", token, success=False)
         changed = ci(success=False)
         assert changed["confirmation"] != token and attempts() == [2, 2]
         new = ci("--confirm", changed["confirmation"], success=False)
+        only_change = ci("review", new["id"], "--via", here, "--no-mdns", worker=True)
+        assert only_change["transfer"]["downloaded_bytes"] == stamp.st_size
+        assert only_change["transfer"]["reused_objects"] == 1
+        print("Second capture and pull reused all objects. Same-size, same-mtime edit sent one object.")
         ci("decline", new["id"], worker=True)
         assert ci("resume", success=False)["state"] == "blocked"
         assert attempts() == [2, 2]

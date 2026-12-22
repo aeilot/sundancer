@@ -4,6 +4,12 @@ Start in the original controller workspace. Preserve the worker ID, mission and 
 
 Enter commands starting with `/` inside Sundancer. In a shell, replace `sundancer` with `./target/debug/sundancer` in a source checkout or `./sundancer` in an extracted archive. Replace uppercase names such as `RUN_ID` with your own values.
 
+## Return to a saved project
+
+Start with `sundancer project status` and `sundancer ci status` in the original checkout. For a pending request, check worker decisions before `sundancer ci resume`. For a detached job, check `sundancer recovery status` before any manual start. See [controller recovery states](operations.md#after-an-interruption). A failed output rule can make project CI fail even if a lower-level pipeline says `succeeded`. Inspect each worker's report and the original output files.
+
+Missing a desktop message? Check `sundancer notifications status` and `sundancer service status`. Run `sundancer notifications test` only when you want a real message. The terminal's `/alerts` and `/dashboard approvals` remain available. For disk pressure, preview [eligible caches](operations.md#storage-and-retention) on the worker before deleting anything.
+
 ## Find the failing step
 
 | Symptom | First check | Next step |
@@ -18,6 +24,8 @@ Enter commands starting with `/` inside Sundancer. In a shell, replace `sundance
 | `Request declined by the owner` | The owner rejected this nearby request. | Leave the roster unchanged. Ask the owner before trying again. |
 | `The owner is not accepting requests` | The pairing window may be closed, expired or busy. | Reopen `/pair` on both devices, then confirm the full IDs. If the final receipt went missing, check `/fleet` on both devices first. |
 | Peer missing after a network change | `/fleet` and `/doctor` | [Verify an explicit route](#a-worker-is-unreachable). |
+| Previous conversation missing on launch | `sundancer resume` or `/chats` | New launches start fresh. Select the thread on the original controller. `sundancer resume --last` uses the current directory. |
+| No agent could answer or Claude sign-in failed | `/usage` and `claude auth status` on the machine running Claude | Check the selected backend, model, effort and account. If signed out, run `claude auth login` locally. Return to `/effort claude default` if the specified level is unavailable. Check the recorded turn before resending a billable request. Never paste credentials into a chat. |
 | Master answer has no running work | `/chat MISSION` and `/plan` | Confirming the question requests one master call. Starting a proposal requires a second approval. Check `/grants` if the program is missing. |
 | A stage is waiting or needs review | `/pipeline ID` or `sundancer pipeline status ID` | [Check the original placement](#a-pipeline-is-waiting). |
 | Waiting for approval | `/sent` on the sender and `/inbox` on the recipient | [Reopen the request](#a-review-is-pending-or-denied). |

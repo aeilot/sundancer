@@ -5,9 +5,12 @@ Espacio tras un comando   Ver argumentos   ·   ↑↓ Elegir   Tab Completar   
 /theme   ↑↓ Vista previa   Enter Usar   S Guardar   Esc Volver   ·   /theme reset
 
 Concreta el objetivo en el chat. Cambia al modo Plan para pedir una propuesta.
+/new   Nueva conversación   ·   sundancer resume --last
 /chat MISSION   Una conversación entre equipos   ·   /chats Cambiar   ·   /chat off Salir
+/team @codex @claude GOAL   Análisis paralelo y síntesis local. Revisa con /plan.
 /plan [ID]   Revisar la propuesta   ·   /dismiss [ID] Rechazar
 /model   ↑↓ Agente   Enter Modelo actual   → Modelos   ← Volver
+/effort [codex|claude [LEVEL|default]]   Esfuerzo de razonamiento en el chat
 /model AGENT ID   Guardar un valor predeterminado. Escribe @ para elegir solo para este mensaje.
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all incluye este equipo y los emparejados. Revisa la lista antes de compartir.
@@ -39,6 +42,13 @@ Los scripts nativos usan la cuenta del nodo sin aislamiento del SO. Lee todo el 
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter Detalles   T Preparar tarea   L Tareas   ·   /grants here   ·   /revoke ID
 
+F2   /dashboard [devices|activity|approvals|system]   Dispositivos, tareas, aprobaciones y ajustes
+/project [remember|on @local @arch|config]   Recordar proyecto y destinos
+/ci [@device…|status|resume|renew]   ·   /ci pending
+/ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   Revisar solicitudes de CI, código y permisos
+/storage [30d]   Ver cachés de trabajos finalizados sin borrar archivos
+/recovery [on|off]   ·   /notifications [on|off]
+/service   Estado del servicio al iniciar sesión   ·   /update [check]   Instrucciones sin conexión o búsqueda manual de versiones
 /diagnostics   Almacenamiento local y registros de recuperación
 /tracking   Ver consultas de estado   ·   /tracking off Dejar de seguir sin cancelar el trabajo
 /alerts   Resultados y aprobaciones pendientes   ·   /activity [MISSION] Trabajo reciente

@@ -17,6 +17,14 @@ A Sundancer installation is intended for devices whose administrators trust one 
 | Dispatch a replicated mission | A majority of that mission's voters, then the worker | A committed assignment still needs the worker's current authorization |
 | Access MCP tools | Owner of the local client process | The connected process acts as the local device within the exposed tool set |
 
+## Automatic behavior in 1.7
+
+The terminal can restore saved read-only checks and replace an interrupted controller for previously approved work. A replacement can spend remaining script authorizations as it continues the original run. It cannot grant access to another device, authorize source changes or automatically resume an analysis pipeline. Use `sundancer recovery disable` to clear the controller index and keep future starts under manual recovery. Revocation and cancellation are separate operations.
+
+A remembered project pins routing preferences. Sending a changed revision still requires review. `/team` checks scoped analyst grants before planning and requires another decision before starting the saved graph. Team planning cannot read the working directory. Inspect the proposed questions and shared brief for sensitive text.
+
+Installing the [login service](operations.md#login-service) starts a worker and runs maintenance as the login user. Desktop delivery and cache retention are separate opt-ins. Inspect `service install --dry-run`, `notifications status` and `storage retention` on the affected host. Keep the home private. A person who controls that account can modify its state.
+
 ## Script approval
 
 When possible, authorize one caller, an immutable input, one expected output and one attempt. The worker stores reviewed bytes. A changed source file requires a new grant to take effect. The script digest covers the entry file. A [snapshot](vfs.md) also pins copied inputs. An absolute interpreter path does not pin the interpreter binary or all its dependencies.
@@ -42,7 +50,7 @@ The master starts with restricted project access unless a matching directory was
 
 The read broker accepts bounded relative requests. It walks filesystem components without following links, restricts regular files and rejects common hidden, generated and credential paths. It caps a file at 1 MiB and a returned text segment at 8 KiB. In a trusted turn there can be two follow-up read rounds of up to four requests each. The provider can therefore receive selected excerpts without prompting for each path. Filters cannot recognize every secret. Do not trust a project whose contents should stay off the selected provider.
 
-A message send and a plan launch are separate operations. Session consent remembers a matching mission, agent, model, mode, workspace scope and roster. It does not authorize another device to execute scripts. Treat model output, repository instructions, logs and imported results as untrusted data. Removing trust cannot recall material already disclosed.
+A message send and a plan launch are separate operations. Session consent remembers a matching mission, agent, model, requested effort, mode, workspace scope and roster. It does not authorize another device to execute scripts. Treat model output, repository instructions, logs and imported results as untrusted data. Removing trust cannot recall material already disclosed.
 
 ## Client and file access
 

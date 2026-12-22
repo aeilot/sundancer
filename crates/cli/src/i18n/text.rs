@@ -1,5 +1,545 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 text_catalog! {
+    "Sign-in failed. Check claude auth status and sign in with claude auth login." => [
+        "认证失败。用 claude auth status 检查登录，必要时运行 claude auth login。",
+        "驗證失敗。用 claude auth status 檢查登入，必要時執行 claude auth login。",
+        "認証失敗。claude auth status で確認し、必要なら claude auth login を実行。",
+        "인증 실패. claude auth status 확인 후 필요하면 claude auth login 실행.",
+        "Autenticación fallida. Comprueba claude auth status e inicia sesión con claude auth login."
+    ],
+    "Sign-in failed. Check codex login status." => [
+        "认证失败。运行 codex login status 检查登录。",
+        "驗證失敗。執行 codex login status 檢查登入。",
+        "認証失敗。codex login status で確認。",
+        "인증 실패. codex login status를 확인하세요.",
+        "Autenticación fallida. Comprueba codex login status."
+    ],
+    "Sign-in failed. Check the provider on its device." => [
+        "认证失败。请在运行 Agent 的设备上检查登录。",
+        "驗證失敗。請在執行 Agent 的裝置上檢查登入。",
+        "認証失敗。実行端末のログインを確認してください。",
+        "인증 실패. 실행 기기에서 로그인을 확인하세요.",
+        "Autenticación fallida. Comprueba la sesión en el dispositivo."
+    ],
+    "Quota exhausted. Check /usage before retrying." => [
+        "额度已用完。重试前先看 /usage。",
+        "額度已用完。重試前先看 /usage。",
+        "上限に達しました。再試行前に /usage を確認。",
+        "할당량 소진. 재시도 전에 /usage를 확인하세요.",
+        "Cuota agotada. Revisa /usage antes de reintentar."
+    ],
+    "Request timed out. Check /usage before retrying." => [
+        "请求超时。重试前先看 /usage。",
+        "請求逾時。重試前先看 /usage。",
+        "タイムアウト。再試行前に /usage を確認。",
+        "요청 시간 초과. 재시도 전에 /usage를 확인하세요.",
+        "Tiempo agotado. Revisa /usage antes de reintentar."
+    ],
+    "Cannot start the agent. Check /setup and the executable path." => [
+        "无法启动 Agent。请检查 /setup 和可执行文件路径。",
+        "無法啟動 Agent。請檢查 /setup 和執行檔路徑。",
+        "起動できません。/setup と実行ファイルのパスを確認。",
+        "시작할 수 없습니다. /setup 및 실행 파일 경로를 확인하세요.",
+        "No se pudo iniciar el agente. Comprueba /setup y la ruta del ejecutable."
+    ],
+    "Invalid structured reply. Check /model and the CLI version." => [
+        "回复格式无效。请检查 /model 和 CLI 版本。",
+        "回覆格式無效。請檢查 /model 和 CLI 版本。",
+        "応答形式が無効です。/model と CLI のバージョンを確認。",
+        "응답 형식 오류. /model 및 CLI 버전을 확인하세요.",
+        "Formato de respuesta inválido. Revisa /model y la versión de la CLI."
+    ],
+    "Model or effort rejected. Check /model and /effort." => [
+        "模型或思考强度被拒绝。请检查 /model 和 /effort。",
+        "模型或思考強度被拒絕。請檢查 /model 和 /effort。",
+        "モデルまたは推論強度が拒否されました。/model と /effort を確認。",
+        "모델 또는 추론 강도가 거부되었습니다. /model 및 /effort를 확인하세요.",
+        "Modelo o esfuerzo rechazado. Revisa /model y /effort."
+    ],
+    "No usable reply. Check agent sign-in, /model and /usage." => [
+        "没有可用回复。请检查 Agent 登录、/model 和 /usage。",
+        "沒有可用回覆。請檢查 Agent 登入、/model 和 /usage。",
+        "応答を取得できません。ログイン、/model と /usage を確認。",
+        "사용 가능한 응답이 없습니다. 로그인, /model 및 /usage를 확인하세요.",
+        "Sin respuesta válida. Revisa la sesión, /model y /usage."
+    ],
+    "Reasoning effort" => [
+        "思考强度", "思考強度", "推論の強度", "추론 강도", "Esfuerzo de razonamiento"
+    ],
+    "Reasoning summary" => [
+        "推理摘要", "推理摘要", "推論の要約", "추론 요약", "Resumen de razonamiento"
+    ],
+    "Thinking" => [
+        "思考中", "思考中", "思考中", "생각 중", "Razonando"
+    ],
+    "New conversation" => [
+        "新对话", "新對話", "新しい会話", "새 대화", "Nueva conversación"
+    ],
+    "Keep tasks and history" => [
+        "保留任务与历史记录", "保留任務與歷史記錄", "タスクと履歴を保持", "작업 및 기록 유지", "Conservar tareas e historial"
+    ],
+    "needs review" => [
+        "需要审阅",
+        "需要審閱",
+        "要確認",
+        "검토 필요",
+        "requiere revisión"
+    ],
+    "agent review required" => [
+        "需确认 Agent 调用",
+        "需確認 Agent 呼叫",
+        "エージェント呼び出しの確認が必要",
+        "에이전트 호출 검토 필요",
+        "revisar llamadas al agente"
+    ],
+    "interrupted" => [
+        "已中断",
+        "已中斷",
+        "中断",
+        "중단됨",
+        "interrumpido"
+    ],
+    "retry limit" => [
+        "已达重试上限",
+        "已達重試上限",
+        "再試行の上限",
+        "재시도 한도 도달",
+        "límite de reintentos"
+    ],
+    "waiting to retry" => [
+        "等待重试",
+        "等待重試",
+        "再試行を待機中",
+        "재시도 대기 중",
+        "esperando para reintentar"
+    ],
+    "identity or path changed" => [
+        "设备身份或路径已变更",
+        "裝置身分或路徑已變更",
+        "デバイスの識別情報またはパスが変更されました",
+        "기기 식별 정보 또는 경로 변경",
+        "identidad o ruta modificada"
+    ],
+    "restarted" => [
+        "已重启",
+        "已重新啟動",
+        "再起動済み",
+        "다시 시작됨",
+        "reiniciado"
+    ],
+    "not installed" => [
+        "未安装",
+        "未安裝",
+        "未インストール",
+        "설치되지 않음",
+        "sin instalar"
+    ],
+    "installed" => [
+        "已安装",
+        "已安裝",
+        "インストール済み",
+        "설치됨",
+        "instalado"
+    ],
+    "unmanaged" => [
+        "非本工作区管理",
+        "非此工作區管理",
+        "管理対象外",
+        "관리 대상 아님",
+        "gestión externa"
+    ],
+    "planned" => [
+        "已计划",
+        "已規劃",
+        "計画済み",
+        "계획됨",
+        "planificado"
+    ],
+    "idle" => [
+        "空闲",
+        "閒置",
+        "待機",
+        "대기",
+        "inactivo"
+    ],
+    "review" => [
+        "审阅",
+        "審閱",
+        "確認",
+        "검토",
+        "revisión"
+    ],
+    "preview" => [
+        "预览",
+        "預覽",
+        "プレビュー",
+        "미리 보기",
+        "vista previa"
+    ],
+    "invalid" => [
+        "无效",
+        "無效",
+        "無効",
+        "유효하지 않음",
+        "no válido"
+    ],
+    "authorize" => [
+        "申请授权",
+        "申請授權",
+        "承認の依頼",
+        "권한 요청",
+        "solicitar autorización"
+    ],
+    "renew" => [
+        "重新授权",
+        "重新授權",
+        "再承認",
+        "재승인",
+        "renovar"
+    ],
+    "rerun" => [
+        "再次运行",
+        "再次執行",
+        "再実行",
+        "다시 실행",
+        "volver a ejecutar"
+    ],
+    "update available" => [
+        "有新版本",
+        "有新版本",
+        "更新あり",
+        "업데이트 가능",
+        "actualización disponible"
+    ],
+    "ahead of stable" => [
+        "高于稳定版",
+        "高於穩定版",
+        "安定版より新しいバージョン",
+        "안정 버전보다 최신",
+        "posterior a la estable"
+    ],
+    "Choose one master or use /team to assign parallel questions." => [
+        "请选择一个主 Agent，或用 /team 分配并行任务。",
+        "請選擇一個主 Agent，或用 /team 分配平行任務。",
+        "メインを1つ選ぶか、/team で複数の質問を割り当てます。",
+        "대표 에이전트를 하나 선택하거나 /team 으로 병렬 질문을 할당하세요.",
+        "Elige un agente principal o usa /team para repartir preguntas en paralelo."
+    ],
+    "No tracked controllers." => [
+        "暂无跟踪中的控制器。",
+        "目前未追蹤控制器。",
+        "追跡中のコントローラーはありません。",
+        "추적 중인 컨트롤러가 없습니다.",
+        "No hay controladores en seguimiento."
+    ],
+    "Review worker decisions before /ci resume." => [
+        "请先核对各设备的审批状态，再用 /ci resume 继续。",
+        "請先確認各裝置的審核狀態，再用 /ci resume 繼續。",
+        "各ワーカーの承認状況を確認し、/ci resume で再開します。",
+        "작업 노드의 승인 상태를 확인한 후 /ci resume 으로 계속하세요.",
+        "Revisa las decisiones de los nodos antes de usar /ci resume."
+    ],
+    "One planning call. Review parallel questions and local synthesis with /plan. Workers use their configured models. No workspace reads." => [
+        "调用一次主 Agent 规划。用 /plan 查看并行分工和本机汇总。执行端使用各自配置的模型，不读取工作目录。",
+        "呼叫一次主 Agent 規劃。用 /plan 檢視並行分工和本機彙整。執行端使用各自設定的模型，不讀取工作目錄。",
+        "計画の呼び出しは1回です。/plan で並列の質問とローカルでの統合を確認します。各ワーカーは設定済みのモデルを使い、作業ディレクトリは読みません。",
+        "계획에 한 번 호출합니다. /plan 에서 병렬 질문과 로컬 종합을 검토하세요. 작업 노드는 설정된 모델을 사용하며 작업 디렉터리를 읽지 않습니다.",
+        "Una consulta para planificar. Revisa las preguntas paralelas y la síntesis local con /plan. Cada nodo usa su modelo configurado. Sin acceso al proyecto."
+    ],
+    "Split a goal between analysts and synthesize their answers" => [
+        "分配分析任务并汇总各方回答",
+        "分配分析任務並彙整各方回答",
+        "複数のエージェントに分析を分担し回答を統合",
+        "분석 작업을 나누고 답변 종합",
+        "Repartir el análisis y sintetizar las respuestas"
+    ],
+    "Team conclusion" => [
+        "团队结论",
+        "團隊結論",
+        "チームの結論",
+        "팀 결론",
+        "Conclusión del equipo"
+    ],
+    "Dashboard" => [
+        "总览",
+        "總覽",
+        "ダッシュボード",
+        "대시보드",
+        "Panel"
+    ],
+    "Devices" => [
+        "设备",
+        "裝置",
+        "デバイス",
+        "기기",
+        "Dispositivos"
+    ],
+    "Approvals" => [
+        "审批",
+        "審核",
+        "承認",
+        "승인",
+        "Aprobaciones"
+    ],
+    "System" => [
+        "系统",
+        "系統",
+        "システム",
+        "시스템",
+        "Sistema"
+    ],
+    "Login service" => [
+        "登录服务",
+        "登入服務",
+        "ログインサービス",
+        "로그인 서비스",
+        "Servicio al iniciar sesión"
+    ],
+    "Devices, tasks and approvals" => [
+        "设备、任务与审批",
+        "裝置、工作與審核",
+        "デバイス、タスク、承認",
+        "기기, 작업 및 승인",
+        "Dispositivos, tareas y aprobaciones"
+    ],
+    "←→ Tabs   ↑↓ Select   Enter Open   R Refresh   Esc Back" => [
+        "←→ 分页   ↑↓ 选择   Enter 打开   R 刷新   Esc 返回",
+        "←→ 分頁   ↑↓ 選擇   Enter 開啟   R 重新整理   Esc 返回",
+        "←→ タブ   ↑↓ 選択   Enter 開く   R 更新   Esc 戻る",
+        "←→ 탭   ↑↓ 선택   Enter 열기   R 새로 고침   Esc 뒤로",
+        "←→ Pestañas   ↑↓ Elegir   Enter Abrir   R Actualizar   Esc Volver"
+    ],
+    "←→ Tabs   ↑↓ Select   Enter   Esc" => [
+        "←→ 分页   ↑↓ 选择   Enter   Esc",
+        "←→ 分頁   ↑↓ 選擇   Enter   Esc",
+        "←→ タブ   ↑↓ 選択   Enter   Esc",
+        "←→ 탭   ↑↓ 선택   Enter   Esc",
+        "←→ Panel   ↑↓ Elegir   Enter   Esc"
+    ],
+    "No pending approvals." => [
+        "没有待审批的请求。",
+        "沒有待審核的請求。",
+        "保留中の承認はありません。",
+        "대기 중인 승인 요청이 없습니다.",
+        "No hay aprobaciones pendientes."
+    ],
+    "Refresh failed. Showing the last observation." => [
+        "刷新失败，显示上次状态。",
+        "重新整理失敗，顯示上次狀態。",
+        "更新失敗。前回の状態を表示しています。",
+        "새로 고침 실패. 마지막 상태를 표시합니다.",
+        "Falló la actualización. Se muestra la última lectura."
+    ],
+    "Open the default worker at login. Existing custom workers stay under manual control." => [
+        "登录时启动默认工作端。自定义工作端仍由你管理。",
+        "登入時啟動預設工作端。自訂工作端仍由你管理。",
+        "ログイン時に標準ワーカーを起動します。既存のカスタムワーカーは手動管理のままです。",
+        "로그인 시 기본 워커를 시작합니다. 사용자 지정 워커는 수동으로 관리합니다.",
+        "Inicia el trabajador predeterminado al acceder. Los personalizados siguen bajo control manual."
+    ],
+    "Project workspace" => [
+        "项目工作区",
+        "專案工作區",
+        "プロジェクト作業領域",
+        "프로젝트 작업 공간",
+        "Espacio del proyecto"
+    ],
+    "Remember this project" => [
+        "记住此项目",
+        "記住此專案",
+        "プロジェクトを記憶",
+        "이 프로젝트 기억",
+        "Recordar este proyecto"
+    ],
+    "Project CI" => [
+        "项目 CI",
+        "專案 CI",
+        "プロジェクト CI",
+        "프로젝트 CI",
+        "CI del proyecto"
+    ],
+    "Review project CI" => [
+        "审阅项目 CI",
+        "審核專案 CI",
+        "プロジェクト CI を確認",
+        "프로젝트 CI 검토",
+        "Revisar CI del proyecto"
+    ],
+    "Reading the pinned CI request…" => [
+        "正在读取已固定的 CI 请求…",
+        "正在讀取已固定的 CI 請求…",
+        "固定した CI 依頼を読み込み中…",
+        "고정된 CI 요청 읽는 중…",
+        "Leyendo la solicitud de CI fijada…"
+    ],
+    "Share the listed files, approve local tests and request one run?" => [
+        "共享所列文件、批准本机测试并请求一次运行？",
+        "分享所列檔案、核准本機測試並請求執行一次？",
+        "表示したファイルを共有し、ローカルテストを許可して 1 回実行しますか？",
+        "표시된 파일을 공유하고 로컬 테스트를 승인한 뒤 한 번 실행할까요?",
+        "¿Compartir los archivos, aprobar pruebas locales y solicitar una ejecución?"
+    ],
+    "Continue this saved CI request with its original files?" => [
+        "使用原始文件继续这份已保存的 CI 请求？",
+        "使用原始檔案繼續這項已儲存的 CI 請求？",
+        "保存された CI 依頼を元のファイルで続行しますか？",
+        "원본 파일로 저장된 CI 요청을 계속할까요?",
+        "¿Continuar esta solicitud de CI con los archivos originales?"
+    ],
+    "Allow these CI tests on this device?" => [
+        "允许在这台设备上运行这些 CI 测试？",
+        "允許在這部裝置上執行這些 CI 測試？",
+        "このデバイスでこの CI テストを許可しますか？",
+        "이 기기에서 이 CI 테스트를 허용할까요?",
+        "¿Permitir estas pruebas de CI en este dispositivo?"
+    ],
+    "Decline this CI request?" => [
+        "拒绝这份 CI 请求？",
+        "拒絕這項 CI 請求？",
+        "この CI 依頼を拒否しますか？",
+        "이 CI 요청을 거절할까요?",
+        "¿Rechazar esta solicitud de CI?"
+    ],
+    "CI status and verified results" => [
+        "CI 状态和已核验结果",
+        "CI 狀態與已驗證結果",
+        "CI 状態と検証済み結果",
+        "CI 상태 및 검증된 결과",
+        "Estado y resultados verificados de CI"
+    ],
+    "Incoming CI requests" => [
+        "收到的 CI 请求",
+        "收到的 CI 請求",
+        "受信した CI 依頼",
+        "수신한 CI 요청",
+        "Solicitudes de CI recibidas"
+    ],
+    "Targets" => [
+        "目标设备",
+        "目標裝置",
+        "対象デバイス",
+        "대상 기기",
+        "Destinos"
+    ],
+    "Use sundancer init in this directory to set up CI." => [
+        "在该目录运行 sundancer init 配置 CI。",
+        "在此目錄執行 sundancer init 設定 CI。",
+        "このディレクトリで sundancer init を実行して CI を設定してください。",
+        "이 디렉터리에서 sundancer init 을 실행해 CI를 설정하세요.",
+        "Ejecuta sundancer init en este directorio para configurar CI."
+    ],
+    "Controller recovery" => [
+        "控制器恢复",
+        "控制器復原",
+        "コントローラーの復旧",
+        "컨트롤러 복구",
+        "Recuperación del controlador"
+    ],
+    "Desktop notifications" => [
+        "桌面通知",
+        "桌面通知",
+        "デスクトップ通知",
+        "데스크톱 알림",
+        "Notificaciones de escritorio"
+    ],
+    "Check for updates" => [
+        "检查更新",
+        "檢查更新",
+        "更新を確認",
+        "업데이트 확인",
+        "Buscar actualizaciones"
+    ],
+    "Enabled" => [
+        "已开启",
+        "已啟用",
+        "有効",
+        "사용",
+        "Activado"
+    ],
+    "Disabled" => [
+        "已关闭",
+        "已停用",
+        "無効",
+        "사용 안 함",
+        "Desactivado"
+    ],
+    "Reading settings…" => [
+        "正在读取设置…",
+        "正在讀取設定…",
+        "設定を読み込み中…",
+        "설정 읽는 중…",
+        "Leyendo ajustes…"
+    ],
+    "Checking GitHub releases…" => [
+        "正在检查 GitHub 发布版本…",
+        "正在檢查 GitHub 發行版本…",
+        "GitHub リリースを確認中…",
+        "GitHub 릴리스 확인 중…",
+        "Consultando versiones de GitHub…"
+    ],
+    "Resume interrupted script controllers. Paused runs and model calls need your review." => [
+        "自动恢复意外中断的脚本控制器。暂停的任务和模型调用需要你确认。",
+        "自動復原意外中斷的指令碼控制器。暫停的工作和模型呼叫需經確認。",
+        "中断されたスクリプトの制御を復旧します。一時停止中の実行とモデル呼び出しは確認が必要です。",
+        "중단된 스크립트 컨트롤러를 복구합니다. 일시 정지된 실행과 모델 호출은 확인이 필요합니다.",
+        "Recupera los controladores de scripts interrumpidos. Revisa las pausas y las llamadas al modelo."
+    ],
+    "Only generic approval and result notices appear on your desktop." => [
+        "桌面仅显示通用审批和结果提醒。",
+        "桌面僅顯示一般審核與結果通知。",
+        "デスクトップには承認や結果の通知のみ表示します。",
+        "데스크톱에는 일반 승인 및 결과 알림만 표시합니다.",
+        "El escritorio solo mostrará avisos generales de aprobación y resultados."
+    ],
+    "Notification delivery failed. Check desktop permissions." => [
+        "通知发送失败，请检查桌面权限。",
+        "通知傳送失敗，請檢查桌面權限。",
+        "通知を送信できません。権限を確認してください。",
+        "알림을 전송할 수 없습니다. 권한을 확인하세요.",
+        "No se pudo enviar el aviso. Revisa los permisos."
+    ],
+    "Background check failed. See /recovery and /notifications." => [
+        "后台检查失败，请查看 /recovery 和 /notifications。",
+        "背景檢查失敗，請查看 /recovery 和 /notifications。",
+        "バックグラウンド確認失敗。/recovery と /notifications を参照。",
+        "백그라운드 확인 실패. /recovery 및 /notifications 를 확인하세요.",
+        "Error de comprobación en segundo plano. Consulta /recovery y /notifications."
+    ],
+    "Finish active tasks and stop services before upgrading." => [
+        "升级前请先完成任务并停止服务。",
+        "升級前請先完成工作並停止服務。",
+        "更新前にタスクを完了してサービスを停止してください。",
+        "업그레이드 전 작업을 완료하고 서비스를 중지하세요.",
+        "Termina las tareas y detén los servicios antes de actualizar."
+    ],
+    "Local storage and retention" => [
+        "本地存储与保留策略",
+        "本機儲存與保留原則",
+        "ローカルストレージと保持期間",
+        "로컬 저장소와 보존 기간",
+        "Almacenamiento local y retención"
+    ],
+    "Automatic retention off" => [
+        "自动清理已关闭",
+        "自動清理已停用",
+        "自動削除はオフ",
+        "자동 정리 꺼짐",
+        "Limpieza automática desactivada"
+    ],
+    "Mission   ·   Work copies   ·   Indexed outputs   ·   Eligible" => [
+        "项目   ·   工作副本   ·   已登记产物   ·   可清理",
+        "專案   ·   工作副本   ·   已登記產物   ·   可清理",
+        "ミッション   ·   作業コピー   ·   登録済み出力   ·   削除可",
+        "미션   ·   작업 사본   ·   등록된 출력   ·   삭제 가능",
+        "Misión   ·   Copias   ·   Salidas registradas   ·   Se puede borrar"
+    ],
+    "Preview only. Outputs, snapshots, receipts and grant records stay in place." => [
+        "仅预览。保留产物、快照、回执和授权记录。",
+        "僅預覽。保留產物、快照、收據和授權記錄。",
+        "プレビューのみ。出力、スナップショット、受領記録、許可履歴を保持します。",
+        "미리보기입니다. 출력, 스냅샷, 영수증 및 권한 기록은 유지됩니다.",
+        "Solo vista previa. Se conservan salidas, instantáneas, recibos y permisos."
+    ],
     "This grant requires file inputs. Use /pipeline start FILE." => [
         "此授权需要输入文件。请使用 /pipeline start FILE。",
         "此授權需要輸入檔案。請使用 /pipeline start FILE。",
@@ -927,13 +1467,6 @@ text_catalog! {
         "設計ではローカル CLI のみ利用できます",
         "설계에는 로컬 CLI만 사용할 수 있습니다",
         "El diseño solo admite CLI locales"
-    ],
-    "Choose one master. Use /agents allow for parallel analysts." => [
-        "请选择一个主 Agent。用 /agents allow 授权并行分析。",
-        "請選擇一個主 Agent。用 /agents allow 授權並行分析。",
-        "メインエージェントを 1 つ選んでください。並列分析は /agents allow で許可します。",
-        "주 에이전트를 하나 선택하세요. 병렬 분석은 /agents allow로 허가하세요.",
-        "Elige un agente principal. Usa /agents allow para el análisis en paralelo."
     ],
     "no available local master, check /setup and /usage" => [
         "本机没有可用的主 Agent，请查看 /setup 和 /usage",

@@ -5,9 +5,12 @@ Tab 顯示或隱藏控制面板   ·   Shift+Tab 切換訊息模式
 /theme   ↑↓ 預覽   Enter 本次使用   S 儲存   Esc 返回   ·   /theme reset
 
 先用對話明確目標。切到計劃模式後再請求方案。
+/new   新對話   ·   sundancer resume --last
 /chat MISSION   跨裝置對話   ·   /chats 切換   ·   /chat off 返回執行
+/team @codex @claude GOAL   平行分析並在本機彙整。用 /plan 審閱。
 /plan [ID]   審閱提案   ·   /dismiss [ID] 拒絕
 /model   ↑↓ 選擇 Agent   Enter 沿用目前模型   → 展開模型   ← 返回
+/effort [codex|claude [LEVEL|default]]   主對話思考強度
 /model AGENT ID   儲存預設模型。輸入 @ 僅為本條訊息選擇。
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all 包含本機與已配對裝置。分享前請核對清單。
@@ -39,6 +42,13 @@ C 複製私密邀請   ·   M 手動   ·   V 顯示   ·   /join 貼上
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 詳情   T 準備任務   L 任務   ·   /grants here   ·   /revoke ID
 
+F2   /dashboard [devices|activity|approvals|system]   裝置、任務、審核與設定
+/project [remember|on @local @arch|config]   記住專案和目標裝置
+/ci [@device…|status|resume|renew]   ·   /ci pending
+/ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   審閱 CI 請求、原始碼與權限
+/storage [30d]   預覽可清理的已完成任務快取，不刪除檔案
+/recovery [on|off]   ·   /notifications [on|off]
+/service   登入服務狀態   ·   /update [check]   離線升級說明或手動檢查新版
 /diagnostics   本機儲存佔用與待恢復任務統計
 /tracking   查看後台狀態查詢   ·   /tracking off 停止跟蹤，任務繼續執行
 /alerts   結果與待審批事項   ·   /activity [MISSION] 最近工作

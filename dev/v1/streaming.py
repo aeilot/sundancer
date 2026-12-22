@@ -26,6 +26,12 @@ def provider(agent, root):
     def event(action, **kwargs):
         emit(dict(type="stream_event", event=dict(type="content_block_" + action, index=1, **kwargs)))
 
+    if agent == "claude":
+        assert sys.argv[sys.argv.index("--effort") + 1] == "high"
+    else:
+        assert 'model_reasoning_effort="high"' in sys.argv
+        assert 'model_reasoning_summary="auto"' in sys.argv
+        assert 'show_raw_agent_reasoning=false' in sys.argv
     prompt = sys.stdin.read()
     record = json.loads(prompt.split("Record (JSON): ")[1].split("\nCurrent user request")[0])
     name, = [d["name"] for d in record["devices"] if d["online"]]
@@ -34,6 +40,7 @@ def provider(agent, root):
         assert "--include-partial-messages" in sys.argv
         event("start", content_block=dict(type="thinking"))
         event("delta", delta=dict(type="thinking_delta", thinking="private-event"))
+        wait_for("summary")
         event("stop")
         event("start", content_block=dict(type="tool_use", name="StructuredOutput"))
         event("delta", delta=dict(type="input_json_delta", partial_json='{"answer":"Live answer.'))
@@ -52,6 +59,11 @@ def provider(agent, root):
             msg = json.loads(line)
             if msg.get("item", {}).get("type") == "reasoning":
                 msg["item"]["text"] = '{"answer":"private-event"}'
+                emit(msg)
+                wait_for("summary")
+                emit(dict(method="item/reasoning/summaryTextDelta", params=dict(delta="Checking ")))
+                emit(dict(type="response.reasoning_summary_text.delta", delta="the device."))
+                continue
             if msg.get("item", {}).get("type") == "agent_message":
                 wait_for("next")
                 msg["item"]["text"] = json.dumps(decision)
@@ -70,14 +82,22 @@ def test(root, agent):
                SUNDANCER_CLAUDE_BIN=str(root / "none"))
     env["SUNDANCER_" + agent.upper() + "_BIN"] = str(runner)
     with serve(env), Terminal(env, command=[NATIVE]) as ui:
+        ui.send(f"/effort {agent} high\r")
+        ui.expect("Reasoning effort")
         ui.send("/chat demo\r")
         ui.expect("Ask your master agent")
         ui.send("\x1b[Z")
         ui.expect("Describe or refine your plan")
         ui.send("Run my script on this machine\r")
         ui.expect("Ask the master agent?")
+        ui.expect("high")
         ui.send("y")
-        ui.expect("Live answer." if agent == "claude" else "Receiving response")
+        ui.expect("Thinking")
+        assert "private-event" not in ui.screen()
+        (root / "summary").touch()
+        ui.expect("Live answer." if agent == "claude" else "Checking the device.")
+        if agent == "codex":
+            ui.expect("Reasoning summary")
         ui.expect("1s")
         assert "private-event" not in ui.screen() and "Final text." not in ui.screen()
         ui.send("my draft")
@@ -99,7 +119,8 @@ def test(root, agent):
         assert json.loads(native(env, "pipeline", "list")) == []
         turn, = json.loads(native(env, "chat", "history", "demo"))["turns"]
         assert turn["answer"] == "Live answer. Final text." and turn["state"] == "answered"
-        assert "private-event" not in json.dumps(turn)
+        assert "private-event" not in json.dumps(turn) and "Checking the device." not in json.dumps(turn)
+        assert turn["effort"] == "high"
     print(f"{agent} preview, elapsed time, typed draft and permission handoff passed.")
 
 

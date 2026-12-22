@@ -15,13 +15,14 @@ pub(super) struct Consent {
     mission: String,
     agent: String,
     model: Option<String>,
+    effort: Option<sundancer_runtime::pilot::Effort>,
     workspace: Option<String>,
     mode: Mode,
     roster: Vec<(String, String)>,
 }
 
 pub(super) struct Ask {
-    mission: String,
+    pub(super) mission: String,
     agent: String,
     question: String,
     options: Options,
@@ -34,6 +35,7 @@ impl Ask {
             mission: self.mission.clone(),
             agent: self.agent.clone(),
             model: self.options.model.clone(),
+            effort: self.options.effort,
             workspace: self.options.workspace.as_ref().map(|w| w.mission()),
             mode: self.options.mode,
             roster: self.roster.clone(),
@@ -162,22 +164,83 @@ pub(super) async fn review(
     ))
 }
 
+#[derive(clap::Args)]
+pub struct Resume {
+    /// Select an existing conversation on this controller by its exact name.
+    #[arg(value_name = "NAME")]
+    name: Option<String>,
+    /// Resume the last conversation in this working directory.
+    #[arg(long, conflicts_with = "name")]
+    last: bool,
+}
+
+pub(super) fn fresh_mission() -> String {
+    format!("chat-{}", uuid::Uuid::new_v4().simple())
+}
+
 impl Live {
+    pub(super) fn resume_chat(&mut self, resume: Resume) -> Result<()> {
+        let mission = if resume.last {
+            self.workspace
+                .last_chat()?
+                .context("No conversation in this workspace. Use sundancer resume to choose one.")?
+        } else if let Some(name) = resume.name {
+            name
+        } else {
+            return self.threads();
+        };
+        ensure!(
+            Conversation::open(self.dev.home(), &mission)?.has_turns()?,
+            "No saved conversation by that name. Use sundancer resume to choose one."
+        );
+        self.open_thread(&format!("@mission-{mission}"))?;
+        self.refresh()
+    }
+
+    // Leave the run and transcript views without changing any controller,
+    // pending review, or workspace permission. Empty chats stay out of history.
+    pub(super) fn new_chat(&mut self) -> Result<()> {
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first")
+        );
+        self.fresh_mission = fresh_mission();
+        self.current = None;
+        self.thread = None;
+        self.clear_chat_view();
+        self.note(ui_text!("New conversation"));
+        self.refresh()
+    }
+
+    fn clear_chat_view(&mut self) {
+        self.chat = None;
+        self.compose = Compose::Chat;
+        self.consent = None;
+        self.access_hint = None;
+        self.editor.retry = None;
+        self.expanded = false;
+    }
+
     pub(super) fn threads(&mut self) -> Result<()> {
         let threads = Conversation::list(self.dev.home())?;
         if threads.is_empty() {
             self.page(
-                ui_text!("Mission chats"),
+                &format!("Sundancer   ·   {}", ui_text!("Mission chats")),
                 vec![ui_text!("Start a conversation with /chat MISSION.").into()],
             );
             return Ok(());
         }
-        let mut menu = super::picker::Picker::new(ui_text!("Mission chats   /   newest first"));
+        let last = self.workspace.last_chat()?;
+        let title = ui_text!("Mission chats   /   newest first");
+        let mut menu = super::picker::Picker::new(format!("Sundancer   ·   {title}"));
+        let now = now_ms();
         for t in threads {
             let tag = if t.pending > 0 {
                 ui_format!("{} to review", t.pending)
             } else if self.thread.as_ref() == Some(&t.mission) {
                 ui_text!("current").into()
+            } else if last.as_ref() == Some(&t.mission) {
+                "--last".into()
             } else {
                 String::new()
             };
@@ -186,9 +249,16 @@ impl Live {
             } else {
                 ui_format!("{} turns", t.turns)
             };
+            let seconds = now.saturating_sub(t.last_ms).max(0) / 1000;
+            let age = match seconds {
+                0..60 => ui_format!("{seconds}s", seconds = seconds,),
+                60..3600 => ui_format!("{}m", seconds / 60),
+                3600..86400 => ui_format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+                _ => ui_format!("{}d", seconds / 86400),
+            };
             menu.add(
                 &t.mission,
-                turns,
+                format!("{turns}   ·   {}", ui_format!("{} ago", age)),
                 tag,
                 super::picker::Action::Chat(t.mission.clone()),
             );
@@ -202,37 +272,31 @@ impl Live {
             self.task.is_none(),
             ui_text!("finish the current request first")
         );
-        let mission = if args.is_empty() {
-            self.snapshot
-                .spec
-                .as_ref()
-                .map_or("lab", |s| s.mission.as_str())
-        } else {
-            args
-        };
-        if mission == "off" {
+        if args.is_empty() {
+            return self.threads();
+        }
+        if args == "off" {
             self.current = sundancer_runtime::matrix::Runs::open(self.dev.home())?
                 .focus()?
                 .0;
-            Conversation::select(self.dev.home(), None)?;
             self.thread = None;
+            self.fresh_mission = fresh_mission();
             self.note(ui_text!(
                 "Mission chat closed. Use /chat MISSION to return."
             ));
         } else {
-            let mission = mission.trim_start_matches("@mission-").to_owned();
-            Conversation::open(self.dev.home(), &mission)?;
-            Conversation::select(self.dev.home(), Some(&mission))?;
+            let mission = args.trim_start_matches("@mission-").to_owned();
+            let db = Conversation::open(self.dev.home(), &mission)?;
+            if db.has_turns()? {
+                self.workspace.remember_chat(&mission)?;
+            }
             self.current = None;
             self.thread = Some(mission);
             self.note(ui_text!(
                 "Ask a question or describe work. You review each plan before it runs."
             ));
         }
-        self.chat = None;
-        self.compose = Compose::Chat;
-        self.consent = None;
-        self.expanded = false;
+        self.clear_chat_view();
         Ok(())
     }
 
@@ -241,7 +305,10 @@ impl Live {
             self.task.is_none(),
             ui_text!("finish the current request first")
         );
-        let mut missions = input
+        // Add boundaries only to the parser's copy. The original prompt is
+        // preserved in the conversation and sent to the selected planner.
+        let parsed = chat::separate_selectors(&input);
+        let mut missions = parsed
             .split_whitespace()
             .filter_map(|word| word.strip_prefix("@mission-"));
         let mission = missions
@@ -249,22 +316,29 @@ impl Live {
             .map(str::to_owned)
             .or_else(|| self.thread.clone())
             .or_else(|| self.snapshot.spec.as_ref().map(|s| s.mission.clone()))
-            .unwrap_or_else(|| self.workspace.mission());
+            .unwrap_or_else(|| self.fresh_mission.clone());
         ensure!(
             missions.next().is_none() && sundancer_runtime::valid_id(&mission),
             ui_text!("select one valid mission")
         );
-        let (names, _) = self.agents(&input)?;
+        let (names, _) = self.agents(&parsed)?;
         ensure!(
             !names.iter().any(|n| n.contains('@')),
             ui_text!("design uses local CLIs only")
         );
         ensure!(
-            names.len() <= 1 || !input.split_whitespace().any(super::local_selector),
-            ui_text!("Choose one master. Use /agents allow for parallel analysts.")
+            mode == Mode::Team
+                || names.len() <= 1
+                || !parsed.split_whitespace().any(super::local_selector),
+            ui_text!("Choose one master or use /team to assign parallel questions.")
         );
         let selected = chat::selected(&self.fleet, &input)?;
         let agent = match names.as_slice() {
+            [first, ..]
+                if mode == Mode::Team && parsed.split_whitespace().any(super::local_selector) =>
+            {
+                first.clone()
+            }
             [name] => name.clone(),
             _ => {
                 let path = env::var_os("PATH").unwrap_or_default();
@@ -287,18 +361,20 @@ impl Live {
         };
         let adapter = Adapter::selected(self.dev.home(), &agent)?;
         let agent = adapter.name.clone();
+        let effort = crate::models::effort(self.dev.home(), &agent, None)?;
         if self.thread.as_ref() != Some(&mission) {
             self.open_thread(&format!("@mission-{mission}"))?;
         }
-        self.compose = if mode == Mode::Chat {
+        self.compose = if matches!(mode, Mode::Chat | Mode::Team) {
             Compose::Chat
         } else {
             Compose::Plan
         };
-        let workspace =
-            (self.workspace.trust() != Trust::Restricted).then(|| self.workspace.clone());
+        let workspace = (mode != Mode::Team && self.workspace.trust() != Trust::Restricted)
+            .then(|| self.workspace.clone());
         let options = Options {
             mode,
+            effort,
             allow_agents: true,
             model: adapter.model,
             workspace,
@@ -323,9 +399,19 @@ impl Live {
             .unwrap_or(ui_text!("CLI default"));
         let mut lines=vec![
             input, String::new(),
-            format!("{}   ·   {mission}   ·   {agent} / {model}",self.compose.label()),
+            format!("{}   ·   {mission}   ·   {agent} / {model}",if mode == Mode::Team {"/team"} else {self.compose.label()}),
             ui_text!("Send recent mission Q&A, device aliases, hardware, grant options and result summaries. May use paid quota.").into(),
         ];
+        if !sundancer_runtime::pilot::Effort::levels(&agent).is_empty() {
+            let level = effort.map_or(ui_text!("CLI default"), |e| e.as_str());
+            lines.insert(
+                3,
+                format!(
+                    "{}   ·   {level}   ·   /effort {agent}",
+                    ui_text!("Reasoning effort")
+                ),
+            );
+        }
         if !ask.options.selected.is_empty() {
             let list = ask
                 .options
@@ -336,7 +422,9 @@ impl Live {
                 .join("  ");
             lines.push(ui_format!("Selected   {list}", list = list,));
         }
-        if let Some(w) = &ask.options.workspace {
+        if mode == Mode::Team {
+            lines.push(ui_text!("One planning call. Review parallel questions and local synthesis with /plan. Workers use their configured models. No workspace reads.").into());
+        } else if let Some(w) = &ask.options.workspace {
             lines.push(ui_format!("Read only   ·   {}", w.path().display()));
             lines.push(ui_text!("Up to 3 calls per message. The model can request directory listings and file text. No writes or shell.").into());
         } else {

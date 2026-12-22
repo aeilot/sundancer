@@ -1,5 +1,84 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 format_catalog! {
+    "{}d" => ["{}天", "{}天", "{}日", "{}일", "{}d"],
+    "{} ago" => ["{}前", "{}前", "{}前", "{} 전", "hace {}"],
+    "{} / {} approved" => [
+        "已批准 {} / {}",
+        "已核准 {} / {}",
+        "承認済み {} / {}",
+        "승인 {} / {}",
+        "{} / {} aprobados"
+    ],
+    "{} paired   ·   {} waiting" => [
+        "{} 台已配对   ·   {} 项待审批",
+        "已配對 {} 部   ·   待審核 {} 項",
+        "{} 台ペア済み   ·   {} 件待機",
+        "페어링 {}대   ·   대기 {}개",
+        "{} vinculados   ·   {} en espera"
+    ],
+    "{} runs   ·   timeout {}s   ·   grant {}s" => [
+        "{} 次运行   ·   超时 {} 秒   ·   授权 {} 秒",
+        "執行 {} 次   ·   逾時 {} 秒   ·   授權 {} 秒",
+        "{} 回   ·   制限 {} 秒   ·   許可 {} 秒",
+        "실행 {}회   ·   제한 {}초   ·   권한 {}초",
+        "{} ejecuciones   ·   límite {} s   ·   permiso {} s"
+    ],
+    "{} B new   ·   {} B reused" => [
+        "新增 {} B   ·   复用 {} B",
+        "新增 {} B   ·   重用 {} B",
+        "新規 {} B   ·   再利用 {} B",
+        "신규 {} B   ·   재사용 {} B",
+        "{} B nuevos   ·   {} B reutilizados"
+    ],
+    "{} tests passed" => [
+        "{} 项测试通过",
+        "{} 項測試通過",
+        "{} 件のテスト成功",
+        "테스트 {}개 통과",
+        "{} pruebas superadas"
+    ],
+    "Restored {} controllers   ·   /recovery" => [
+        "已恢复 {} 个控制器   ·   /recovery",
+        "已復原 {} 個控制器   ·   /recovery",
+        "コントローラーを {} 件復旧   ·   /recovery",
+        "컨트롤러 {}개 복구   ·   /recovery",
+        "{} controladores recuperados   ·   /recovery"
+    ],
+    "Workspace   {} allocated   ·   {} files" => [
+        "工作区   占用 {}   ·   {} 个文件",
+        "工作區   使用 {}   ·   {} 個檔案",
+        "作業領域   使用量 {}   ·   {} ファイル",
+        "작업 공간   {} 사용   ·   파일 {}개",
+        "Espacio de trabajo   {} en disco   ·   {} archivos"
+    ],
+    "Snapshots {}   ·   Attempts {}   ·   Results {}" => [
+        "快照 {}   ·   任务 {}   ·   结果 {}",
+        "快照 {}   ·   任務 {}   ·   結果 {}",
+        "スナップショット {}   ·   試行 {}   ·   結果 {}",
+        "스냅샷 {}   ·   시도 {}   ·   결과 {}",
+        "Instantáneas {}   ·   Intentos {}   ·   Resultados {}"
+    ],
+    "Eligible after {}d   {}   ·   {} files" => [
+        "满 {} 天可清理   {}   ·   {} 个文件",
+        "滿 {} 天可清理   {}   ·   {} 個檔案",
+        "{} 日経過、削除可   {}   ·   {} ファイル",
+        "{}일 이후 삭제 가능   {}   ·   파일 {}개",
+        "Tras {} días se pueden borrar   {}   ·   {} archivos"
+    ],
+    "Automatic retention   {}d" => [
+        "自动保留   {} 天",
+        "自動保留   {} 天",
+        "自動保持   {} 日",
+        "자동 보존   {}일",
+        "Retención automática   {} días"
+    ],
+    "Removed {} from {} files" => [
+        "已清理 {}，共 {} 个文件",
+        "已清理 {}，共 {} 個檔案",
+        "{} を削除、{} ファイル",
+        "{} 삭제, 파일 {}개",
+        "Se borraron {} en {} archivos"
+    ],
     "Export   {}  →  {}" => [
         "允许导出   {}  →  {}",
         "允許匯出   {}  →  {}",

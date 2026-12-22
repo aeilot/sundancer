@@ -140,7 +140,7 @@ impl Prepared {
         let mut db = Pipelines::open(dev.home())?;
         let _guard = db.launch_guard(&self.0.id)?;
         let p = db.create(dev, self.0)?;
-        launch(dev, &db, &p)
+        launch(dev, &db, &p, true)
     }
 }
 
@@ -165,10 +165,15 @@ pub(crate) fn resume(dev: &Device, id: &str, allow_agents: bool, cancel: bool) -
             p = db.resume_inputs(id)?;
         }
     }
-    launch(dev, &db, &p)
+    launch(dev, &db, &p, true)
 }
 
-fn launch(dev: &Device, db: &Pipelines, p: &pipeline::Pipeline) -> Result<Value> {
+pub(crate) fn launch(
+    dev: &Device,
+    db: &Pipelines,
+    p: &pipeline::Pipeline,
+    track: bool,
+) -> Result<Value> {
     let id = &p.spec.id;
     let store = Store::open(dev.home())?;
     let mut job = db.job(id)?;
@@ -184,6 +189,9 @@ fn launch(dev: &Device, db: &Pipelines, p: &pipeline::Pipeline) -> Result<Value>
             vec!["pipeline".into(), "drive".into(), id.into()],
         )?;
         db.set_job(id, &launched.id)?;
+        if track && !db.cancelling(id)? {
+            crate::recovery::track_pipeline(dev, p, &launched.id);
+        }
         job = Some(launched.id);
     }
     Ok(json!({"id":id,"state":p.state,"job":job,"cancel_requested":db.cancelling(id)?}))

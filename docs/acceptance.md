@@ -2,6 +2,46 @@
 
 Use a disposable home per device and a new output directory per test. Keep production identities, model accounts and project files out of the lab. These instructions separate verified local behavior from field work. See the [release strategy](roadmap.md), [measurement method](benchmarks.md) and [earlier releases](v1.md).
 
+## 1.7.0 local acceptance
+
+The December 22, 2026 development run used disposable identities, test directories and provider fixtures. It used the same local build for the CLI and worker except during explicit upgrade checks. Native tests executed real programs. No test sent an inference request to a paid provider.
+
+| Area | Observed result |
+| --- | --- |
+| Project workspaces | Two checkouts with the same name retained different chats. Renaming a peer preserved its pinned identity. A change between preview and confirmation started no work. Continuing a reviewed request used the approved revision after the working tree changed. |
+| Incremental CI | A second capture and worker review reused every verified object with zero new payload bytes. A same-size edit with the original modification time transferred one changed object. |
+| Dashboard | Altering a collected `ci.json` produced a failing CLI exit and a failed project row. The detail showed an invalid worker output. Restoring the original bytes returned both workers to verified status without another attempt. The two-terminal test passed five consecutive runs. |
+| Recovery | Two simultaneous passes started one replacement controller. The [interruption drill](../dev/v1/continuity.py) counted six original worker executions and six charges. Paused work and a substituted output directory resisted automatic resume. Disabling recovery removed the tracking receipts. |
+| Team planning | Insufficient grants prevented a provider call. The [team drill](../dev/v1/team.py) synchronized two concurrent analysts and checked local synthesis. Interrupting the controller during analysis required explicit resume and reused both existing answers. |
+| Storage | [Cleanup and worker restart](../crates/cli/tests/storage.rs) preserved the original result and spent use on replay. [Retention tests](../crates/runtime/src/storage/tests.rs) covered clocks, recent files, links, active transfers, unknown outcomes and inconsistent ledgers. |
+| Services | A disposable Linux guest kept a busy 1.6.0 worker alive, upgraded it when idle and recovered the same output with no remaining uses on the original script grant. The service stopped its own idle worker and preserved a pre-existing one. |
+| Notifications | A temporary Linux helper received a generic message once across restarts. A missing helper recorded failure. Tests used stand-in service managers and checked the launchd definition with `plutil`. No login item or desktop preference was changed on the host. |
+
+### Release candidate with Pilot 1.5.1
+
+After the session changes, the macOS ARM64 build linked the published Pilot 1.5.1 crate. It passed 265 regular Rust tests, all 22 command and terminal groups below, formatting, Clippy with warnings denied and Rust documentation checks. The [session lab](../dev/v1/sessions.py) used two terminals, independent controller homes and two same-named directories. It verified fresh prompts, explicit resume, private history and a fresh send review after a change in reasoning effort. The [streaming lab](../dev/v1/streaming.py) used recorded event shapes to check public summaries, hidden thinking blocks, provisional answers and the final recorded response. These fixtures test the adapters without asserting what a live account will return.
+
+### Build and package evidence
+
+The table records the earlier 1.7 development build, before the change to fresh sessions and the Pilot 1.5.1 update. The tagged workflow repeats package and upgrade checks on the release commit.
+
+| Local environment | Result |
+| --- | --- |
+| macOS ARM64 | All 264 regular Rust tests passed. All 16 opt-in scheduling tests passed in a separate optimized run. Formatting, Clippy with warnings denied, Rust API docs and Markdown checks passed. |
+| Mac command and terminal labs | All 21 groups in the build procedure passed. The installed local archive also passed the two-worker MCP demo, project UI, team, continuity, project CI and terminal labs. |
+| Linux ARM64 guest | The release build passed 104 runtime tests, 71 CLI tests and the storage restart integration test. Ten end-to-end groups covered project UI, teams, continuity, restart, tracking, chat, pipelines, discussion, language and shell output. |
+| Linux x86-64 guest | The x86-64 executable from the archive passed the isolated QEMU smoke test described below. |
+| Upgrades | The Mac exercised published 1.4.0, 1.5.0 and 1.6.0 archives and the 1.6.0 npm launcher across global and project prefixes. Each preserved identity, grant state and results. The ARM64 guest also upgraded a 1.6.0 worker. |
+| Distribution | Three native archives passed checksum checks. The npm package, three Python wheels and both architectures of the Debian, RPM and Arch packages contained identical executable bytes to their matching archives. The Mac installed npm globally and per project and installed the wheel with uv, all under disposable prefixes. The Homebrew formula passed Ruby syntax validation. |
+
+`cargo package --workspace --locked --allow-dirty` succeeded with an isolated Cargo home and access to the public dependency index. In strict offline mode Cargo's temporary workspace registry reported a missing runtime checksum. An independent offline build verified the runtime archive against the CLI package's original lock file, checked 460 registry records and built the extracted CLI with `--locked`. Both routes produced byte-identical crate archives. The independently built CLI passed the two-worker demo and team tests.
+
+These local builds were used only for verification. The release workflow builds the distribution archives from the version tag.
+
+### Test boundaries
+
+The Mac and the Linux guests shared one physical machine. The ARM64 guest used a Debian image in BoxLite. The x86-64 smoke test used software emulation in QEMU with networking disabled and exercised a local service, project CI, storage cleanup, result recovery and shutdown. These results exclude physical Arch Linux, independent long-running hosts, actual sleep and network handoff, real GPU jobs, a graphical desktop's delivery policy and a real user login cycle. The [field procedure](roadmap.md#one-month-on-two-machines) covers the remaining device tests.
+
 ## 1.6 project and file transfer checks
 
 The [project drill](../dev/v1/project.py) used two loopback workers on one Mac with separate identities. The first run waited for worker approval. Replaying the confirmation preserved both task IDs and counters. The next run used one more attempt per worker. A changed source required a new review. A decline, a bad confirmation and an exhausted budget started no jobs. Editing a collected report failed status verification. Stopping a controller after admission and editing the working file still recovered the original task with one spent use.
@@ -61,7 +101,7 @@ export SUNDANCER_BIN="$PWD/target/debug/sundancer"
 export SUNDANCER_NATIVE_BIN="$SUNDANCER_BIN"
 python3 -B examples/agent.py "$SUNDANCER_BIN"
 python3 -B dev/m6/terminal.py
-for test in terminal pipeline chat discussion backends scripts workspace recovery daily language streaming restart output
+for test in terminal pipeline chat sessions team discussion backends scripts workspace recovery continuity test_daily daily project projects_ui language streaming restart output
 do
   python3 -B "dev/v1/$test.py" || exit 1
 done

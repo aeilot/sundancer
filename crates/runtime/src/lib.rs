@@ -30,6 +30,7 @@ pub mod refine;
 pub mod report;
 pub mod review;
 pub mod sharing;
+pub mod storage;
 pub mod workflow;
 
 use anyhow::{Context as _, Result, bail};
@@ -688,9 +689,21 @@ pub async fn serve(
     let mut exits = ctx.exits.subscribe();
     let mut waiting = false;
     let mut scans = JoinSet::new();
+    let mut retention = JoinSet::new();
+    let mut maintenance = tokio::time::interval(Duration::from_secs(3600));
+    maintenance.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             Some(_) = active.join_next(), if !active.is_empty() => {}
+            _ = maintenance.tick(), if retention.is_empty() => {
+                let home = ctx.dev.home().to_owned();
+                retention.spawn_blocking(move || storage::maintain(&home));
+            }
+            Some(result) = retention.join_next(), if !retention.is_empty() => {
+                if !matches!(result, Ok(Ok(()))) {
+                    eprintln!("Storage maintenance deferred. Check sundancer storage inspect.");
+                }
+            }
             Some(scanned) = scans.join_next(), if !scans.is_empty() => {
                 waiting = !matches!(scanned, Ok(false));
                 let interval = if waiting { ADMISSION_TICK } else { RECONCILE_INTERVAL };

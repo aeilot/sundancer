@@ -6,6 +6,14 @@ Runtime coordinates approved tasks and workflows across devices. [Beacon](../../
 
 The [conversation](src/conversation/mod.rs) stores a mission's private exchanges and resolves proposals against current grants. Only approval starts a [pipeline](src/pipeline/mod.rs). Its controller records each selected worker and attempt before sending a request. It can choose a different eligible device before dispatch and resumes an acknowledged task on the same device. [Activity](src/activity.rs) joins local pipeline and matrix history with authorized worker task lists. See the [two-device example](../../docs/pipelines.md).
 
+In team mode the [selector](src/conversation/team.rs) checks the lead's budget, chooses distinct funded analysts on the requested devices and binds their questions to a fixed graph. The terminal and CLI still require a launch decision. See [team plans](../../docs/pilot.md#review-a-team-plan).
+
+## Projects and storage
+
+[Project capture](src/project/capture.rs) hashes every selected file and reuses verified objects. The worker records transfer counters separately from the capture. A repeated digest never grants permission to run a new revision. See [project CI](../../docs/projects.md).
+
+[Retention](src/storage/mod.rs) joins finished attempts with supervisor outcomes before considering work copies, incoming caches or rotated logs. [Descriptor-based traversal](src/storage/tree.rs) checks cache entries before removal. Original results, snapshots, identities and authorization ledgers remain outside the deletion set. The [restart regression](../cli/tests/storage.rs) checks that replay after pruning never restores a spent use.
+
 ## Direct tasks
 
 [Harness](src/harness.rs) connects to a single local or remote worker. Its direct ID `direct-TASK-1` maps to one durable attempt for the authenticated caller and mission. The worker records a new attempt and charges its grant in the same transaction. The task runs under the same admission checks and pool limits as matrix work. A replay cannot change the grant or arguments. Direct submission to a replicated mission is refused.

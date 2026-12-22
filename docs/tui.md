@@ -4,6 +4,19 @@ Run `sundancer` in a terminal. The main pane keeps your question, the agent's an
 
 For the shortest route to running work, use the [quick start](quick-start.md). For routine projects see [two-machine CI and GPU retrieval](daily.md). Pairing, script execution and file checks work without a model account.
 
+## Dashboard
+
+In 1.7 press **F2** or enter `/dashboard`. Choose a tab with **1–4**, **←/→** or **Tab/Shift+Tab**. Navigate with **↑/↓**, **Page Up/Down** or **Home/End**. **Enter** opens the selected detail or review. **R** refreshes and **Esc** or **F2** closes. Selection follows the underlying ID through a refresh. If the row disappears, select another row before opening it.
+
+| Direct command | Contents |
+| --- | --- |
+| `/dashboard devices` | Current route observations, worker capacity and reported accelerators |
+| `/dashboard activity` | The current checkout's verified CI state, recent jobs, pipelines and matrix runs |
+| `/dashboard approvals` | Pending plans, script offers and CI decisions |
+| `/dashboard system` | Local status, storage, recovery, desktop delivery and upgrade guidance |
+
+A stale observation is marked when refresh fails. Decisions still go through their normal review. For the next action, see [interactive CI](projects.md#interactive-review), [team planning](pilot.md#review-a-team-plan) and [daily operations](operations.md).
+
 ## Complete a command
 
 Type `/` and highlight a command to see its arguments above the prompt. Press **Space** after the full name or **Tab** in the menu to start filling them in. The highlighted field follows the cursor. Brackets mark optional fields. Uppercase names are placeholders.
@@ -15,7 +28,7 @@ For example, type `/launch ` to see recent unexpired request IDs from `/sent` an
 | `/review `, `/decline `, `/approve `, `/reject ` | Incoming script requests or pending device IDs. Compare the full device ID in `/fleet` before approving. |
 | `/run `, `/task `, `/send `, `/grant ` | Saved workflows, observed grants, eligible devices and applicable options. Type `--` to narrow the list to flags. |
 | `/pipeline read `, `/results `, `/watch `, `/logs ` | Recent local records, stages or filenames for the selected pipeline, runs or jobs. |
-| `/model `, `/agents `, `/draft `, `/language `, `/theme ` | Supported agents, locally known model IDs, script languages, interface languages or theme names. |
+| `/model `, `/effort `, `/agents `, `/draft `, `/language `, `/theme ` | Supported agents, locally known model IDs, reasoning levels, script languages, interface languages or theme names. |
 
 **Esc** hides candidates without discarding the draft. Without an explicit selection, **Enter** submits the typed text. Pasting alone never submits. Suggestions use local metadata and the last device observations. They do not request permissions, scan a project, contact a model or query a worker. A stale suggestion can be refused when submitted. Paste invitations only into the masked `/join` field.
 
@@ -26,7 +39,22 @@ For example, type `/launch ` to see recent unexpired request IDs from `/sent` an
 Which of my devices can test this project? Explain what is missing first.
 ```
 
-Choose a mission with `/chat NAME`. Open `/chats` to revisit an existing thread, or `/chat off` to leave a named thread. Reopening history does not repeat a provider call. A master turn can send reviewed context to its provider and consume quota.
+Each launch of `sundancer` opens a fresh chat. Type a question directly for an automatically named thread. Use `/chat ci` for a stable mission name when working with existing grants. The same explicit name opens the same history anywhere in this controller's Sundancer home.
+
+| Goal | Shell | Inside Sundancer |
+| --- | --- | --- |
+| Start a separate conversation | `sundancer` | `/new` |
+| Choose a saved conversation | `sundancer resume` | `/chats` |
+| Continue in this directory | `sundancer resume --last` | Look for `--last` in `/chats` |
+| Open a named mission | `sundancer resume ci` requires an existing chat | `/chat ci` opens or creates it |
+
+An empty chat never replaces the last saved conversation. Changing directories with `/open PATH` starts fresh. [Saved projects](projects.md#remember-a-checkout), directory trust and permissions are independent. Reading history costs no model calls. A new chat clears remembered send decisions and leaves existing work, approvals and results on the original controller. Pairing a worker does not transfer the transcript or controller role.
+
+To return to a matrix, use `/runs` or `/watch ID`. `/chat off` leaves the chat and returns to the last selected matrix if available. The terminal command `/resume [ID]` resumes a matrix run. Use the shell command `sundancer resume` for conversations.
+
+Open [`/effort`](pilot.md#reasoning-effort-and-live-progress) to see the requested level for the local Codex or Claude Code master. The send review shows a level or the CLI default.
+
+A master turn can send reviewed context to its provider and consume quota.
 
 Use **Shift+Tab** to cycle through the modes available in the current context. The selected mode appears near the prompt.
 
@@ -37,7 +65,7 @@ Use **Shift+Tab** to cycle through the modes available in the current context. T
 | Analyze results | Ask about checked results for the selected run. |
 | Follow up | Include the previous question and answer summary with the new question. |
 
-**Y** sends a reviewed message once. Where offered, **A** remembers the send decision for this session under the same mission, provider, model, mode, workspace scope and roster. It cannot approve a grant or start a proposed program. Streaming text is provisional. Wait for the recorded answer. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
+**Y** sends a reviewed message once. Where offered, **A** remembers the send decision for this session under the same mission, provider, model, requested effort, mode, workspace scope and roster. It cannot approve a grant or start a proposed program. Streaming text is provisional. Wait for the recorded answer. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
 
 ## Choose a model and devices
 

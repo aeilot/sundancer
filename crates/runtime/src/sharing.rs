@@ -157,7 +157,8 @@ pub(crate) async fn pull_manifest(
     // streams and disk flushes per pull, then import only a complete manifest.
     let objects = manifest.objects()?;
     let count = objects.len();
-    let transferred = stream::iter(objects)
+    let bytes = objects.values().sum::<u64>();
+    let (transferred, downloaded_bytes) = stream::iter(objects)
         .map(|(digest, size)| async move {
             let item = Artifact {
                 artifact_id: digest.clone(),
@@ -165,15 +166,20 @@ pub(crate) async fn pull_manifest(
                 digest,
                 size,
             };
-            let cached = into.join(&item.name).try_exists()?;
-            let path = client::download(session, client::Source::Snapshot(id), &item, into).await?;
-            if !cached {
+            let (path, received) =
+                client::download_measured(session, client::Source::Snapshot(id), &item, into)
+                    .await?;
+            if let Some(n) = received {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
+                Ok::<_, anyhow::Error>((1usize, n))
+            } else {
+                Ok((0, 0))
             }
-            Ok::<_, anyhow::Error>(usize::from(!cached))
         })
         .buffer_unordered(4)
-        .try_fold(0usize, |n, m| async move { Ok(n + m) })
+        .try_fold((0usize, 0u64), |(n, bytes), (m, added)| async move {
+            Ok((n + m, bytes + added))
+        })
         .await?;
     let reused = count - transferred;
     let snapshot = strata.import(entries, label)?;
@@ -182,6 +188,7 @@ pub(crate) async fn pull_manifest(
         "local manifest does not match the source"
     );
     Ok(
-        json!({"snapshot":snapshot.id,"manifest":manifest.id,"downloaded_objects":transferred,"reused_objects":reused}),
+        json!({"snapshot":snapshot.id,"manifest":manifest.id,"downloaded_objects":transferred,"reused_objects":reused,
+        "downloaded_bytes":downloaded_bytes,"reused_bytes":bytes-downloaded_bytes}),
     )
 }

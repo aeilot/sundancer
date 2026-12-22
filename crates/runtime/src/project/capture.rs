@@ -1,12 +1,13 @@
-//! Build the exact object being reviewed. Stage from open descriptors so
-//! switching a directory to a symlink during the scan cannot redirect reads.
+//! Read only approved paths from open descriptors. Always hash the bytes,
+//! including files whose timestamps and sizes have not changed. Only new
+//! content needs a temporary copy. Import verifies every cached object.
 use super::*;
-use crate::{ledger::private_dir, local_files::open_child, strata::Source};
+use crate::{client::digest_reader, ledger::private_dir, local_files::open_child};
 use anyhow::Context;
 use rustix::fs::Dir;
 use std::{
     fs::{self, File, OpenOptions, Permissions},
-    io::{Read, Write},
+    io::{Read, Seek},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -64,15 +65,72 @@ fn check_component(name: &str) -> Result<()> {
     Ok(())
 }
 
-struct Capture<'a> {
-    temp: &'a Path,
+#[derive(Default, Serialize)]
+pub struct CaptureStats {
+    pub stored_objects: usize,
+    pub stored_bytes: u64,
+    pub reused_objects: usize,
+    pub reused_bytes: u64,
+}
+
+struct Capture {
+    objects: PathBuf,
     home: (u64, u64),
     visited: usize,
     bytes: u64,
-    sources: Vec<Source>,
+    entries: Vec<Entry>,
+    seen: BTreeSet<String>,
+    stats: CaptureStats,
 }
 
-impl Capture<'_> {
+impl Capture {
+    fn store(
+        &mut self,
+        path: String,
+        mut input: impl Read + Seek,
+        size: u64,
+        executable: bool,
+    ) -> Result<()> {
+        let (digest, read) = digest_reader((&mut input).take(size + 1))?;
+        ensure!(read == size, "project file changed during capture");
+        if self.seen.insert(digest.clone()) {
+            let target = self.objects.join(&digest);
+            let mut stored = false;
+            if !target.try_exists()? {
+                input.rewind()?;
+                let mut copy = tempfile::NamedTempFile::new_in(&self.objects)?;
+                let copied = std::io::copy(&mut input.take(size + 1), &mut copy)?;
+                ensure!(
+                    copied == size && strata::digest_file(copy.path())?.0 == digest,
+                    "project file changed during capture, try again"
+                );
+                copy.as_file()
+                    .set_permissions(Permissions::from_mode(0o400))?;
+                copy.as_file().sync_all()?;
+                match copy.persist_noclobber(&target) {
+                    Ok(_) => stored = true,
+                    Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            if stored {
+                self.stats.stored_objects += 1;
+                self.stats.stored_bytes += size;
+            } else {
+                self.stats.reused_objects += 1;
+                self.stats.reused_bytes += size;
+            }
+        }
+        self.bytes += size;
+        self.entries.push(Entry::File {
+            path,
+            digest,
+            size,
+            executable,
+        });
+        Ok(())
+    }
+
     fn child(&self, parent: &File, name: &str) -> Result<File> {
         check_component(name)?;
         let input = open_child(parent, name).with_context(|| {
@@ -112,30 +170,23 @@ impl Capture<'_> {
             return Ok(());
         }
         ensure!(
-            self.sources.len() < MAX_FILES,
+            self.entries.len() < MAX_FILES,
             "CI supports up to {MAX_FILES} files including the runner"
         );
         ensure!(
             meta.len() <= MAX_BYTES - self.bytes,
             "CI snapshot exceeds 64 MiB"
         );
-        let from = self.temp.join(self.sources.len().to_string());
-        let mut out = File::create_new(&from)?;
-        let mut limited = input.take(meta.len() + 1);
-        let copied = std::io::copy(&mut limited, &mut out)?;
-        let after = limited.get_ref().metadata()?;
+        self.store(logical, &input, meta.len(), meta.mode() & 0o111 != 0)?;
+        let after = input.metadata()?;
         ensure!(
-            copied == meta.len() && meta.modified()? == after.modified()? && after.nlink() == 1,
+            meta.modified()? == after.modified()?
+                && meta.ctime() == after.ctime()
+                && meta.ctime_nsec() == after.ctime_nsec()
+                && after.nlink() == 1
+                && meta.len() == after.len(),
             "project file changed during capture, try again"
         );
-        if meta.mode() & 0o111 != 0 {
-            out.set_permissions(Permissions::from_mode(0o700))?;
-        }
-        self.bytes += copied;
-        self.sources.push(Source::Copy {
-            path: logical,
-            from,
-        });
         Ok(())
     }
 }
@@ -143,6 +194,15 @@ impl Capture<'_> {
 /// Only the named relative roots are traversed. No build tool or project
 /// script runs during capture. The caller must authorize any later sharing.
 pub fn capture(dev: &Device, project: &Path, files: &[String], test: &Suite) -> Result<Snapshot> {
+    Ok(capture_incremental(dev, project, files, test)?.0)
+}
+
+pub fn capture_incremental(
+    dev: &Device,
+    project: &Path,
+    files: &[String],
+    test: &Suite,
+) -> Result<(Snapshot, CaptureStats)> {
     test.validate()?;
     ensure!(
         (1..MAX_FILES).contains(&files.len()),
@@ -150,19 +210,22 @@ pub fn capture(dev: &Device, project: &Path, files: &[String], test: &Suite) -> 
     );
     let (dir, key) = root(dev, project)?;
     let home = fs::metadata(dev.home())?;
-    let temp = tempfile::tempdir_in(dev.home())?;
-    let runner = temp.path().join("ci.sh");
-    File::create_new(&runner)?.write_all(RUNNER.as_bytes())?;
+    let store = Strata::open(dev.home())?;
     let mut pending = Capture {
-        temp: temp.path(),
+        objects: store.objects_dir(),
         home: (home.dev(), home.ino()),
         visited: 0,
-        bytes: RUNNER.len() as u64,
-        sources: vec![Source::Copy {
-            path: "ci.sh".into(),
-            from: runner,
-        }],
+        bytes: 0,
+        entries: Vec::new(),
+        seen: BTreeSet::new(),
+        stats: CaptureStats::default(),
     };
+    pending.store(
+        "ci.sh".into(),
+        std::io::Cursor::new(RUNNER.as_bytes()),
+        RUNNER.len() as u64,
+        false,
+    )?;
     for name in files {
         ensure!(
             strata::valid_path(name) && name.split('/').count() <= 32,
@@ -180,11 +243,10 @@ pub fn capture(dev: &Device, project: &Path, files: &[String], test: &Suite) -> 
         root(dev, project)?.1 == key,
         "project directory changed, review it again"
     );
-    let store = Strata::open(dev.home())?;
-    let snap = store.create(pending.sources, None)?;
+    pending.entries.sort_by(|a, b| a.path().cmp(b.path()));
+    let snap = store.import(pending.entries, None)?;
     check_files(&snap.manifest()?, test)?;
-    store.verify(&snap)?;
-    Ok(snap)
+    Ok((snap, pending.stats))
 }
 
 pub fn read_file(dev: &Device, snap: &Snapshot, name: &str) -> Result<String> {

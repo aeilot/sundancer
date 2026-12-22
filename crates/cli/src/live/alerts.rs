@@ -26,6 +26,7 @@ enum Kind {
     Run,
     Plan,
     Script,
+    Ci,
     Direct(Task),
 }
 
@@ -62,6 +63,7 @@ impl Alert {
                 ui_format!("Script {id}", id = id,),
                 Action::ReviewScript(id.clone()),
             ),
+            Kind::Ci => (format!("CI   {id}"), Action::CiReview(id.clone())),
             Kind::Direct(t) => (
                 format!("@{} / {id}", fleet.label(&t.device)),
                 Action::Task(direct::Request::status(&t.device, mission, id)),
@@ -155,6 +157,17 @@ impl Feed {
                 state: "script review".into(),
             });
         }
+        for offer in sundancer_runtime::project::pending(dev)?
+            .into_iter()
+            .take(64)
+        {
+            cards.push(Alert {
+                kind: Kind::Ci,
+                mission: offer.policy.mission,
+                id: offer.id,
+                state: "awaiting approval".into(),
+            });
+        }
         for (mission, id, state) in Pipelines::open(dev.home())?.finished()? {
             cards.push(Alert {
                 kind: Kind::Pipeline,
@@ -223,6 +236,25 @@ impl Feed {
         self.background.iter()
     }
 
+    pub(super) fn reviews(
+        &self,
+        fleet: &Fleet,
+    ) -> impl Iterator<Item = (String, String, picker::Action)> {
+        self.local
+            .iter()
+            .filter(|a| matches!(a.kind, Kind::Plan | Kind::Script | Kind::Ci))
+            .map(|a| {
+                let (label, action) = a.item(fleet);
+                (label, a.mission.clone(), action)
+            })
+    }
+    pub(super) fn ci_requests(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.local
+            .iter()
+            .filter(|a| a.kind == Kind::Ci)
+            .map(|a| (a.id.as_str(), a.mission.as_str()))
+    }
+
     pub(super) fn plans(&self, mission: &str) -> impl Iterator<Item = &str> {
         self.local
             .iter()
@@ -236,6 +268,16 @@ impl Feed {
             _ => None,
         })
     }
+    pub(super) fn desktop(&self) -> Vec<crate::notifications::Event> {
+        self.direct
+            .iter()
+            .filter_map(|a| match &a.kind {
+                Kind::Direct(t) => Some(crate::notifications::Event::task(t, &a.state)),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn finished(&mut self, task: &direct::Activity) {
         let entry = Alert {
             kind: Kind::Direct(task.key.clone()),

@@ -170,10 +170,30 @@ impl Live {
 
 /// Only for protocol states. Values used for matching and persistence stay canonical.
 pub(super) fn state(s: &str) -> &str {
-    if current() == Language::English {
-        return s;
-    }
     match s {
+        "needs_review" => ui_text!("needs review"),
+        "agent_review" => ui_text!("agent review required"),
+        "interrupted" => ui_text!("interrupted"),
+        "retry_limit" => ui_text!("retry limit"),
+        "backoff" => ui_text!("waiting to retry"),
+        "changed" => ui_text!("identity or path changed"),
+        "restarted" => ui_text!("restarted"),
+        "absent" => ui_text!("not installed"),
+        "installed" => ui_text!("installed"),
+        "unmanaged" => ui_text!("unmanaged"),
+        "planned" => ui_text!("planned"),
+        "idle" => ui_text!("idle"),
+        "review" => ui_text!("review"),
+        "preview" => ui_text!("preview"),
+        "invalid" => ui_text!("invalid"),
+        "authorize" => ui_text!("authorize"),
+        "renew" => ui_text!("renew"),
+        "rerun" => ui_text!("rerun"),
+        "update_available" => ui_text!("update available"),
+        "ahead" => ui_text!("ahead of stable"),
+        "ready" => ui_text!("ready"),
+        "resume" => ui_text!("resume"),
+        "current" => ui_text!("current"),
         "awaiting approval" => ui_text!("awaiting approval"),
         "script review" => ui_text!("script review"),
         "active" => ui_text!("active"),

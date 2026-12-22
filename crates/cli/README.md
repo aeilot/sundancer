@@ -9,6 +9,13 @@ The `sundancer-cli` crate builds the `sundancer` executable. It hosts the termin
 | `sundancer` | Opens the interactive workspace. |
 | `sundancer model` | Inspects local model preferences. In the terminal, `/model` and `@` use the same list. |
 | `sundancer diagnostics` | Summarizes bounded local storage and recovery information. Use `--save FILE` for a new private report. |
+| `sundancer project open . --on @local` | Remembers an initialized checkout and private device selection. |
+| `sundancer ci --preview` | Captures the current revision and shows the review before sharing. |
+| `sundancer recovery status` | Inspects the original detached controller jobs and replacement limits. |
+| `sundancer storage prune --dry-run` | Estimates space from finished worker caches without deleting files. |
+| `sundancer service install --dry-run` | Previews an optional per-user launchd or systemd definition. |
+| `sundancer notifications status` | Reports desktop opt-in and the last delivery outcome. |
+| `sundancer update` | Shows offline guidance for the detected installation channel. |
 | `sundancer --demo` | Opens a simulated session for exploring the interface. |
 | `sundancer --help` | Lists shell commands. Add `--help` after any subcommand for its flags. |
 | `sundancer node serve` | Starts a foreground network worker. |
@@ -24,9 +31,13 @@ The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting eac
 
 ## Inside the terminal
 
+Each launch starts a fresh thread. Use `sundancer resume --last` in the same directory to continue, or `sundancer resume` to [choose a conversation](../../docs/tui.md#start-a-conversation). Inside the terminal, use `/new` and `/chats`. Open [`/effort`](../../docs/pilot.md#reasoning-effort-and-live-progress) to set the requested reasoning level for a local Codex or Claude Code master.
+
 Press **/** for commands, **@** for devices, agents and missions, or **Tab** to toggle Mission Control. While completing text, Tab selects the highlighted suggestion. **Esc** closes a preview. Use `/help` for examples and `/quit` or Ctrl+C twice to leave.
 
 Sundancer keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. Start in **Chat** and switch to **Plan** with **Shift+Tab**. A selected run adds analysis and follow-up modes. Use `/model` to save a model or `@` for one message. **Enter** uses the current model and **Right** opens the model list.
+
+Press **F2** to open the [dashboard](../../docs/tui.md#dashboard). Type `run ci` for a model-free project review, or `/team @codex @claude GOAL` for a [reviewed team plan](../../docs/pilot.md#review-a-team-plan). Use `/recovery` for detached controllers and `/tracking` for saved read-only checks. See [daily operations](../../docs/operations.md) for cleanup and service behavior.
 
 ### Set up local agents
 

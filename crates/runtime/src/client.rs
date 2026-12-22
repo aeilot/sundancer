@@ -272,7 +272,10 @@ pub(crate) fn read_regular(path: &Path) -> Result<fs::File> {
 }
 
 pub(crate) fn digest_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = read_regular(path)?;
+    digest_reader(read_regular(path)?)
+}
+
+pub(crate) fn digest_reader(mut file: impl Read) -> Result<(String, u64)> {
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0;
@@ -400,9 +403,20 @@ pub(crate) async fn download(
     artifact: &Artifact,
     into: &Path,
 ) -> Result<PathBuf> {
+    Ok(download_measured(session, source, artifact, into).await?.0)
+}
+
+/// None means an already verified object. Some(0) includes a new empty file
+/// or a complete partial file that still needed its final acknowledgement.
+pub(crate) async fn download_measured(
+    session: &Session,
+    source: Source<'_>,
+    artifact: &Artifact,
+    into: &Path,
+) -> Result<(PathBuf, Option<u64>)> {
     let (target, part) = paths(into, artifact)?;
     if verified_existing(&target, artifact)? {
-        return Ok(target);
+        return Ok((target, None));
     }
     let mut file = open_part(&part)?;
     let mut offset = file.metadata()?.len();
@@ -420,7 +434,7 @@ pub(crate) async fn download(
     } else {
         publish(&part, &target, artifact, file)?;
     }
-    Ok(target)
+    Ok((target, Some(artifact.size - offset)))
 }
 
 async fn receive(

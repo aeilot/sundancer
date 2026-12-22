@@ -1,6 +1,6 @@
 # Project CI
 
-Sundancer 1.6 can run one source revision on several workers from a project directory. Each worker gets a separate stage in the same pipeline. The controller verifies the results independently. No model account is required.
+Sundancer can run one source revision on several workers from a project directory. Each worker gets a separate stage in the same pipeline. The controller verifies the results independently. No model account is required.
 
 ## Start with one machine
 
@@ -19,7 +19,7 @@ Run `sundancer ci` again for a deliberate new run on an unchanged, authorized re
 
 ## Add a workstation
 
-Use the same 1.6 build on both machines. [Pair them](quick-start.md#pair-once), start the worker on the workstation and give it the local alias `@arch` on the controller. From the project on the controller, run the following command.
+Use the same build on both machines. [Pair them](quick-start.md#pair-once), start the worker on the workstation and give it the local alias `@arch` on the controller. From the project on the controller, run the following command.
 
 ```sh
 sundancer ci --on @local,@arch --wait
@@ -37,6 +37,33 @@ sundancer ci approve REQUEST
 Only the review and approval commands pull source. Inspect each build hook and test, for example with `--file project/tests/check.sh`. Review accepts a UTF-8 file up to 128 KiB. If the workstation cannot reach the controller, add `--via HOST:PORT --no-mdns` to review and approval. Use the controller's listening address. A new address never replaces the authenticated identity. Use `sundancer ci decline REQUEST` to refuse without a download.
 
 Both approvals are necessary. A worker's approval creates a bounded grant on that worker. A waiting controller can then start the requested run. Without `--wait`, a pending request prints the required action and exits unsuccessfully. Use `sundancer ci resume` on the controller after the worker approves. Set `on` in the config or run `sundancer init --on @local,@arch` when initializing to save the selection. A command-line override applies to one request. `@all` expands to every paired device including the controller. Review the full recipient list before sending files.
+
+## Remember a checkout
+
+In 1.7, `init` also remembers the project. For an existing `sundancer.json`, run these commands from that directory. Substitute your own paired worker for `@arch` or use `@local` alone.
+
+```sh
+sundancer project open . --on @local,@arch
+sundancer project list
+sundancer project status
+sundancer ci --preview
+```
+
+A one-time `ci --on` override takes precedence over the private selection. Otherwise Sundancer uses the pinned device identities and membership revisions, then the config if no pin exists. Renaming a device preserves a pin. Replacing a member requires reselection. Saving `@all` pins the current set. Use `sundancer project open . --use-config` to clear the override.
+
+The local index holds at most 64 projects. The key includes the canonical path, filesystem device and inode. Two directories with the same name have separate `--last` selections and CI histories. Changing directories with `/open PATH` starts a new conversation. The `chat` field in `sundancer project status` identifies the saved conversation available through `sundancer resume --last`. You can also select a named mission with `/chat NAME` across directories. `sundancer project forget PATH` removes the shortcut and pinned devices. It preserves the conversation, trust choice, approvals and run history. The shell stays in its current directory. In the terminal use `/open PATH` to switch and `/project` to see the active project. Opening a project does not grant the master access to files.
+
+### Interactive review
+
+Type `run ci`, `跑一下 CI` or `/ci @local @arch` in the terminal. The shortcut recognizes a small set of exact phrases and optional devices. Review the files, native execution warning, devices and requested budget before confirming. The worker can inspect the request through **F2 → Approvals** or `/ci pending`. Use `/ci review REQUEST project/tests/check.sh` for a file, then `/ci approve REQUEST` or `/ci decline REQUEST`. A change between preview and confirmation invalidates the original review.
+
+On the controller, use `/ci status` to inspect decisions and `/ci resume` to continue the saved revision. `/ci renew` requests a fresh authorization. The terminal starts a detached pipeline once the request is ready. Return with **F2 → Activity** or `/ci status` to recheck the output rules and digests.
+
+### Incremental capture and transfer
+
+The controller hashes the current bytes on every capture, including a change that preserves size and modification time. Content already present in the verified object store needs no new copy. The preview reports `capture.stored_objects`, `stored_bytes`, `reused_objects` and `reused_bytes`. A second capture of the same files can report zero new bytes. The worker review reports object counts and `transfer.downloaded_bytes`. This counts received file payload, including only the remaining bytes of a resumed download. Metadata and protocol traffic are excluded.
+
+Content reuse never carries authorization to a different revision. Confirm a changed snapshot and review each receiving worker again. See the [incremental transfer regression](../dev/v1/project.py) and [two-terminal review](../dev/v1/projects_ui.py).
 
 ## Configuration
 

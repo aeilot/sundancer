@@ -5,9 +5,12 @@ Tab 管理パネルの切り替え   ·   Shift+Tab メッセージモードを�
 /theme   ↑↓ プレビュー   Enter 使用   S 保存   Esc 戻る   ·   /theme reset
 
 チャットで目標を絞り、プランモードで提案を依頼します。
+/new   新しい会話   ·   sundancer resume --last
 /chat MISSION   デバイス間の会話   ·   /chats 切り替え   ·   /chat off 終了
+/team @codex @claude GOAL   並列分析とローカルでの統合。/plan で確認。
 /plan [ID]   提案を確認   ·   /dismiss [ID] 拒否
 /model   ↑↓ エージェント   Enter 現在のモデル   → モデル一覧   ← 戻る
+/effort [codex|claude [LEVEL|default]]   メインチャットの推論の強度
 /model AGENT ID   既定値を保存。@ で今回のメッセージだけ選択。
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all はこの端末とペアリング済みの端末です。共有前に一覧を確認してください。
@@ -39,6 +42,13 @@ C 非公開の招待をコピー   ·   M 手動   ·   V 表示   ·   /join �
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 詳細   T タスク準備   L タスク   ·   /grants here   ·   /revoke ID
 
+F2   /dashboard [devices|activity|approvals|system]   デバイス、タスク、承認、設定
+/project [remember|on @local @arch|config]   プロジェクトと対象デバイスを記憶
+/ci [@device…|status|resume|renew]   ·   /ci pending
+/ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   CI 要求、ソース、権限を確認
+/storage [30d]   完了済みキャッシュの削除候補を表示するだけ
+/recovery [on|off]   ·   /notifications [on|off]
+/service   ログインサービスの状態   ·   /update [check]   オフラインの更新手順または明示的な更新確認
 /diagnostics   ローカル容量と復旧件数
 /tracking   状況確認の一覧   ·   /tracking off 作業を止めずに追跡を終了
 /alerts   結果と承認待ち   ·   /activity [MISSION] 最近の作業

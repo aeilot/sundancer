@@ -21,11 +21,15 @@ const COMMANDS: &[Command] = &[
         Required("MISSION|WORKFLOW [@device…] [KEY=VALUES…] [xN] [--options]"),
         || ui_text!("Plan an experiment or rerun a workflow"),
     ),
+    ("new", Bare, || ui_text!("New conversation")),
     ("chat", Required("MISSION|off"), || {
         ui_text!("Open a mission conversation or use off to leave")
     }),
     ("chats", Bare, || {
         ui_text!("Switch mission chats and find pending plans")
+    }),
+    ("team", Required("[@agent…] [@device…] GOAL"), || {
+        ui_text!("Split a goal between analysts and synthesize their answers")
     }),
     ("plan", Optional("[PLAN_ID]"), || {
         ui_text!("Review a proposal in mission chat")
@@ -44,6 +48,34 @@ const COMMANDS: &[Command] = &[
     ("alerts", Bare, || {
         ui_text!("Results and pending approvals across missions")
     }),
+    (
+        "project",
+        Optional("[remember|on @device…|config]"),
+        || ui_text!("Project workspace"),
+    ),
+    (
+        "ci",
+        Optional("[@device…|status|resume|renew|pending|review|approve|decline]"),
+        || ui_text!("Project CI"),
+    ),
+    ("notifications", Optional("[on|off]"), || {
+        ui_text!("Desktop notifications")
+    }),
+    ("recovery", Optional("[on|off]"), || {
+        ui_text!("Controller recovery")
+    }),
+    ("update", Optional("[check]"), || {
+        ui_text!("Check for updates")
+    }),
+    ("storage", Optional("[30d]"), || {
+        ui_text!("Local storage and retention")
+    }),
+    (
+        "dashboard",
+        Optional("[devices|activity|approvals|system]"),
+        || ui_text!("Devices, tasks and approvals"),
+    ),
+    ("service", Bare, || ui_text!("Login service")),
     ("diagnostics", Bare, || ui_text!("Local diagnostics")),
     ("tracking", Optional("[off]"), || {
         ui_text!("Follow active tasks and approvals")
@@ -153,6 +185,9 @@ const COMMANDS: &[Command] = &[
     }),
     ("model", Optional("[AGENT [MODEL_ID|default]|auto]"), || {
         ui_text!("Choose or reset a model for a local agent")
+    }),
+    ("effort", Optional("[codex|claude [LEVEL|default]]"), || {
+        ui_text!("Reasoning effort")
     }),
     (
         "agents",
@@ -310,23 +345,26 @@ impl Editor {
         let target = &self.text[start + 1..self.cursor];
         self.cursor == self.text.len()
             && !target.is_empty()
-            && matches!(
-                self.text.split_whitespace().next(),
-                Some(
-                    "/start"
-                        | "/tasks"
-                        | "/request"
-                        | "/device"
-                        | "/doctor"
-                        | "/run"
-                        | "/watch"
-                        | "/history"
-                        | "/status"
-                        | "/pause"
-                        | "/report"
-                        | "/resume"
-                )
-            )
+            && (super::projects::shortcut(&self.text).is_some()
+                || matches!(
+                    self.text.split_whitespace().next(),
+                    Some(
+                        "/ci"
+                            | "/project"
+                            | "/start"
+                            | "/tasks"
+                            | "/request"
+                            | "/device"
+                            | "/doctor"
+                            | "/run"
+                            | "/watch"
+                            | "/history"
+                            | "/status"
+                            | "/pause"
+                            | "/report"
+                            | "/resume"
+                    )
+                ))
             && self
                 .options()
                 .get(self.selected)
@@ -695,7 +733,9 @@ impl Editor {
                         }
                     } else {
                         self.insert(&c.to_string());
-                        if c.is_whitespace() || c == ':' {
+                        // Once the user continues a sentence, Enter should
+                        // submit the draft, even in scripts without spaces.
+                        if !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '/') {
                             self.mention = None;
                         }
                     }
@@ -745,7 +785,8 @@ impl Editor {
 fn allowed_reference(before: &str, row: &OptionRow) -> bool {
     let mut words = before.split_whitespace();
     let command = words.next().unwrap_or_default();
-    let first = words.next().is_none();
+    let first_word = words.next();
+    let first = first_word.is_none();
     let device = matches!(row.kind, Some(MentionKind::Device));
     let mission = matches!(row.kind, Some(MentionKind::Mission));
     let local_agent = sundancer_runtime::pilot::LOCAL_AGENTS.contains(&row.name.as_str());
@@ -762,7 +803,10 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
     }
     if row.name == "all"
         && command.starts_with('/')
-        && !matches!(command, "/start" | "/send" | "/design" | "/doctor" | "/run")
+        && !matches!(
+            command,
+            "/start" | "/send" | "/design" | "/team" | "/ci" | "/project" | "/doctor" | "/run"
+        )
     {
         return false;
     }
@@ -773,6 +817,12 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
                     .split_whitespace()
                     .any(|word| word.strip_prefix('@') == Some(row.name.as_str()))
         }
+        "/ci" => {
+            device
+                && first_word.is_none_or(|word| word == "renew" || word.starts_with('@'))
+                && words.all(|word| word.starts_with('@'))
+        }
+        "/project" => device && first_word == Some("on") && words.all(|word| word.starts_with('@')),
         "/send" => !first && device,
         "/route" => first && device && row.name != "local",
         "/request" | "/device" | "/name" | "/task" | "/tasks" | "/cancel" => first && device,
@@ -784,7 +834,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
         "/draft" => !first && local_agent,
         "/model" => first && local_agent,
         "/matrix" => matches!(row.kind, Some(MentionKind::Agent)),
-        "/design" => device || mission || local_agent,
+        "/design" | "/team" => device || mission || local_agent,
         "/analyze" | "/followup" => true,
         _ => !command.starts_with('/'),
     }

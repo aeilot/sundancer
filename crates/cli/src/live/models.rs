@@ -54,7 +54,68 @@ impl Live {
             };
             format!("{}   ·   {label}", AGENTS[index + 1])
         };
-        format!("{status}   ·   {}", models::label(self.dev.home(), name))
+        let mut label = format!("{status}   ·   {}", models::label(self.dev.home(), name));
+        if let Ok(Some(effort)) = models::effort(self.dev.home(), name, None) {
+            label.push_str(&format!("   ·   {}", effort.as_str()));
+        }
+        label
+    }
+
+    pub(super) fn effort(&mut self, args: &str) -> Result<()> {
+        use super::picker::{Action, Picker};
+        use sundancer_runtime::pilot::Effort;
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first")
+        );
+        let title = ui_text!("Reasoning effort");
+        let mut words = args.split_whitespace();
+        let Some(agent) = words.next() else {
+            let mut picker = Picker::new(title);
+            for name in ["codex", "claude"] {
+                let current = models::effort(self.dev.home(), name, None)?
+                    .map_or(ui_text!("CLI default"), |e| e.as_str());
+                picker.add(
+                    name,
+                    format!("/effort {name}"),
+                    current,
+                    Action::Effort(name.into()),
+                );
+            }
+            self.sheet = Some(Sheet::Picker(picker));
+            return Ok(());
+        };
+        let name = agent.trim_start_matches('@');
+        let levels = Effort::levels(name);
+        ensure!(!levels.is_empty(), "/effort codex|claude [LEVEL|default]");
+        if let Some(level) = words.next() {
+            ensure!(
+                words.next().is_none(),
+                "/effort codex|claude [LEVEL|default]"
+            );
+            models::effort_settings(self.dev.home(), Some(name), Some(level))?;
+            self.consent = None;
+            self.note(format!("{title}   ·   {name}   ·   {level}"));
+            return Ok(());
+        }
+        let current =
+            models::effort(self.dev.home(), name, None)?.map_or("default", |e| e.as_str());
+        let mut picker = Picker::new(format!("{title}   ·   {name}"));
+        for level in std::iter::once("default").chain(levels.iter().copied()) {
+            let args = format!("{name} {level}");
+            picker.add(
+                if level == "default" {
+                    ui_text!("CLI default")
+                } else {
+                    level
+                },
+                format!("/effort {args}"),
+                if current == level { "✓" } else { "" },
+                Action::Effort(args),
+            );
+        }
+        self.sheet = Some(Sheet::Picker(picker));
+        Ok(())
     }
 
     pub(super) fn model_picker(&mut self, index: usize) -> Result<()> {
@@ -77,6 +138,14 @@ impl Live {
                 format!("/model {name} MODEL_ID"),
                 ui_text!("Type ID"),
                 Action::Model(name, None),
+            );
+        }
+        if !sundancer_runtime::pilot::Effort::levels(name).is_empty() {
+            picker.add(
+                ui_text!("Reasoning effort"),
+                format!("/effort {name}"),
+                "/effort",
+                Action::Effort(name.into()),
             );
         }
         self.selected = index;
@@ -165,7 +234,8 @@ impl Live {
         let mission = self
             .thread
             .clone()
-            .unwrap_or_else(|| self.workspace.mission());
+            .or_else(|| self.snapshot.spec.as_ref().map(|s| s.mission.clone()))
+            .unwrap_or_else(|| self.fresh_mission.clone());
         let args = args.split_whitespace().collect::<Vec<_>>();
         let words = args.as_slice();
         let usage =

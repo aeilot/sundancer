@@ -183,7 +183,8 @@ def test(home, dest, capture):
         shutil.copytree(home / "results" / key, dest)
         verify_stages(dest, owner, worker)
         with Terminal(env) as ctl:
-            ctl.expect("Complete")
+            ctl.send("/watch " + key + "\r")
+            ctl.expect("Complete   score / " + key)
             ctl.expect("Mission Control")
             ctl.expect("CURRENT RUN")
             ctl.expect("Retest")

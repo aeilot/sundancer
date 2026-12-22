@@ -186,6 +186,13 @@ impl Chat {
             if let Some(model) = turn["model"].as_str() {
                 reader.add("", model, Style::new().fg(DIM));
             }
+            if let Some(effort) = turn["effort"].as_str() {
+                reader.add(
+                    "",
+                    &format!("{}   ·   {effort}", ui_text!("Reasoning effort")),
+                    Style::new().fg(DIM),
+                );
+            }
             if let Some(reads) = turn["reads"].as_array() {
                 let paths = reads
                     .iter()
@@ -201,7 +208,12 @@ impl Chat {
             if field("state") == "thinking" {
                 reader.add("", ui_text!("Thinking…"), Style::new().fg(DIM));
             }
-            for line in field("answer").lines() {
+            let reply = if field("state") == "failed" {
+                super::diagnostics::agent_hint(field("answer"))
+            } else {
+                field("answer")
+            };
+            for line in reply.lines() {
                 reader.add("", line, Style::new().bold());
             }
             if let Some(items) = turn["experiment"]["targets"].as_array() {
@@ -374,7 +386,26 @@ impl Chat {
                     );
                 }
                 if let Some(answer) = step["answer"]["summary"].as_str() {
-                    reader.add("    ", answer, Style::new().bold());
+                    if field("mode") == "team"
+                        && stage == "synthesis"
+                        && report["state"] == "succeeded"
+                    {
+                        reader.add(
+                            "",
+                            ui_text!("Team conclusion"),
+                            Style::new().bold().fg(MINT),
+                        );
+                        reader.add("  ", answer, Style::new().bold());
+                        for detail in ["findings", "next_steps"]
+                            .iter()
+                            .flat_map(|k| step["answer"][*k].as_array().into_iter().flatten())
+                            .filter_map(serde_json::Value::as_str)
+                        {
+                            reader.add("  · ", detail, Style::new());
+                        }
+                    } else {
+                        reader.add("    ", answer, Style::new().bold());
+                    }
                 }
                 for file in step["artifacts"].as_array().into_iter().flatten() {
                     reader.add(

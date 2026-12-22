@@ -16,7 +16,10 @@ use unicode_width::UnicodeWidthStr;
 
 pub(super) enum Action {
     Command(&'static str),
+    Project(crate::project::registry::Recent),
+    CiReview(String),
     Model(&'static str, Option<String>),
+    Effort(String),
     Language(super::language::Language),
     Docker(String),
     Trust(sundancer_runtime::conversation::Trust),
@@ -221,6 +224,11 @@ impl Picker {
             "/alerts",
         );
         menu.command(
+            ui_text!("New conversation"),
+            ui_text!("Keep tasks and history"),
+            "/new",
+        );
+        menu.command(
             ui_text!("Switch mission chat"),
             ui_text!("Find a conversation or pending plan"),
             "/chats",
@@ -302,6 +310,11 @@ impl Picker {
                 "/pair",
             );
         }
+        menu.command(
+            ui_text!("Dashboard"),
+            ui_text!("Devices, tasks and approvals"),
+            "/dashboard",
+        );
         menu.command(
             ui_text!("CPU comparison"),
             ui_text!("Review the included benchmark"),
@@ -481,6 +494,67 @@ impl Picker {
         );
     }
 
+    pub(super) fn activate(app: &mut Live, action: Action) -> Result<()> {
+        match action {
+            Action::LastTask if app.direct.is_some() => app.sheet = Some(Sheet::Task),
+            Action::LastTask => app.note(ui_text!("Task no longer available. Check /tasks.")),
+            Action::Request(id, mission) => app.request_script(&id, &mission)?,
+            Action::ReviewPlan(mission, id) => {
+                app.open_thread(&format!("@mission-{mission}"))?;
+                app.refresh()?;
+                app.plan_action("/plan", &id)?;
+            }
+            Action::ReviewScript(id) => app.share_command("/review", &id)?,
+            Action::File(file) => app.dispatch(Work::File(super::files::Action::Open(file)))?,
+            Action::MoreFiles(run, offset) => app.sample_files(&run, offset)?,
+            Action::Device(id) => app.open_device(id)?,
+            Action::Language(value) => app.set_language(value)?,
+            Action::Model(name, Some(id)) => app.model(&format!("{name} {id}"))?,
+            Action::Model(name, None) => app.editor.paste(&format!("/model {name} "))?,
+            Action::Effort(args) => app.effort(&args)?,
+            Action::Docker(input) => app.dispatch(Work::Docker(input))?,
+            Action::Trust(trust) => app.trust_workspace(trust)?,
+            Action::Devices => {
+                let mut devices = Self::new(ui_text!("Direct tasks"));
+                for (id, alias) in &app.fleet.members {
+                    devices.add(
+                        format!("@{alias}"),
+                        &id[..8],
+                        if id == &app.fleet.local {
+                            ui_text!("this device")
+                        } else {
+                            "paired"
+                        },
+                        Action::Tasks(id.clone()),
+                    );
+                }
+                app.sheet = Some(Sheet::Picker(devices));
+            }
+            Action::Command(cmd) => {
+                app.submit(cmd.into())?;
+            }
+            Action::Compose(mode) => {
+                app.compose = mode;
+                app.note("");
+            }
+            Action::Run(id) => {
+                app.focus(id)?;
+                app.note("");
+                app.refresh()?;
+            }
+            Action::Chat(mission) => {
+                app.open_thread(&format!("@mission-{mission}"))?;
+                app.refresh()?;
+            }
+            Action::Pipeline(id) => app.open_pipeline(&id)?,
+            Action::Project(saved) => app.open_saved(saved)?,
+            Action::CiReview(id) => app.ci(&format!("review {id}"))?,
+            Action::Tasks(id) => app.dispatch(Work::Direct(direct::Request::list(id, None)))?,
+            Action::Task(request) => app.dispatch(Work::Direct(request))?,
+            Action::Details(..) | Action::Program(_) => unreachable!(),
+        }
+        Ok(())
+    }
     pub(super) fn key(mut self, app: &mut Live, key: KeyCode, pressed: bool) -> Result<()> {
         let count = self.items.len();
         match key {
@@ -512,67 +586,7 @@ impl Picker {
                     app.sheet = Some(Sheet::Details(self));
                     return Ok(());
                 }
-                match self.items.swap_remove(self.selected).action {
-                    Action::LastTask if app.direct.is_some() => app.sheet = Some(Sheet::Task),
-                    Action::LastTask => {
-                        app.note(ui_text!("Task no longer available. Check /tasks."))
-                    }
-                    Action::Request(id, mission) => app.request_script(&id, &mission)?,
-                    Action::ReviewPlan(mission, id) => {
-                        app.open_thread(&format!("@mission-{mission}"))?;
-                        app.refresh()?;
-                        app.plan_action("/plan", &id)?;
-                    }
-                    Action::ReviewScript(id) => app.share_command("/review", &id)?,
-                    Action::File(file) => {
-                        app.dispatch(Work::File(super::files::Action::Open(file)))?
-                    }
-                    Action::MoreFiles(run, offset) => app.sample_files(&run, offset)?,
-                    Action::Device(id) => app.open_device(id)?,
-                    Action::Language(value) => app.set_language(value)?,
-                    Action::Model(name, Some(id)) => app.model(&format!("{name} {id}"))?,
-                    Action::Model(name, None) => app.editor.paste(&format!("/model {name} "))?,
-                    Action::Docker(input) => app.dispatch(Work::Docker(input))?,
-                    Action::Trust(trust) => app.trust_workspace(trust)?,
-                    Action::Devices => {
-                        let mut devices = Self::new(ui_text!("Direct tasks"));
-                        for (id, alias) in &app.fleet.members {
-                            devices.add(
-                                format!("@{alias}"),
-                                &id[..8],
-                                if id == &app.fleet.local {
-                                    ui_text!("this device")
-                                } else {
-                                    "paired"
-                                },
-                                Action::Tasks(id.clone()),
-                            );
-                        }
-                        app.sheet = Some(Sheet::Picker(devices));
-                    }
-                    Action::Command(cmd) => {
-                        app.submit(cmd.into())?;
-                    }
-                    Action::Compose(mode) => {
-                        app.compose = mode;
-                        app.note("");
-                    }
-                    Action::Run(id) => {
-                        app.focus(id)?;
-                        app.note("");
-                        app.refresh()?;
-                    }
-                    Action::Chat(mission) => {
-                        app.open_thread(&format!("@mission-{mission}"))?;
-                        app.refresh()?;
-                    }
-                    Action::Pipeline(id) => app.open_pipeline(&id)?,
-                    Action::Tasks(id) => {
-                        app.dispatch(Work::Direct(direct::Request::list(id, None)))?
-                    }
-                    Action::Task(request) => app.dispatch(Work::Direct(request))?,
-                    Action::Details(..) | Action::Program(_) => unreachable!(),
-                }
+                Self::activate(app, self.items.swap_remove(self.selected).action)?;
                 return Ok(());
             }
             _ => {}

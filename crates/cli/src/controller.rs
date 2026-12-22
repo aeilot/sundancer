@@ -51,7 +51,7 @@ pub fn start(
             return Ok(json!({"run":run,"job":null,"state":"running","foreground":true}));
         }
     }
-    runs.configure(dev, spec, settings, approved)?;
+    let settings = runs.configure(dev, spec, settings, approved)?;
     let job = if previous.is_none() {
         format!("{prefix}-{run}")
     } else {
@@ -64,6 +64,7 @@ pub fn start(
         vec!["matrix".into(), "drive".into(), run.into()],
     )?;
     runs.set_supervisor(run, &started.id)?;
+    crate::recovery::track_matrix(dev, spec, &settings, &started.id);
     Ok(json!({"run":run,"job":started.id,"state":started.state}))
 }
 

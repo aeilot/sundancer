@@ -103,7 +103,7 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
         lines.push(Line::from(vec![
             ui_text!("Mission   ").fg(DIM),
             preview(mission, 24).fg(BLUE).bold(),
-            "   ·   /chat off".fg(DIM),
+            "   ·   /new   /chats".fg(DIM),
         ]));
         if !has_chat {
             lines.push(Line::default());
@@ -357,8 +357,8 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
             .into(),
         ]));
         lines.push(Line::from(vec![
-            "/chat lab ".fg(BLUE),
-            ui_text!("One conversation across devices").into(),
+            "/chats    ".fg(BLUE),
+            ui_text!("Find a conversation or pending plan").into(),
         ]));
         if a.fleet.members.len() <= 1 {
             lines.push(Line::from(vec![
@@ -396,7 +396,10 @@ fn overview(a: &Live, width: u16, height: u16, has_chat: bool) -> Vec<Row> {
 }
 
 fn control(a: &Live, height: u16) -> Vec<Row> {
-    let mut lines = vec![Line::from(ui_text!("Mission Control").fg(SUN).bold())];
+    let mut lines = vec![Line::from(vec![
+        ui_text!("Mission Control").fg(SUN).bold(),
+        "   F2".fg(BLUE),
+    ])];
     let s = &a.snapshot;
     let tight = height < 21;
     if !tight {
@@ -728,7 +731,7 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
             };
             (title, lines, hint)
         }
-        Sheet::Reader(..) | Sheet::Picker(_) | Sheet::Appearance(_) => {
+        Sheet::Reader(..) | Sheet::Picker(_) | Sheet::Appearance(_) | Sheet::Dashboard => {
             unreachable!("full-screen view")
         }
         Sheet::Details(menu) => menu.details(),
@@ -1292,6 +1295,10 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     }
     if let Some(Sheet::Reader(reader, _)) = &mut a.sheet {
         reader.draw(f, &mut a.scroll, a.exit_at.is_some());
+        return;
+    }
+    if matches!(a.sheet, Some(Sheet::Dashboard)) {
+        a.draw_board(f);
         return;
     }
     if let Some(Sheet::Picker(menu)) = &a.sheet {

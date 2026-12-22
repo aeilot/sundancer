@@ -353,6 +353,8 @@ def handoff(root, mac, arch, mac_id):
         "fi\n"
     )
     with Terminal(mac) as ui:
+        ui.send("/watch live\r")
+        ui.expect("Complete   compare / live")
         ui.send("/analyze @cod\t@arch/cla\tAre all samples ready?\r")
         ui.expect("Ask Pilot about this run?")
         ui.expect("No raw files.")
@@ -409,6 +411,8 @@ def remote_plan(root, mac, arch, mac_id, proposal):
     checked(arch, "agent", "allow", "--agent", "claude", "--peer", mac_id,
             "--mission", "compare", "--calls", "1", "--scope", "plan")
     with Terminal(planner) as ui:
+        ui.send("/watch live\r")
+        ui.expect("Complete   compare / live")
         ui.send("@cod\t" + question)
         ui.expect("Ask Pilot for a plan?")
         ui.expect("Remote planning needs its own grant")
@@ -628,7 +632,9 @@ def test(root, capture=None):
             assert first["pending"] > 0 and first["controller"] == "matrix-live"
             print("Plan rejected once, then approved once. TUI exited during execution.")
             with Terminal(mac) as ui:
-                ui.expect("compare")
+                ui.expect("What would you like to run?")
+                ui.send("/watch live\r")
+                ui.expect("compare / live")
                 ui.expect("Mission Control")
                 ui.resize(76, 24)
                 ui.expect("Tab Panel")
@@ -667,6 +673,8 @@ def test(root, capture=None):
             assert not calls.exists()
             print("Reopened, verified six samples, saved workflow. No model CLI started.")
             with Terminal(mac) as ui:
+                ui.send("/watch live\r")
+                ui.expect("Complete   compare / live")
                 ui.send("/run quick x2\r")
                 ui.expect("12 samples")
                 ui.close_sheet()

@@ -20,7 +20,7 @@ pub fn run(home: &Path, save: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }

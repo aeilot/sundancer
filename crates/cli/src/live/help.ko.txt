@@ -5,9 +5,12 @@ Tab 제어판 전환   ·   Shift+Tab 메시지 모드 전환
 /theme   ↑↓ 미리 보기   Enter 사용   S 저장   Esc 뒤로   ·   /theme reset
 
 대화로 목표를 다듬고 계획 모드에서 제안을 요청하세요.
+/new   새 대화   ·   sundancer resume --last
 /chat MISSION   여러 기기의 대화   ·   /chats 전환   ·   /chat off 나가기
+/team @codex @claude GOAL   병렬 분석과 로컬 종합. /plan 으로 검토하세요.
 /plan [ID]   제안 검토   ·   /dismiss [ID] 거부
 /model   ↑↓ 에이전트   Enter 현재 모델   → 모델 목록   ← 뒤로
+/effort [codex|claude [LEVEL|default]]   마스터 대화 추론 강도
 /model AGENT ID   기본값 저장. @ 로 이번 메시지에만 선택하세요.
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all 은 이 기기와 페어링한 기기를 포함합니다. 공유 전 목록을 확인하세요.
@@ -39,6 +42,13 @@ C 비공개 초대 복사   ·   M 수동   ·   V 표시   ·   /join 붙여넣
 /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
 /grants   Enter 정보   T 작업 준비   L 작업   ·   /grants here   ·   /revoke ID
 
+F2   /dashboard [devices|activity|approvals|system]   기기, 작업, 승인, 설정
+/project [remember|on @local @arch|config]   프로젝트 및 대상 기기 저장
+/ci [@device…|status|resume|renew]   ·   /ci pending
+/ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   CI 요청, 소스 및 권한 검토
+/storage [30d]   완료된 작업의 캐시 정리 미리 보기. 삭제하지 않음
+/recovery [on|off]   ·   /notifications [on|off]
+/service   로그인 서비스 상태   ·   /update [check]   오프라인 안내 또는 직접 업데이트 확인
 /diagnostics   로컬 저장소와 복구 통계
 /tracking   상태 확인 목록   ·   /tracking off 작업 취소 없이 추적 중지
 /alerts   결과 및 승인 대기   ·   /activity [MISSION] 최근 작업

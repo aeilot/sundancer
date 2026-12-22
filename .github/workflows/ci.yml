@@ -49,14 +49,18 @@ jobs:
       - run: python3 -B dev/v1/terminal.py
       - run: python3 -B dev/v1/pipeline.py
       - run: python3 -B dev/v1/chat.py
+      - run: python3 -B dev/v1/sessions.py
+      - run: python3 -B dev/v1/team.py
       - run: python3 -B dev/v1/discussion.py
       - run: python3 -B dev/v1/backends.py
       - run: python3 -B dev/v1/scripts.py
       - run: python3 -B dev/v1/workspace.py
       - run: python3 -B dev/v1/recovery.py
+      - run: python3 -B dev/v1/continuity.py
       - run: python3 -B dev/v1/test_daily.py
       - run: python3 -B dev/v1/daily.py
       - run: python3 -B dev/v1/project.py
+      - run: python3 -B dev/v1/projects_ui.py
       - run: python3 -B dev/v1/language.py
       - run: python3 -B dev/v1/streaming.py
       - run: python3 -B dev/v1/restart.py
@@ -94,10 +98,10 @@ jobs:
           echo "CC_$key=musl-gcc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_$(echo "$key" | tr '[:lower:]' '[:upper:]')_LINKER=musl-gcc" >> "$GITHUB_ENV"
       - run: python3 -B dev/package.py --target "$TARGET" --out kit
-      - name: Verify upgrades from both supported ledger schemas
+      - name: Verify upgrades from the three previous releases
         run: |
           label="$(cd dev && python3 -B -c 'from install import system_label; print(system_label())')"
-          for previous in 1.4.0 1.5.0; do
+          for previous in 1.4.0 1.5.0 1.6.0; do
             dir="legacy-$previous"
             mkdir "$dir"
             cp dev/v1/upgrade-baseline.sha256 "$dir/SHA256SUMS"
@@ -116,7 +120,7 @@ jobs:
       - name: Check busy upgrades, incomplete results and pinned CI across versions
         run: |
           export SUNDANCER_NATIVE_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
-          for previous in 1.4.0 1.5.0; do
+          for previous in 1.4.0 1.5.0 1.6.0; do
             prefix="$RUNNER_TEMP/old-worker-$previous"
             python3 -B kit/install.py "legacy-$previous"/*.tar.gz --prefix "$prefix"
             python3 -B dev/v1/restart.py --legacy-bin "$prefix/bin/sundancer"

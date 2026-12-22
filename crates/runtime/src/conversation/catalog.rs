@@ -73,11 +73,15 @@ pub(super) async fn collect(
     dev: &Device,
     mission: &str,
     labels: &BTreeMap<String, String>,
-    agents: bool,
+    options: &super::Options,
 ) -> Result<(Vec<Value>, Vec<Choice>)> {
     let mut devices = vec![];
     let mut choices = vec![];
-    let list = dev.roster()?.members;
+    let mut list = dev.roster()?.members;
+    if options.mode == super::Mode::Team {
+        let local = dev.id().to_string();
+        list.retain(|id, _| *id == local || options.selected.contains(id));
+    }
     let queries = stream::iter(list.into_keys().map(|device| async move {
         let check = async {
             let h = Harness::connect(dev, &device, Dial::default()).await?;
@@ -99,7 +103,7 @@ pub(super) async fn collect(
                     .collect::<Vec<_>>();
                 Some(recent)
             });
-            let grants = if agents {
+            let grants = if options.allow_agents {
                 offers(&h, mission).await?
             } else {
                 vec![]

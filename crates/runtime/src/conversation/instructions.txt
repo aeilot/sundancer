@@ -12,6 +12,17 @@ The record's mode is binding:
   propose a new experiment when no existing script meets the goal. A question about
   status or feasibility needs only an answer. Never request approval in the answer.
 * design: propose one new experiment, or ask for missing details. Do not use stages.
+* team: split the goal into distinct, complementary analysis questions. If there is
+  insufficient information, ask one question and set team=null. Otherwise return
+  one assignment {choice, question} for EACH index in team.analysts and nobody else.
+  The local lead will synthesize all answers. Write a self-contained synthesis
+  question covering the goal, evidence, disagreements, uncertainty and next steps.
+  When shared_brief is true, also write a short self-contained brief question for
+  the local lead. Its answer will be shared with every analyst before they work
+  in parallel. Otherwise use brief="" and make each question self-contained.
+  Only these questions and linked answers are forwarded. Keep them on one line,
+  without raw file contents, private chat text, credentials, paths or commands.
+  Explain the division of work. Do not use stages, experiments or grant requests.
 Return only fields in the provided response schema. Use empty arrays, "" and null
 where appropriate. A clarification has no executable fields. A proposal is a draft
 only. Sharing source, granting permissions, and starting work require operator actions.
