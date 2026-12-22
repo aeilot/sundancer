@@ -24,7 +24,9 @@ SUITES = {"all": tuple(EXPECTED), "system": ("system",), "chat": ("chat",),
 SUITES["remote"] = ("remote-leaves", "remote-chain")
 SUITES["local"] = ("local",)
 SUITES["snapshot"] = ("snapshot",)
+SUITES["grants"] = ("local-grants", "remote-grants")
 EXPECTED.update(dict.fromkeys(SUITES["remote"], 8))
+EXPECTED.update(dict.fromkeys(SUITES["grants"], 16))
 EXPECTED["snapshot"] = 2
 # Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
 PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
@@ -83,6 +85,11 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
         if label == "snapshot" and (row.get("input_files"), row.get("input_bytes"),
                                     row.get("verified_objects")) != (64, 1048576, 65):
             raise ValueError("incompatible snapshot workload")
+        if label in SUITES["grants"]:
+            preview, run = row.get("preview_ms", 0), row.get("run_ms", 0)
+            if (row.get("grants") != expected or min(preview, run) <= 0
+                    or not math.isclose(preview + run, row["wall_ms"])):
+                raise ValueError("incompatible multi-grant workload")
         if label == "chat" and (row["reported_calls"] != row["model_calls"] or row["total_tokens"] != 4500
                                 or [row[f"{k}_tokens"] for k in ("input", "cached_input", "cache_write", "output")]
                                 != [2800, 1000, 0, 700]):
@@ -143,7 +150,7 @@ def compare(summary, reference, max_cost_ratio=None, min_speedup=None):
 
 def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     from bench_chat import measure_chat
-    from bench_policy import matrix_trials, pipeline_trials
+    from bench_policy import grant_trials, matrix_trials, pipeline_trials
     from bench_system import measure_system
 
     for label, run in [("system", measure_system), ("chat", measure_chat)]:
@@ -158,6 +165,9 @@ def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     if suite in ("all", "pipeline", "remote"):
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from pipeline_trials(Path(tmp), repeats, remote=suite == "remote")
+    if suite == "grants":
+        with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+            yield from grant_trials(Path(tmp), repeats)
     if suite in ("all", "matrix", "local"):
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from matrix_trials(Path(tmp), repeats, scale, roi, tasks, slots, local_only=suite == "local")

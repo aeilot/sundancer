@@ -34,6 +34,10 @@ python3 -B dev/v1/bench.py --suite matrix --optimize-roi --reference-binary targ
 
 用 `--suite remote` 单独测跨设备流水线。它使用同样的两种声明顺序，八个阶段全部交给第二个回环进程，同时检查目标身份和两边模型调用次数。单列这两项可以观察重复建连的影响，默认七项综合分的权重保持不变。
 
+用 `--suite grants` 分别测本机和远端的多授权流水线。每轮在一台 Worker 上使用 16 个不同脚本和 16 份有次数限制的授权，并发上限为四。计时从启动 `pipeline preview` 到 `job wait` 返回，样本分别保留 `preview_ms` 和 `run_ms`。逐项核验预览目标、实际设备、授权、脚本摘要和对应的不同文件摘要。准备授权和事后验收不计时，这两项也不计入默认指数。
+
+该项的 `finalize_ms` 从最后一个脚本退出算到控制器写完最终状态，包括通知、产物核验和状态持久化。这段时间已包含在 `run_ms` 里。回环节点和控制器共用本机时钟，跨物理主机时不能直接相减。
+
 用 `--suite local` 单独测本机矩阵。它与七项里的本机项运行相同的脚本，只启动一个本地节点。每次要求参数覆盖完整、任务和尝试编号唯一、脚本摘要正确，且文件内容和收据里的 SHA-256 都与预期值一致。
 
 用 `--suite snapshot` 单独测小文件传输。将系统场景中 1 MiB 的输入分成 64 份各不相同的 16 KiB 文件。连同脚本，首次拉取须下载 65 个对象，再次拉取须复用全部对象。本机和远端都要交付正确的 64 KiB 输出。逐次数据中的 `snapshot_pull_ms` 和 `snapshot_reuse_ms` 分别记录两次拉取时间，ROI 按完整流程计算。该项独立于默认七项。
@@ -89,6 +93,7 @@ ROI = 100 × √((本版吞吐量 / 基线吞吐量) × (本版单位成本产�
 ```sh
 cargo test --locked --release -p sundancer-runtime --lib bench_ -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p sundancer-runtime --lib stress_joined_dags -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sundancer-runtime --lib stress_gated_dags -- --ignored --nocapture --test-threads=1
 python3 -B dev/v1/test_bench.py
 python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out target/long.json
 ```
@@ -107,7 +112,9 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 | [ROI 优先](../crates/runtime/src/matrix/placement.rs) | 同一组分配，固定费用另取 0、1、10 个时间单位，共 442,368 种 | 最小化时间和成本的乘积，同分时使完工时间最短 |
 | [三台部分占用设备](../crates/runtime/src/matrix/placement/oracle.rs) | 单位耗时 1 到 4，已分派数和剩余授权分别取 0 到 2，每端 1 到 3 个槽位。419,904 种可行输入各测速度优先和三种固定费用 | 枚举每种分配，检查已分派任务保留、授权上限及四个目标，共 1,679,616 次 |
 
-第二条命令单独扩展串行收尾的测试，覆盖 65 万张图。该集合与表中的三十二阶段测试有重叠。调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
+第二条命令单独扩展串行收尾的测试，覆盖 65 万张图。该集合与表中的三十二阶段测试有重叠。第三条命令覆盖 20 万张分两批执行的图。每一项后续任务直接或间接依赖全部前置任务，两批最少轮数可分别计算再相加。若某阶段有 `k` 个不同后继均需从启动起至少 `h` 轮才能完成自身和下游，则从本阶段启动起至少需要 `h + ceil(k / 槽数)` 轮。调度器用这个条件提前排除无法按时完成的安排。
+
+调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
 
 矩阵另算一个忽略进程启动、连接、验证和落盘开销的理想模型。默认双机分给快机 `n` 个任务时，时间为 `max(100n, 400(8−n))` 毫秒。枚举 0 到 8 得到最快分配 7 比 1，用时 700 ms。本机的理想用时为 100 ms。`--matrix-scale 5` 或 `10` 等比例延长休眠时间，可观察控制开销在长任务中的占比。
 

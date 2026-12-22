@@ -295,6 +295,15 @@ impl Context {
         Ok((ledger.accept(peer, &req)?, grant))
     }
 
+    /// No supervisor will signal the end of a job that never launched.
+    fn finish_queued(&self, ledger: &Ledger, job: &str, phase: &str) -> Result<bool> {
+        let changed = ledger.set_phase(job, "queued", phase)?;
+        if changed {
+            let _ = self.exits.send(job.into());
+        }
+        Ok(changed)
+    }
+
     /// Start waiting attempts while their pools have room: highest priority
     /// first, then arrival order. Authorization is checked again at launch.
     /// Running attempts are never stopped to make room.
@@ -302,10 +311,7 @@ impl Context {
     fn admit(&self, ledger: &Ledger) -> Result<bool> {
         let mut waiting = false;
         let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
-        let exits = self.exits.clone();
-        let store = Store::open(self.dev.home())?.with_exit_hook(move |job| {
-            let _ = exits.send(job.into());
-        });
+        let mut store = Store::open(self.dev.home())?;
         let mut busy: BTreeMap<String, usize> = BTreeMap::new();
         let mut running = BTreeMap::new();
         for a in ledger.launched()? {
@@ -339,7 +345,7 @@ impl Context {
             let grant = match ledger.authorize(&self.dev, &q.peer, &q.mission, &q.grant_id) {
                 Ok(grant) => grant,
                 Err(e) if e.is::<Refusal>() => {
-                    ledger.set_phase(&q.job, "queued", "denied")?;
+                    self.finish_queued(ledger, &q.job, "denied")?;
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -354,9 +360,13 @@ impl Context {
                 waiting = true;
                 continue;
             }
+            let committed = events::completion_hint(self.exits.clone());
+            let exited = committed.clone();
+            store = store.with_exit_hook(move |job| exited(&job));
             match self.start(ledger, &store, &q, &grant) {
                 Ok(()) => {
                     ledger.set_phase(&q.job, "queued", "launched")?;
+                    committed(&q.job);
                     *busy.entry(grant.pool).or_default() += 1;
                     if let Some((key, _)) = lane {
                         *running.entry(key).or_insert(0) += 1;
@@ -369,7 +379,7 @@ impl Context {
                         "approved program failed its integrity check".into()
                     };
                     ledger.set_inputs(&q.job, &json!({"blocked": reason}).to_string())?;
-                    ledger.set_phase(&q.job, "queued", "blocked")?;
+                    self.finish_queued(ledger, &q.job, "blocked")?;
                 }
                 // Launch not confirmed: stay queued. Ignition deduplicates the retry.
                 Err(_) => waiting = true,
@@ -475,7 +485,7 @@ impl Context {
         let grant = ledger.authorize(&self.dev, peer, &record.mission, &record.grant_id)?;
         if cancel
             && record.phase == "queued"
-            && ledger.set_phase(&record.job, "queued", "cancelled")?
+            && self.finish_queued(ledger, &record.job, "cancelled")?
         {
             record.phase = "cancelled".into();
         }

@@ -391,11 +391,41 @@ fn a_common_tail_leaves_only_ten_waves_for_thirty_predecessors() {
     assert_eq!(unit_schedule(&needs, &declared, 3), (13, 12));
 }
 
+fn gated_schedule(
+    prefix: usize,
+    suffix: &[u32],
+    declared: &[usize],
+    width: usize,
+) -> (usize, usize) {
+    let mut needs = vec![0; prefix];
+    needs.extend(suffix.iter().map(|&deps| {
+        if deps == 0 {
+            (1 << prefix) - 1
+        } else {
+            deps << prefix
+        }
+    }));
+    let order: Vec<_> = (0..prefix)
+        .chain(declared.iter().map(|i| i + prefix))
+        .collect();
+    unit_schedule(&needs, &order, width)
+}
+
+#[test]
+fn shared_descendants_need_capacity_after_the_last_prerequisite() {
+    // Ten roots must finish before any of the next fourteen stages.
+    // On three slots this takes at least 4 + 5 waves. The numbered
+    // suffix fits in groups of three. Its longest chain has length four.
+    let suffix = [0, 0, 0, 7, 0, 0, 13, 49, 2, 110, 68, 384, 2048, 2304];
+    let order = [4, 8, 11, 2, 12, 10, 7, 1, 13, 5, 3, 6, 0, 9];
+    assert_eq!(gated_schedule(10, &suffix, &order, 3), (10, 9));
+}
+
 // Plant full waves by allowing edges only from earlier groups. The volume
 // bound is attained by the original grouping. Appending a barrier and its
 // child adds exactly two serial waves to that bound.
-fn grouped_dags(n: usize, width: usize, tail: bool, cases: usize) {
-    assert_eq!(n % width, 0);
+fn grouped_dags(prefix: usize, n: usize, width: usize, tail: bool, cases: usize) {
+    assert!(prefix + n + usize::from(tail) * 2 <= MAX_STAGES);
     let mut seed = 347u32;
     let mut draw = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -419,17 +449,17 @@ fn grouped_dags(n: usize, width: usize, tail: bool, cases: usize) {
             needs.extend([(1 << n) - 1, 1 << n]);
             declared.extend([n, n + 1]);
         }
-        let (initial, used) = unit_schedule(&needs, &declared, width);
+        let (initial, used) = gated_schedule(prefix, &needs, &declared, width);
         assert_eq!(
             used,
-            n / width + usize::from(tail) * 2,
-            "width={width} trial={trial}"
+            prefix.div_ceil(width) + n.div_ceil(width) + usize::from(tail) * 2,
+            "prefix={prefix} suffix={n} width={width} trial={trial}"
         );
         saved += initial - used;
     }
     println!(
-        "dag groups={} tail={tail} slots={width} cases={cases} saved={saved} suboptimal_cases=0",
-        n / width
+        "dag prefix={prefix} groups={} tail={tail} slots={width} cases={cases} saved={saved} suboptimal_cases=0",
+        n.div_ceil(width)
     );
 }
 
@@ -437,7 +467,7 @@ fn grouped_dags(n: usize, width: usize, tail: bool, cases: usize) {
 #[ignore = "exercise maximum-size graphs with a known optimal schedule"]
 fn bench_full_dag() {
     for (n, width) in [(32, 4), (32, 8), (30, 3), (30, 5), (30, 6)] {
-        grouped_dags(n, width, n == 30, 1_500);
+        grouped_dags(0, n, width, n == 30, 1_500);
     }
 }
 
@@ -459,7 +489,27 @@ fn stress_joined_dags() {
         (16, 4),
         (12, 3),
     ] {
-        grouped_dags(n, width, true, 50_000);
+        grouped_dags(0, n, width, true, 50_000);
+    }
+}
+
+#[test]
+#[ignore = "check graphs with two separate capacity constraints"]
+fn stress_gated_dags() {
+    // Spare slots in the last wave of the prefix cannot run suffix work.
+    for (prefix, n, width) in [
+        (10, 14, 3),
+        (10, 17, 3),
+        (10, 20, 3),
+        (13, 17, 3),
+        (9, 19, 4),
+        (9, 23, 4),
+        (11, 19, 5),
+        (13, 17, 6),
+        (8, 20, 7),
+        (9, 23, 8),
+    ] {
+        grouped_dags(prefix, n, width, false, 20_000);
     }
 }
 
