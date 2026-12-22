@@ -722,6 +722,50 @@ fn a_dependency_is_not_another_grant_budget() {
 }
 
 #[test]
+fn a_grant_freed_by_a_swap_goes_to_only_one_later_stage() {
+    let tmp = tempdir().unwrap();
+    let mut worker = Device::new(tmp.path(), "controller");
+    worker.serve();
+    let [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map(|grant| {
+        program_with_budget(&worker, &worker, grant, SCRIPT, 1);
+        json!({"device":"@local","grant":grant})
+    });
+    // The first augmenting path gives stages 1–5 B,C,D,E,A. Moving stage
+    // 1 back to A frees B. Both 2 and 3 prefer B, but just one can use it.
+    let graph = json!({"id":"swap","mission":"lab","parallelism":5,"stages":[
+        {"id":"one","expect":["data.txt"],"targets":[a,b]},
+        {"id":"two","expect":["data.txt"],"targets":[b,c]},
+        {"id":"three","expect":["data.txt"],"targets":[b,d]},
+        {"id":"four","expect":["data.txt"],"targets":[d,e,f]},
+        {"id":"five","expect":["data.txt"],"targets":[a,e,d]}
+    ]});
+    let preview = input(&worker, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(preview["budget"]["matched"], 5);
+    let picks = ["one", "two", "three", "four", "five"].map(|id| {
+        preview["stages"][id]["preferred"]["grant"]
+            .as_str()
+            .unwrap()
+    });
+    assert_eq!(picks, ["a", "b", "d", "f", "e"]);
+    input(&worker, &["pipeline", "start", "-"], &graph);
+    let result = finish(&worker, "swap");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    for (id, stage) in result["stages"].as_object().unwrap() {
+        let attempts = stage["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["target"], preview["stages"][id]["preferred"]);
+        assert_eq!(attempts[0]["receipt"]["verified"], true);
+    }
+    let programs = json(&worker.home, &["task", "--device", "@local", "programs"]);
+    let grants = programs["programs"].as_array().unwrap();
+    assert_eq!(grants.len(), 6);
+    for grant in grants {
+        let unused = u64::from(grant["grant"] == "c");
+        assert_eq!(grant["remaining_runs"], unused);
+    }
+}
+
+#[test]
 fn preview_and_dispatch_match_across_future_only_grants() {
     let tmp = tempdir().unwrap();
     let mut d = Device::new(tmp.path(), "controller");

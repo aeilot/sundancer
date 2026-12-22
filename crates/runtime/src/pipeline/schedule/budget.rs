@@ -59,6 +59,13 @@ fn stabilize(plans: &[Plan<'_>], selected: &mut [Option<Target>]) {
             if c.target == pick {
                 break;
             }
+            // An earlier swap may have released this grant entirely. Take
+            // the free use before considering another displacement, so the
+            // next stage sees the reduced capacity even when no owner moved.
+            if c.has_capacity(selected) {
+                pick = c.target.clone();
+                break;
+            }
             let mut seen = [false; MAX_STAGES];
             seen[..=i].fill(true);
             if (i + 1..selected.len()).rev().any(|j| {
@@ -201,16 +208,7 @@ pub(super) fn assign<'a>(
     let mut unassigned = Vec::new();
     for (i, ((id, mut choices), pick)) in plans.into_iter().zip(&selected).enumerate() {
         for c in choices.iter_mut().filter(|c| c.eligible) {
-            if pick.as_ref() != Some(&c.target)
-                && let Some(left) = c.remaining
-                && (left as usize) < required
-                && selected
-                    .iter()
-                    .flatten()
-                    .filter(|&t| t == &c.target)
-                    .count()
-                    >= left as usize
-            {
+            if pick.as_ref() != Some(&c.target) && !c.has_capacity(&selected) {
                 c.eligible = false;
                 c.reason = "budget reserved for another stage".into();
                 c.retryable = true;

@@ -35,6 +35,18 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    fn has_capacity(&self, selected: &[Option<Target>]) -> bool {
+        self.remaining.is_none_or(|n| {
+            n as usize > selected.len()
+                || selected
+                    .iter()
+                    .flatten()
+                    .filter(|&t| t == &self.target)
+                    .count()
+                    < n as usize
+        })
+    }
+
     fn blocked(t: &Target, reason: &str, retryable: bool) -> Self {
         Self {
             target: t.clone(),
@@ -396,15 +408,7 @@ fn reserve(
     seen[i] = true;
     let choices = plans[i].1.iter().filter(|c| c.eligible);
     for c in choices.clone() {
-        if c.remaining.is_none_or(|n| {
-            n as usize > selected.len()
-                || selected
-                    .iter()
-                    .flatten()
-                    .filter(|&t| t == &c.target)
-                    .count()
-                    < n as usize
-        }) {
+        if c.has_capacity(selected) {
             selected[i] = Some(c.target.clone());
             return true;
         }

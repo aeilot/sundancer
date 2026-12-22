@@ -130,6 +130,84 @@ fn reassigns_only_tentative_choices_even_with_one_free_slot() -> Result<()> {
 }
 
 #[test]
+fn swapped_grants_preserve_the_first_feasible_assignment() {
+    // Enumerate complete assignments in preference order, independently of
+    // the scheduler's augmenting paths. Stages are already in scarcity order.
+    fn feasible(options: &[Vec<usize>], left: [u32; 6], picked: &mut Vec<usize>) -> bool {
+        let Some((row, tail)) = options.split_first() else {
+            return true;
+        };
+        for &grant in row {
+            if left[grant] > 0 {
+                let mut next = left;
+                next[grant] -= 1;
+                picked.push(grant);
+                if feasible(tail, next, picked) {
+                    return true;
+                }
+                picked.pop();
+            }
+        }
+        false
+    }
+
+    let (snapshot, worker) = fixture(1, 1);
+    let ids = ["s1", "s2", "s3", "s4", "s5"];
+    // All 2 × 2 × 2 × 6 × 6 target orders on one worker. Each grant
+    // has one use, with at most one grant offering an additional use.
+    for mut code in 0..288 {
+        let mut options = [
+            vec![0, 1],
+            vec![1, 2],
+            vec![1, 3],
+            vec![3, 4, 5],
+            vec![0, 4, 3],
+        ];
+        for row in &mut options {
+            for i in 1..row.len() {
+                row.swap(i, code % (i + 1));
+                code /= i + 1;
+            }
+        }
+        for extra in 0..=6 {
+            let left = std::array::from_fn(|i| 1 + u32::from(i == extra));
+            let mut expected = Vec::new();
+            assert!(feasible(&options, left, &mut expected));
+            let plans = ids
+                .into_iter()
+                .zip(&options)
+                .map(|(id, row)| {
+                    let choices = row
+                        .iter()
+                        .map(|&g| {
+                            let mut target = worker[0].clone();
+                            target.grant = g.to_string();
+                            Candidate {
+                                eligible: true,
+                                remaining: Some(left[g]),
+                                ..Candidate::blocked(&target, "", false)
+                            }
+                        })
+                        .collect();
+                    (id, choices)
+                })
+                .collect();
+            let allocation =
+                budget::assign(&snapshot, plans, Vec::new(), BTreeMap::new(), ids.len());
+            assert!(!allocation.budget.insufficient());
+            for (id, grant) in ids.into_iter().zip(expected) {
+                let pick = allocation.choices[id].iter().find(|c| c.eligible).unwrap();
+                assert_eq!(
+                    pick.target.grant,
+                    grant.to_string(),
+                    "{options:?}, {left:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_longer_chain_wins_only_after_scarcity_and_before_declaration_order() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dev = Device::open(&tmp.path().join("controller"))?;
