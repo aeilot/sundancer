@@ -149,6 +149,13 @@ def test(home, dest, capture):
             linux("review", "approve", key, "--confirmation", preview["confirmation"])
             ctl.expect("Review plan", 25)
             ctl.expect("112 samples")
+            # The inline plan can exceed the space left by the device panel.
+            # Confirm only once both target identities are visible at the end.
+            ctl.send("\x1b[F")
+            ctl.expect("Comparison baseline")
+            ctl.expect(owner)
+            ctl.expect(worker)
+            ctl.expect("Y Start")
             ctl.send("y")
             ctl.expect("matrix-" + key)
             ctl.exit_twice()
