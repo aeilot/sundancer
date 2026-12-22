@@ -4,6 +4,7 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+- Local matrices can fill a released slot while collecting outputs. Snapshot pulls overlap up to four distinct object transfers and publish the snapshot only after all checks pass.
 - Pipelines can rearrange tentative choices to fit more stages within grant budgets, including preserving the only usable grant for a later dependency. They prioritize downstream dependencies on a tie and verify completed tasks as soon as the worker signals an exit.
 - Matrix and workflow runs can opt into [ROI scheduling](docs/scheduler.md) with `--roi`. MCP accepts the corresponding `roi_attempt_ms` price. Multi-slot workers can acknowledge queued work while starting earlier tasks.
 - Pipelines and MCP direct tasks reuse recently authenticated connections. Workers still check membership and grants for every operation. Analysis stages can request a completion notification before fetching the original receipt.

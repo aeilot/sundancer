@@ -257,7 +257,7 @@ fn bench_limited_grants() -> Result<()> {
 // Equal durations, one ample grant. All candidates tie, so the same
 // ordered() used by drive determines every dispatch. The reference
 // enumerates full batches independently of the controller's priority.
-fn ready(needs: &[u16], done: u16) -> u16 {
+fn ready(needs: &[u32], done: u32) -> u32 {
     let mut mask = 0;
     for (i, deps) in needs.iter().enumerate() {
         if deps & !done == 0 {
@@ -267,7 +267,7 @@ fn ready(needs: &[u16], done: u16) -> u16 {
     mask & !done
 }
 
-fn minimum_rounds(needs: &[u16], done: u16, slots: usize, memo: &mut [usize]) -> usize {
+fn minimum_rounds(needs: &[u32], done: u32, slots: usize, memo: &mut [usize]) -> usize {
     if memo[done as usize] > 0 {
         return memo[done as usize];
     }
@@ -293,10 +293,10 @@ fn minimum_rounds(needs: &[u16], done: u16, slots: usize, memo: &mut [usize]) ->
     answer
 }
 
-fn rounds(needs: &[u16], order: &[usize], slots: usize) -> usize {
-    let mut done = 0;
+fn rounds(needs: &[u32], order: &[usize], slots: usize) -> usize {
+    let mut done = 0u32;
     let mut count = 0;
-    while done != (1 << needs.len()) - 1 {
+    while (done.count_ones() as usize) < needs.len() {
         let available = ready(needs, done);
         let before = done;
         for i in order
@@ -312,19 +312,18 @@ fn rounds(needs: &[u16], order: &[usize], slots: usize) -> usize {
     count
 }
 
-fn three_slot_schedule(needs: &[u16; 12]) -> (usize, usize, usize) {
-    let (_, targets) = fixture(1, 12);
+fn unit_schedule(needs: &[u32], declared: &[usize], parallelism: usize) -> (usize, usize) {
+    let (_, targets) = fixture(1, needs.len() as u32);
     let spec = Spec {
         id: "parallel".into(),
         mission: "lab".into(),
-        parallelism: 3,
-        stages: needs
+        parallelism,
+        stages: declared
             .iter()
-            .enumerate()
-            .map(|(i, &edges)| {
+            .map(|&i| {
                 let mut s = stage(i, &targets);
                 s.needs = (0..i)
-                    .filter(|j| edges & (1 << j) != 0)
+                    .filter(|j| needs[i] & (1 << j) != 0)
                     .map(|j| format!("s{j}"))
                     .collect();
                 s
@@ -334,18 +333,112 @@ fn three_slot_schedule(needs: &[u16; 12]) -> (usize, usize, usize) {
     let run = |order: Vec<&Stage>| {
         let indices: Vec<_> = order
             .iter()
-            .map(|s| spec.stages.iter().position(|t| t.id == s.id).unwrap())
+            .map(|s| declared[spec.stages.iter().position(|t| t.id == s.id).unwrap()])
             .collect();
         rounds(needs, &indices, spec.parallelism)
     };
-    let optimal = minimum_rounds(needs, 0, spec.parallelism, &mut [0; 4096]);
-    (run(labels(&spec)), run(ordered(&spec)), optimal)
+    (run(labels(&spec)), run(ordered(&spec)))
+}
+
+fn three_slot_schedule(needs: &[u32; 12]) -> (usize, usize, usize) {
+    let (initial, used) = unit_schedule(needs, &std::array::from_fn::<_, 12, _>(|i| i), 3);
+    let optimal = minimum_rounds(needs, 0, 3, &mut [0; 4096]);
+    (initial, used, optimal)
 }
 
 #[test]
 fn free_choice_among_roots_can_cost_a_wave_on_three_slots() {
     let needs = [0, 0, 1, 0, 2, 24, 35, 32, 0, 272, 515, 16];
     assert_eq!(three_slot_schedule(&needs), (5, 4, 4));
+}
+
+#[test]
+fn a_common_tail_leaves_only_ten_waves_for_thirty_predecessors() {
+    // Tasks 0..30 fit in ten consecutive groups of three. All must
+    // precede 30, and only 31 depends on 30. Searching for an impossible
+    // eleven-wave schedule used to consume the whole budget.
+    let needs = [
+        0, 0, 0, 0, 0, 0, 3, 2, 8, 209, 240, 38, 138, 3072, 272, 736, 22144, 2102, 75520, 128,
+        33828, 940084, 1626208, 142441, 8720838, 12585754, 14368044, 22874207, 73310224, 43143680,
+        1073741823, 1073741824,
+    ];
+    let declared = [
+        10, 0, 1, 3, 15, 6, 22, 4, 13, 7, 20, 5, 17, 18, 29, 19, 16, 14, 12, 21, 27, 26, 23, 28, 8,
+        24, 9, 25, 11, 2, 30, 31,
+    ];
+    assert_eq!(unit_schedule(&needs, &declared, 3), (13, 12));
+}
+
+// Plant full waves by allowing edges only from earlier groups. The volume
+// bound is attained by the original grouping. Appending a barrier and its
+// child adds exactly two serial waves to that bound.
+fn grouped_dags(n: usize, width: usize, tail: bool, cases: usize) {
+    assert_eq!(n % width, 0);
+    let mut seed = 347u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as usize
+    };
+    let mut saved = 0;
+    for trial in 0..cases {
+        let density = 2 + draw() % 87;
+        let mut needs: Vec<u32> = (0..n)
+            .map(|i| {
+                (0..i / width * width)
+                    .filter(|_| draw() % 100 < density)
+                    .fold(0, |mask, j| mask | (1 << j))
+            })
+            .collect();
+        let mut declared: Vec<_> = (0..n).collect();
+        for i in (1..n).rev() {
+            declared.swap(i, draw() % (i + 1));
+        }
+        if tail {
+            needs.extend([(1 << n) - 1, 1 << n]);
+            declared.extend([n, n + 1]);
+        }
+        let (initial, used) = unit_schedule(&needs, &declared, width);
+        assert_eq!(
+            used,
+            n / width + usize::from(tail) * 2,
+            "width={width} trial={trial}"
+        );
+        saved += initial - used;
+    }
+    println!(
+        "dag groups={} tail={tail} slots={width} cases={cases} saved={saved} suboptimal_cases=0",
+        n / width
+    );
+}
+
+#[test]
+#[ignore = "exercise maximum-size graphs with a known optimal schedule"]
+fn bench_full_dag() {
+    for (n, width) in [(32, 4), (32, 8), (30, 3), (30, 5), (30, 6)] {
+        grouped_dags(n, width, n == 30, 1_500);
+    }
+}
+
+#[test]
+#[ignore = "extended sweep for wide dependency graphs with a serial tail"]
+fn stress_joined_dags() {
+    for (n, width) in [
+        (30, 3),
+        (30, 5),
+        (30, 6),
+        (28, 4),
+        (28, 7),
+        (24, 8),
+        (24, 3),
+        (24, 4),
+        (24, 6),
+        (21, 3),
+        (18, 3),
+        (16, 4),
+        (12, 3),
+    ] {
+        grouped_dags(n, width, true, 50_000);
+    }
 }
 
 #[test]
@@ -387,8 +480,8 @@ fn bench_dag() {
     for slots in 2..=4 {
         spec.parallelism = slots;
         let (mut original, mut actual, mut best, mut missed) = (0, 0, 0, 0);
-        for mut edges in 0u16..(1 << 15) {
-            let needs: [u16; 6] = std::array::from_fn(|i| {
+        for mut edges in 0u32..(1 << 15) {
+            let needs: [u32; 6] = std::array::from_fn(|i| {
                 let deps = edges & ((1 << i) - 1);
                 edges >>= i;
                 spec.stages[i].needs = (0..i)

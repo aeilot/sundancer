@@ -179,6 +179,9 @@ def exercise(root, capture=None):
             ui.expect("Ask the master agent?")
             ui.send("y")
             ui.expect("Both checks passed.", 25)
+            # The streaming preview can contain the entire reply before the
+            # final turn is committed. /chat off requires an idle agent.
+            ui.expect("Master answered", 25)
             if capture:
                 ui.settle()
                 assert str(root) not in ui.screen()

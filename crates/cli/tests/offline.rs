@@ -174,7 +174,13 @@ fn revoked_grant_blocks_already_queued_work() {
 
 #[test]
 fn asynchronous_admission_respects_both_run_and_pool_limits() {
-    for (mode, pool, per_device) in [("offline", 4, 2), ("offline", 2, 4), ("online", 2, 4)] {
+    for (mode, pool, per_device, global) in [
+        ("offline", 4, 2, 4),
+        ("offline", 2, 4, 4),
+        ("online", 2, 4, 4),
+        ("online", 4, 2, 4),
+        ("online", 4, 4, 2),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let mut node = Device::new(root.path(), "worker");
         node.serve_with(&["--slots", &format!("cpu={pool}")]);
@@ -223,6 +229,7 @@ echo "end $1" >> '{log}'
         let target = format!("{}:limited", node.id);
         let dest = root.path().join("results");
         let cap = per_device.to_string();
+        let concurrency = global.to_string();
         let mut args = vec![
             "matrix",
             "run",
@@ -237,7 +244,7 @@ echo "end $1" >> '{log}'
             "--expect",
             "value.txt",
             "--concurrency",
-            "4",
+            &concurrency,
             "--per-device",
             &cap,
             "--into",
@@ -249,6 +256,8 @@ echo "end $1" >> '{log}'
         let result = json(&node.home, &args);
         assert_eq!(result["valid"], 8, "{result}");
         assert_eq!(result["attempts"], 8);
+        let report = json(&node.home, &["matrix", "report", "capped"]);
+        assert_eq!(report["verified"], 8, "{report}");
         let mut active = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut peak = 0;
@@ -264,6 +273,9 @@ echo "end $1" >> '{log}'
         }
         assert_eq!(seen.len(), 8);
         assert!(active.is_empty());
-        assert_eq!(peak, 2, "{mode} pool={pool} run={per_device}\n{events}");
+        assert_eq!(
+            peak, 2,
+            "{mode} pool={pool} run={per_device} global={global}\n{events}"
+        );
     }
 }

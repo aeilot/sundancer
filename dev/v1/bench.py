@@ -22,10 +22,27 @@ SUITES = {"all": tuple(EXPECTED), "system": ("system",), "chat": ("chat",),
 # Keep the seven-case index comparable with prior reports. Remote pipelines
 # isolate transport reuse and have their own two-case score.
 SUITES["remote"] = ("remote-leaves", "remote-chain")
+SUITES["local"] = ("local",)
+SUITES["snapshot"] = ("snapshot",)
 EXPECTED.update(dict.fromkeys(SUITES["remote"], 8))
+EXPECTED["snapshot"] = 2
 # Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
 PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
           "cache_write_1k": 1.0, "output_1k": 1.0}
+
+
+def read_prices(path, *, chat_only=False):
+    prices = PRICES.copy()
+    if path:
+        overrides = json.loads(path.read_text())
+        if not isinstance(overrides, dict):
+            raise ValueError("expected a JSON object of prices")
+        prices.update(overrides)
+    if prices.keys() != PRICES.keys() or not all(type(x) in (int, float) and 0 <= x < math.inf for x in prices.values()):
+        raise ValueError("expected finite nonnegative prices with known keys")
+    if not prices["attempt"] and not prices["worker_s"] and not chat_only:
+        raise ValueError("a script workload needs a nonzero attempt or worker price")
+    return prices
 
 
 def cost(row, prices):
@@ -63,6 +80,9 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
         if (row["verified"] != expected or row["attempts"] != row["verified"]
                 or row["model_calls"] != (3 if label == "chat" else 0)):
             raise ValueError(f"{label} has missing results or unexpected attempts")
+        if label == "snapshot" and (row.get("input_files"), row.get("input_bytes"),
+                                    row.get("verified_objects")) != (64, 1048576, 65):
+            raise ValueError("incompatible snapshot workload")
         if label == "chat" and (row["reported_calls"] != row["model_calls"] or row["total_tokens"] != 4500
                                 or [row[f"{k}_tokens"] for k in ("input", "cached_input", "cache_write", "output")]
                                 != [2800, 1000, 0, 700]):
@@ -131,12 +151,16 @@ def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
             for _ in range(repeats + 1):
                 with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
                     yield label, run(Path(tmp))
+    if suite == "snapshot":
+        for _ in range(repeats + 1):
+            with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+                yield "snapshot", measure_system(Path(tmp), many_files=True)
     if suite in ("all", "pipeline", "remote"):
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from pipeline_trials(Path(tmp), repeats, remote=suite == "remote")
-    if suite in ("all", "matrix"):
+    if suite in ("all", "matrix", "local"):
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
-            yield from matrix_trials(Path(tmp), repeats, scale, roi, tasks, slots)
+            yield from matrix_trials(Path(tmp), repeats, scale, roi, tasks, slots, local_only=suite == "local")
 
 
 def blocks(repeats, size):
@@ -215,25 +239,17 @@ def main():
         parser.error("limits must be positive and finite")
     if not (args.baseline or args.reference_binary) and (args.max_cost_ratio or args.min_speedup):
         parser.error("relative limits require --baseline or --reference-binary")
-    prices = PRICES.copy()
-    if args.prices:
-        overrides = json.loads(args.prices.read_text())
-        if not isinstance(overrides, dict):
-            parser.error("expected a JSON object of prices")
-        prices.update(overrides)
-    if prices.keys() != PRICES.keys() or not all(type(x) in (int, float) and 0 <= x < math.inf for x in prices.values()):
-        parser.error("expected finite nonnegative prices with known keys")
-    if not prices["attempt"] and not prices["worker_s"] and args.suite != "chat":
-        parser.error("a script workload needs a nonzero attempt or worker price")
     if args.optimize_roi and args.suite not in ("all", "matrix"):
         parser.error("--optimize-roi requires the matrix suite")
     try:
+        prices = read_prices(args.prices, chat_only=args.suite == "chat")
         roi = attempt_ms(prices) if args.optimize_roi else None
     except ValueError as error:
         parser.error(str(error))
     binary = args.binary.resolve(strict=True)
-    if args.out and args.out.resolve() in (binary, args.reference_binary and args.reference_binary.resolve()):
-        parser.error("choose an output path separate from the executables")
+    if args.out and args.out.resolve() in (binary, args.reference_binary and args.reference_binary.resolve(),
+                                            args.prices and args.prices.resolve()):
+        parser.error("choose an output path separate from the inputs")
     os.environ["SUNDANCER_NATIVE_BIN"] = str(binary)
     host = dict(os=platform.system(), arch=platform.machine(), cpus=os.cpu_count())
     report = dict(schema=SCHEMA, host=host, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),

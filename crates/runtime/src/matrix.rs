@@ -6,7 +6,7 @@ mod placement;
 
 use crate::{
     Submit,
-    client::{self, Worker},
+    client::{self, Worker, failure_code},
     plan::{self, Plan},
     report::Receipt,
     terminal, valid_id, valid_name,
@@ -24,7 +24,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use sundancer_beacon::{Device, EndpointId, now_ms, wire::Failure};
+use sundancer_beacon::{Device, EndpointId, now_ms};
 
 /// What defines the run. Resuming requires the same spec.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -916,16 +916,12 @@ impl Runs {
 }
 
 enum Outcome {
+    /// The worker finished and the collecting state is already durable.
+    Collect(Arc<Worker>, Value),
     /// Keep polling this attempt.
     Wait,
     /// The device or link is unavailable; try again later.
     Offline,
-}
-
-fn failure_code(err: &anyhow::Error) -> Option<&str> {
-    err.downcast_ref::<Failure>()
-        .map(|f| f.code.as_str())
-        .or_else(|| err.downcast_ref::<crate::Refusal>().map(|f| f.0))
 }
 
 struct Runner<'a> {
@@ -1111,17 +1107,9 @@ impl Runner<'_> {
             );
             return Ok(json!({"state":"committed"}));
         }
-        // A durable queue acknowledgement lets the controller fill the other
-        // slots while the worker starts the first supervisor. Only a definite
-        // protocol refusal permits switching methods on the same attempt.
-        let request = serde_json::to_value(req)?;
-        if self.settings.async_launch(&self.spec) {
-            let reply = worker.call("task.enqueue", request.clone()).await;
-            if !matches!(&reply, Err(e) if failure_code(e) == Some("UNSUPPORTED")) {
-                return reply;
-            }
-        }
-        worker.call("task.submit", request).await
+        worker
+            .submit_direct(&req, self.settings.async_launch(&self.spec))
+            .await
     }
 
     async fn collect(&self, worker: &Worker, row: &Row, status: &Value) -> Result<Receipt> {
@@ -1301,27 +1289,54 @@ impl Runner<'_> {
                     self.refuse(row, "outcome changed during collection")?;
                     return Ok(Outcome::Wait);
                 }
-                match self.collect(&worker, row, &status).await {
-                    Ok(receipt) => {
-                        self.learn(&receipt);
-                        self.finish(row, "valid", None, None, Some(receipt))?;
-                        return Ok(Outcome::Wait);
-                    }
-                    Err(e)
-                        if failure_code(&e).is_none()
-                            && e.downcast_ref::<client::Interrupted>().is_none() =>
-                    {
-                        self.refuse(row, &format!("collection failed: {e}"))?;
-                        return Ok(Outcome::Wait);
-                    }
-                    Err(e) => e,
+                if self.can_overlap(&worker, row) {
+                    return Ok(Outcome::Collect(worker, status));
                 }
+                return self.download(&worker, row, &status).await;
             }
             Err(e) if row.state == "committed" && failure_code(&e) == Some("NOT_FOUND") => {
                 return Ok(Outcome::Wait);
             }
             Err(e) => e,
         };
+        self.handle_failure(row, err).await
+    }
+
+    /// The only operation left is a local file copy. Single-slot runs and
+    /// resumed transfers retain their strict order. Remote, replicated and
+    /// mixed runs may need the receipt to decide where to dispatch next.
+    fn can_overlap(&self, worker: &Worker, row: &Row) -> bool {
+        matches!(worker, Worker::Local(_))
+            && self.spec.targets.len() == 1
+            && !self.replicated
+            && self.settings.async_launch(&self.spec)
+            && matches!(
+                row.state.as_str(),
+                "starting" | "running" | "queued" | "accepted"
+            )
+    }
+
+    async fn download(&mut self, worker: &Worker, row: &Row, status: &Value) -> Result<Outcome> {
+        let err = match self.collect(worker, row, status).await {
+            Ok(receipt) => {
+                self.learn(&receipt);
+                self.finish(row, "valid", None, None, Some(receipt))?;
+                return Ok(Outcome::Wait);
+            }
+            Err(e)
+                if failure_code(&e).is_none()
+                    && e.downcast_ref::<client::Interrupted>().is_none() =>
+            {
+                self.refuse(row, &format!("collection failed: {e}"))?;
+                return Ok(Outcome::Wait);
+            }
+            Err(e) => e,
+        };
+        self.handle_failure(row, err).await
+    }
+
+    async fn handle_failure(&mut self, row: &Row, err: anyhow::Error) -> Result<Outcome> {
+        let run = &self.spec.run;
         match failure_code(&err) {
             Some(code @ ("BUSY" | "NOT_READY" | "NO_QUORUM")) => {
                 self.runs.observe(run, &row.attempt, None, Some(code))?;
@@ -1446,6 +1461,7 @@ impl Runner<'_> {
             // Monitor the head of each offline queue. Farther queued tasks
             // have already been acknowledged and need no per-task stream yet.
             let mut queued = HashMap::new();
+            let mut completed = Vec::new();
             for row in self.runs.active(&run)? {
                 if self.settings.offline && row.state == "queued" {
                     let position = queued.entry(row.device.clone()).or_insert(0usize);
@@ -1456,9 +1472,20 @@ impl Runner<'_> {
                         continue;
                     }
                 }
-                self.step(&row).await?;
+                if let Outcome::Collect(worker, status) = self.step(&row).await? {
+                    completed.push((row, worker, status));
+                }
             }
+            // Fill slots released by confirmed local completions before
+            // fsync of their files. Keep the original attempt active in the
+            // journal until every download has been verified and recorded.
             let mut active = self.runs.active(&run)?;
+            if !completed.is_empty() {
+                active.retain(|row| {
+                    row.state != "collecting"
+                        || !completed.iter().any(|(r, _, _)| r.attempt == row.attempt)
+                });
+            }
             let mut load = HashMap::new();
             for row in &active {
                 *load.entry(row.device.clone()).or_default() += 1;
@@ -1517,6 +1544,9 @@ impl Runner<'_> {
                     *load.entry(row.device.clone()).or_default() += 1;
                     active.push(row);
                 }
+            }
+            for (row, worker, status) in completed {
+                self.download(&worker, &row, &status).await?;
             }
             // Skip full matrix aggregation while a worker is still running.
             if active.is_empty()
@@ -1963,6 +1993,37 @@ mod tests {
         assert_eq!(active[0].attempt, rows[0].attempt);
         assert_eq!(active[0].state, "collecting");
         assert_eq!(reopened.next_pending("bench", None)?.unwrap().2, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn only_new_completions_on_a_parallel_local_queue_can_overlap() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut config = spec();
+        config.targets[0].device = dev.id().to_string();
+        let mut runner = runner(&dev, config)?;
+        let worker = Worker::Local(dev.clone());
+        let device = dev.id().to_string();
+        runner.runs.begin("bench", "c000-r1", 1, &device)?;
+        let mut row = runner.runs.active("bench")?.remove(0);
+        runner.settings.per_device = Some(2);
+        assert!(!runner.can_overlap(&worker, &row));
+        row.state = "collecting".into();
+        assert!(!runner.can_overlap(&worker, &row));
+        row.state = "running".into();
+        assert!(runner.can_overlap(&worker, &row));
+        runner.settings.per_device = Some(1);
+        assert!(!runner.can_overlap(&worker, &row));
+        runner.settings.per_device = Some(2);
+        runner.settings.offline = true;
+        assert!(!runner.can_overlap(&worker, &row));
+        runner.settings.offline = false;
+        runner.replicated = true;
+        assert!(!runner.can_overlap(&worker, &row));
+        runner.replicated = false;
+        runner.spec.targets.push(spec().targets.remove(0));
+        assert!(!runner.can_overlap(&worker, &row));
         Ok(())
     }
 

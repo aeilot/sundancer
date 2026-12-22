@@ -153,6 +153,18 @@ impl<'a> Harness<'a> {
         grant: &str,
         args: Vec<String>,
     ) -> Result<Value> {
+        self.start_with_admission(mission, task, grant, args, false)
+            .await
+    }
+
+    pub(crate) async fn start_with_admission(
+        &self,
+        mission: &str,
+        task: &str,
+        grant: &str,
+        args: Vec<String>,
+        defer_launch: bool,
+    ) -> Result<Value> {
         ids(&[mission, grant])?;
         // The target may not yet have learned about the controller's group.
         // A direct request must not replace a committed assignment.
@@ -169,10 +181,7 @@ impl<'a> Harness<'a> {
             priority: 0,
             queue: None,
         };
-        let status = self
-            .worker
-            .call("task.submit", serde_json::to_value(&req)?)
-            .await?;
+        let status = self.worker.submit_direct(&req, defer_launch).await?;
         ensure!(
             status["grant_id"] == grant && status["args"] == json!(req.args),
             "unexpected task receipt"

@@ -206,3 +206,73 @@ fn pull_reuses_objects_rebinds_data_and_rechecks_bytes_before_execution() {
         1
     );
 }
+
+#[test]
+fn a_bad_partial_never_publishes_a_partial_snapshot_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempdir().unwrap();
+    let mut sender = Device::new(root.path(), "sender");
+    let receiver = Device::new(root.path(), "receiver");
+    sender.serve();
+    receiver.join(&sender);
+    let files = root.path().join("inputs");
+    fs::create_dir(&files).unwrap();
+    for i in 0..12u8 {
+        fs::write(files.join(i.to_string()), vec![i; 8192]).unwrap();
+    }
+    fs::copy(files.join("0"), files.join("duplicate")).unwrap();
+    let source = json(
+        &sender.home,
+        &[
+            "snapshot",
+            "create",
+            "--name",
+            "many",
+            "--file",
+            &format!("many={}", files.display()),
+        ],
+    );
+    let share = json(
+        &sender.home,
+        &["snapshot", "share", "many", "--peer", &receiver.id],
+    );
+    assert_eq!(share["objects"], 12);
+    let pull = [
+        "snapshot",
+        "pull",
+        "--from",
+        &sender.id,
+        "--via",
+        &sender.addr,
+        "--no-mdns",
+        "--name",
+        "copy",
+        "--share",
+        share["id"].as_str().unwrap(),
+    ];
+    let objects = receiver.home.join("strata/objects");
+    fs::create_dir_all(&objects).unwrap();
+    let bad = source["entries"][0]["digest"].as_str().unwrap();
+    let partial = objects.join(format!(".{bad}.part"));
+    fs::write(&partial, b"invalid prefix").unwrap();
+    refused(&receiver.home, &pull, "digest mismatch");
+    assert!(!partial.exists() && !objects.join(bad).exists());
+    let verify = ["snapshot", "verify", "copy", "--exact"];
+    refused(&receiver.home, &verify, "unknown snapshot");
+    let retry = json(&receiver.home, &pull);
+    assert_eq!(
+        retry["downloaded_objects"].as_u64().unwrap() + retry["reused_objects"].as_u64().unwrap(),
+        12
+    );
+    assert_eq!(retry["manifest"], share["manifest"]);
+    assert_eq!(json(&receiver.home, &verify)["verified"], 13);
+    for entry in fs::read_dir(&objects).unwrap() {
+        let object = entry.unwrap();
+        assert!(!object.file_name().to_string_lossy().ends_with(".part"));
+        assert_eq!(
+            object.metadata().unwrap().permissions().mode() & 0o777,
+            0o400
+        );
+    }
+    assert_eq!(json(&receiver.home, &pull)["reused_objects"], 12);
+}

@@ -1,8 +1,12 @@
 """Fast checks for the scoring contract. No native executable required."""
+import hashlib
+import json
 import math
+from pathlib import Path
+import tempfile
 import unittest
 
-from bench import PRICES, attempt_ms, blocks, compare, cost, ideal_matrix, relative, roi_interval, summarize
+from bench import PRICES, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix, read_prices, relative, roi_interval, summarize
 
 
 def sample(**metrics):
@@ -12,6 +16,63 @@ def sample(**metrics):
 
 
 class Scoring(unittest.TestCase):
+    def test_many_file_trials_are_separate_and_require_the_full_manifest(self):
+        self.assertEqual(len(SUITES["all"]), 7)
+        self.assertNotIn("snapshot", SUITES["all"])
+        row = sample(input_files=64, input_bytes=1048576, verified_objects=65)
+        self.assertEqual(summarize("snapshot", [row], PRICES)["verified_per_s"], 2)
+        for bad in [sample(), dict(row, verified_objects=64), dict(row, input_bytes=0)]:
+            with self.assertRaises(ValueError):
+                summarize("snapshot", [bad], PRICES)
+
+    def test_price_overrides_are_shared_and_do_not_change_defaults(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prices.json"
+            path.write_text('{"worker_s": 0.25}')
+            self.assertEqual(read_prices(path), dict(PRICES, worker_s=0.25))
+            self.assertEqual(read_prices(None)["worker_s"], 1)
+            for invalid in ([], {"worker_s": -1}, {"attempt": True}, {"other": 0},
+                            {"worker_s": float("inf")}, {"attempt": 0, "worker_s": 0}):
+                path.write_text(json.dumps(invalid))
+                with self.subTest(prices=invalid), self.assertRaises(ValueError):
+                    read_prices(path)
+            self.assertEqual(read_prices(path, chat_only=True)["attempt"], 0)
+
+    def test_receipt_and_download_must_both_match_the_requested_output(self):
+        from bench_policy import verified_samples
+
+        summary = dict(tasks=2, valid=2, attempts=2, retried=0)
+        samples = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for arg in ("1", "2"):
+                expected = (arg + "\n").encode()
+                (root / arg).mkdir()
+                (root / arg / "value.txt").write_bytes(expected)
+                artifact = dict(name="value.txt", digest=hashlib.sha256(expected).hexdigest())
+                receipt = dict(program=dict(digest="script"), elapsed_ms=20, artifacts=[artifact])
+                samples.append(dict(attempt=arg, task=arg, args=[arg], receipt=receipt))
+
+            def check():
+                report = dict(verified=2, missing=0, samples=samples)
+                (root / "report.json").write_text(json.dumps(report))
+                return verified_samples(summary, root, 2, "script")
+
+            self.assertEqual(check(), samples)
+            for field, value in [("task", "1"), ("attempt", "1"), ("args", ["2", "3"])]:
+                old = samples[1][field]
+                samples[1][field] = value
+                with self.subTest(field=field), self.assertRaises(AssertionError):
+                    check()
+                samples[1][field] = old
+            (root / "2" / "value.txt").write_bytes(b"wrong")
+            with self.assertRaises(AssertionError):
+                check()
+            (root / "2" / "value.txt").write_bytes(b"2\n")
+            samples[1]["receipt"]["artifacts"][0]["digest"] = "wrong"
+            with self.assertRaises(AssertionError):
+                check()
+
     def test_interleaving_keeps_the_requested_repeats_and_swaps_order(self):
         self.assertEqual(list(blocks(11, 5)), [
             (0, "reference", 5), (0, "current", 5),

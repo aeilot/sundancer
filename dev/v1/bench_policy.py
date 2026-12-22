@@ -95,7 +95,25 @@ def pipeline_trials(root: Path, repeats: int, remote=False):
                               attempts=len(attempts), verified=len(progress), model_calls=calls)
 
 
-def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots=1):
+def verified_samples(summary, into, tasks, digest):
+    report = json.loads((into / "report.json").read_text())
+    assert summary["tasks"] == summary["valid"] == summary["attempts"] == report["verified"] == tasks
+    assert summary["retried"] == report["missing"] == 0
+    samples = report["samples"]
+    assert len({s["attempt"] for s in samples}) == len({s["task"] for s in samples}) == len(samples) == tasks
+    assert {tuple(s["args"]) for s in samples} == {(str(i),) for i in range(1, tasks + 1)}
+    for sample in samples:
+        receipt = sample["receipt"]
+        assert receipt["program"]["digest"] == digest
+        assert type(receipt["elapsed_ms"]) is int and receipt["elapsed_ms"] >= 0
+        artifact, = receipt["artifacts"]
+        expected = (sample["args"][0] + "\n").encode()
+        assert (into / sample["task"] / "value.txt").read_bytes() == expected
+        assert artifact["name"] == "value.txt" and artifact["digest"] == hashlib.sha256(expected).hexdigest()
+    return samples
+
+
+def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots=1, local_only=False):
     """Compare local execution with the same slot count on two unequal workers."""
     env = dict(_env(root, "ctl"), SUNDANCER_BENCH_DELAY=f"{0.025 * scale:.3f}")
     script = root / "delay.sh"
@@ -103,7 +121,8 @@ def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots
     ctl = native(env, "node", "id")
     with serve(env) as address, ExitStack() as stack:
         targets, workers, devices, digests = [], [], {}, set()
-        for name, delay in [("fast", 0.10), ("slow", 0.40)]:
+        peers = [] if local_only else [("fast", 0.10), ("slow", 0.40)]
+        for name, delay in peers:
             worker = dict(_env(root, name), SUNDANCER_BENCH_DELAY=f"{delay * scale:.3f}")
             peer = native(worker, "node", "id")
             invite = native(env, "fleet", "invite", "--for", peer)
@@ -116,11 +135,14 @@ def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots
             targets.extend([f"--target={peer}:delay", f"--route={peer}={route}"])
             workers.append(worker)
             devices[peer] = name
+        grant = json.loads(native(env, "grant", "add", "--id=delay", "--mission=policy", "--peer", ctl,
+                                  "--script", script, "--interpreter=/bin/sh", f"--arg=1..{tasks}",
+                                  "--output=value.txt", "--timeout=10"))
+        digests.add(grant["digest"])
         assert len(digests) == 1
-        native(env, "grant", "add", "--id=delay", "--mission=policy", "--peer", ctl,
-               "--script", script, "--interpreter=/bin/sh", f"--arg=1..{tasks}", "--output=value.txt", "--timeout=10")
         devices[ctl] = "local"
-        for label, trial in _pairs(("online", "offline", "local"), repeats):
+        labels = ("local",) if local_only else ("online", "offline", "local")
+        for label, trial in _pairs(labels, repeats):
             run = f"{label}-{trial}"
             into = root / run
             args = ["matrix", "run", "--id", run, "--mission=policy", f"--param=n=1..{tasks}", "--expect=value.txt",
@@ -136,20 +158,18 @@ def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots
             start = perf_counter()
             summary = json.loads(native(env, *args, timeout=30 + tasks * (1 + 0.4 * scale)))
             wall = (perf_counter() - start) * 1000
-            report = json.loads((into / "report.json").read_text())
-            assert summary["tasks"] == summary["valid"] == summary["attempts"] == report["verified"] == tasks
-            assert summary["retried"] == report["missing"] == 0
+            samples = verified_samples(summary, into, tasks, grant["digest"])
             counts = {devices[d["device"]]: d["valid"] for d in summary["devices"]}
             assert sum(counts.values()) == tasks
-            samples = report["samples"]
-            assert len({s["attempt"] for s in samples}) == len(samples) == tasks
-            assert all(s["receipt"]["program"]["digest"] in digests for s in samples)
-            assert sorted(int(s["args"][0]) for s in samples) == list(range(1, tasks + 1))
             work = {name: 0 for name in counts}
+            observed = {name: 0 for name in counts}
             for sample in samples:
-                assert (into / sample["task"] / "value.txt").read_text() == sample["args"][0] + "\n"
                 receipt = sample["receipt"]
-                work[devices[receipt["device"]]] += receipt["elapsed_ms"]
+                name = devices[receipt["device"]]
+                assert (name == "local") == (label == "local")
+                observed[name] += 1
+                work[name] += receipt["elapsed_ms"]
+            assert observed == counts
             calls = _calls(env, *workers)
             if label == "local":
                 floor = math.ceil(tasks / (2 * slots)) * 25
@@ -160,5 +180,5 @@ def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots
                                  max(s["receipt"]["elapsed_ms"] for s in samples))
             yield label, dict(wall_ms=wall, worker_ms=sum(work.values()),
                               measured_floor_ms=measured_floor, service_fraction=measured_floor / wall,
-                              attempts=summary["attempts"], verified=report["verified"], model_calls=calls,
+                              attempts=summary["attempts"], verified=len(samples), model_calls=calls,
                               ideal_ms=floor * scale, **counts)

@@ -94,7 +94,18 @@ impl Dispatch<'_> {
 
     async fn task(&self, h: &Harness<'_>, a: &mut Attempt, stop: bool) -> Result<Next> {
         let mission = &self.pipeline.spec.mission;
-        let start = || h.start(mission, &a.id, &a.target.grant, self.stage.args.clone());
+        // A durable queue acknowledgement still occupies a pipeline slot.
+        // Successors require the verified terminal receipt below.
+        let defer_launch = self.fresh && self.pipeline.spec.parallelism > 1;
+        let start = || {
+            h.start_with_admission(
+                mission,
+                &a.id,
+                &a.target.grant,
+                self.stage.args.clone(),
+                defer_launch,
+            )
+        };
         let mut receipt = if self.fresh {
             start().await?
         } else if stop {
