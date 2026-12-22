@@ -1,83 +1,77 @@
-# 调度与优先级
+# Scheduling, admission and priorities
 
-Runtime 采用两级调度。每个 Mission 独立选择工作放在哪里，同一台设备上的所有 Mission 共享本机准入决策。日常调度由程序完成。
+Runtime makes two decisions. A controller chooses a target under the mission's constraints. Each worker admits work from all missions under its own resource and permission limits. A planner can propose work. Scheduling, deterministic retries, transport and verification consume no model calls.
 
-用[调度与系统基准](benchmarks.md)可以检查授权分配、依赖图完工轮数和异构队列的理论最优解，并在本机实测交付量、耗时和成本。
+## Pipeline budgets and placement
 
-## 已实现的矩阵调度
+A [pipeline](pipelines.md) runs in its own controller process for a mission without a replicated dispatch group. The [budget matcher](../crates/runtime/src/pipeline/schedule/budget.rs) and [driver](../crates/runtime/src/pipeline/drive.rs) share the following rules.
 
-发起设备的控制器根据目标设备、已有授权、剩余执行次数、全局并发上限和每端并发上限选取任务。`--each-target` 把每个样本固定到指定机器。分摊模式允许工作在获准设备之间分配。显式建组时控制器向 Leader 提交分派。Worker 用本机队列、资源池和优先级执行准入。暂停只影响新分派，恢复时原控制器优先，运行中的作业不会被抢占。调度不消耗模型额度。
+1. Include every reachable, unstarted stage, even if it depends on another stage. Remove descendants of failed branches. Consider a retry only after a confirmed, eligible outcome. Avoid new observations when stopped, full or without ready work.
+2. Observe the candidate devices and grants, including targets used exclusively by a later stage. Check membership, scope, digest, optional snapshot ID, argument rules, permitted outputs, resources, capacity and any requested model budget. Treat temporary unavailability separately from a confirmed refusal.
+3. Match one attempt per stage against remaining grant capacity. Reassign tentative choices along alternative paths to preserve a feasible full assignment. Stabilize earlier preferences without reducing the number of matches. If a swap frees a use, account for it immediately when a later stage claims it. Keep a previous feasible finite assignment on a subsequent round when possible.
+4. Only stages with verified dependencies can occupy an available slot. Persist an attempt and target before submission. The worker is still authoritative. An acknowledgement can refer to a durable queue entry. It consumes a pipeline slot and never releases a successor by itself.
 
-### 根据历史收据分摊任务
+For example, if two serial stages share one remaining use, the preview reports `required=2`, `matched=1` and `shortfall=1`. Start refuses before creating the controller or consuming a use. A stage with multiple eligible grants can give up its first choice to preserve another stage's only usable grant. See the [CLI regressions](../crates/cli/tests/pipeline.rs).
 
-控制器查看本机最近 512 份矩阵收据，只使用最近 24 小时内已核验的其他运行。同一设备的授权和程序必须与当前一致，各设备必须运行相同摘要和快照，且至少有两组当前参数在所有设备上都测过。每组参数取每台设备最新的正耗时，按相同参数集合求平均。缺少可比数据时，优先选择已有任务较少的设备。不会为测速消耗授权或模型调用。
+| `budget.status` | Meaning and action |
+| --- | --- |
+| `sufficient` | A matching exists under the current observations. A concurrent client, revocation, expiry or load change can invalidate it. |
+| `insufficient` | A finite shortfall remains even allowing for transient targets. Inspect `unassigned` and obtain sufficient uses or change the plan. |
+| `incompatible` | A pinned script or input has no eligible or transient match. Inspect `incompatible`. Increasing the use count alone cannot fix it. |
+| `unconfirmed` | The full assignment is unproved. Inspect each candidate. A temporary failure can recover. Unpinned independent branches can make progress. |
 
-默认在线分摊时，只有所有设备本轮都交付过有效结果、授权无次数上限时，才启用耗时估计。若已有任务的快设备有望在慢设备完成一项新任务之前做完全部剩余任务，控制器会等快设备释放槽位。为防止等待失控，只考虑正在运行且连接正常的槽位。每个槽位的等待期限从进入运行状态计起，最多两秒。实际速度与历史不符时按更保守的速度估计。
+A preview does not reserve grants or guarantee every possible retry. A hypothetical assignment through an unreachable target cannot be dispatched. Confirmed incompatibility and grant contention have separate diagnostics. A stage with only one target cannot move to a different worker.
 
-### 按成本和速度选择分配
+### Order ready work
 
-`matrix run` 和 `workflow run` 可加 `--roi`。MCP 的 `start_matrix` 和 `start_workflow` 对应 `roi_attempt_ms`。用每次尝试的固定费用除以每个 Worker 秒的费用，再乘 1000，得到整数毫秒。默认 `--roi` 相当于 `--roi=10`，即每次尝试另收 10 毫秒的等价费用。只按执行时间计费时填 `--roi=0`。只收固定费用时省略该选项即可。恢复时沿用首次运行的目标和单价。
+The controller favors constrained stages. For independent stages the initial order is the declaration order. For a dependency graph the scheduler labels stages from sinks to roots. With at most 32 stages it can store each set of direct parents as a single 32-bit mask. It resolves stage names once, translates these masks to positions in the resulting order and reuses them to simulate unit-duration rounds. If the initial order exceeds the lower bound, a bounded search examines up to 4,096 nodes, including partial choices within a round. The bound accounts for the longest dependency chain and the work that must fit after a stage finishes. Shared descendants count once. Thirty independent stages feeding a two-stage serial tail on three slots need at least twelve rounds. If ten stages must all finish before any of the next fourteen can start, the same three slots need at least four plus five rounds.
 
-对于相同数量的有效结果，[ROI 指数](benchmarks.md#roi-指数)在预计完工时间和总成本的乘积最小时最高。控制器从最短可行时间开始，每次延长到下一台较便宜的设备多出可用槽位的时刻。在每个时刻，先填单位耗时较短的槽位，保留乘积最小的分法。相同乘积优先提前完工。例如两台单槽设备分别需要 100 和 400 毫秒，默认速度优先的离线计划分成 7 份和 1 份，耗时 700 毫秒。用 `--roi` 会把 8 份都交给快机，耗时 800 毫秒，预计成本从 1180 减到 880 个等价毫秒。
+When the ready stages can fill several consecutive rounds and swapping their order cannot delay another branch, the search selects a set of stages for those rounds together. For example, when two full rounds of prerequisites must finish before a branch can start, exchanging their order cannot change the third round. A stage with no successors, or with only successors that already need every ready stage, can wait. Stop the batch before an earlier start could unlock another branch.
 
-启用此选项会先核验候选设备的程序和授权次数。没有可比收据时沿用原分摊方式。`--each-target` 保持固定分派。在线模式下，只有计划内的设备正在执行且连接正常时才会留空其他槽位，最长等待该任务的预计耗时加 250 毫秒，上限 30 秒。掉线、超时或授权不足时其他可用设备可以接手尚未派出的任务。每台设备上的耗时恒定、所有槽位可独立并发、每次都成功时可算出该模型的最优分配。共享并发不足、已有任务的进度、传输时间和输入差异都会影响实际结果。
+Each choice must leave enough capacity to start later tasks by their latest feasible round. If the remaining prerequisites cannot fit in this batch, the successor cannot start in the first round after it. Deferring a ready task imposes the same restriction on its descendants. The search drops a branch if the remaining slots cannot meet these deadlines. Only a complete schedule with fewer rounds changes the priority. Real dispatch fills free slots without waiting for a simulated round boundary.
 
-### 预先分派和离线执行
+For retries prefer an unused eligible target. An analysis stage considers known quota availability and reported usage, excluding exhausted candidates. Script placement does not consult model quota. The load estimate is `(max(one-minute load, running) + queued + tentative reservations) / parallelism`. Lower known pressure wins among comparable candidates. The original order resolves remaining ties. Inspect the recorded candidate reasons and actual target after dispatch.
 
-在线模式下，非复制 Mission 的每端并发大于一时，控制器可用 `task.enqueue` 在首个进程启动期间提交其他尝试。Worker 写入持久队列后可立即确认。开始执行前仍按优先级、授权和资源池检查准入。旧端明确不支持时沿用同一尝试 ID 调用 `task.submit`。连接中断后按原 ID 恢复。多设备共享 ROI 计划使用同步的启动回复，以便判断已选设备是否真的在执行。
+A pipeline can cache up to eight idle remote connections. Direct MCP work can reuse one. Require the same device, membership revision and route, a live connection and less than ten seconds since return. Authorization is checked per operation. A notification wakes the controller to verify a receipt. A lost acknowledgement never permits changing the attempt ID or repeating an unresolved provider call.
 
-只有一个本机目标且允许异步提交时，控制器会在确认脚本成功、持久记录进入 `collecting` 后，先把空出的执行槽位分给下一项任务，再在同一轮回收文件。原尝试在校验完成前仍保留在日志中，不能计入有效产出。单槽、远端、复制组和恢复中的文件回收沿用原顺序。
+## Matrix placement
 
-`--offline` 让控制器预先提交当前阶段全部任务。总样本上限为 1024，含复测。CLI 的全局并发必须至少等于目标数。每台设备分得全局并发除以目标数后向下取整的额度，再取它和 `--per-device` 中较小的值。余数留空，资源池可以进一步限流。TUI 默认每端一次。正在执行的作业在 Worker 重启后仍计入该额度。
+In shared mode, divide the parameter grid among authorized devices. `--each-target` fixes a copy of every sample to each target. Check remaining execution uses, global concurrency and any `--per-device` cap. Replicated missions also require a committed assignment. Pause holds new submissions. It cannot withdraw acknowledged work.
 
-预检后若有可比的历史收据，控制器假设同一设备上的各项任务耗时相同、槽位固定，用剩余授权和已有任务计算最短可行完工时间，再在这个时间内优先使用耗时短的设备。例如两台单槽设备分别需要 1 秒和 4 秒，8 个样本分成 7 和 1 个，预计 7 秒完成。实际耗时还取决于输入、其他任务和连接状况。`--each-target` 的固定分配不受影响。
+### Estimate service time
 
-队列按提交设备、Mission 和 Run 隔离。任务、参数、优先级和额度一经接收便不可改写。执行端在启动每个作业前再次核对成员和授权。已收任务会占用授权次数，暂停控制器不能取回这些次数。撤销可阻止后续启动和结果读取，不终止已启动的进程。
+Inspect the latest 512 local matrix receipts. Use verified results from other runs within 24 hours. Require compatible device grants and programs, identical digest and snapshot across workers, and at least two current parameter combinations previously measured on every device. Use each device's latest positive duration per shared combination and average over the same set. Otherwise prefer the less occupied worker. Estimation launches no calibration tasks.
 
-`offline.received` 统计已由执行端确认、仍在进行或已经有效的样本。Raft 提交后还需目标端确认。`offline.ready` 只在所有样本均有证据时为真。两阶段运行中，第一轮收齐后可暂时离线，随后要恢复控制器来核验和选择第二轮。`/resume` 先按原尝试 ID 对账。重试会使用新的尝试 ID 并计入授权。
+Default online sharing uses the estimate only after every device has returned a valid result in this run and grants are unlimited. The controller can wait if a busy fast lane could finish all outstanding work before a slower lane completes one more job. Only a running, connected lane qualifies. Wait up to two seconds from its running transition and use a more conservative estimate if live speed falls behind the history.
 
-## 多阶段任务的跨设备选址
+### Balance cost and completion time
 
-[Pipeline](pipelines.zh-CN.md) 使用独立控制进程，适用于尚未建立复制组的 Mission。每一轮先取出依赖已满足的阶段，每台候选设备只查询一次能力信息，每份授权只取一次快照。可选目标少的阶段优先。同等条件下，从末端逆向标记依赖图，优先启动能更早解锁后续工作的阶段，完全相同时保留声明顺序。
+`matrix run` and `workflow run` accept `--roi[=MILLISECONDS]`. The MCP inputs for `start_matrix` and `start_workflow` use `roi_attempt_ms`. Compute `1000 × fixed cost per attempt / cost per worker-second` as an integer. The default for the bare flag is 10. Use `--roi=0` when only worker time costs money. Omit the option if all cost is fixed per attempt. Resume retains the approved settings.
 
-控制器启动时计算一次依赖优先级。若等时任务模拟的轮数超过已知下界，控制器最多再检查 4,096 个搜索节点，包含尚未选满一轮的部分选择。下界同时考虑依赖链和各阶段之后的工作量。三个槽位先执行 10 个前置任务，全部完成后再执行 14 个任务，即使每批内部都没有依赖，仍至少需要 4 + 5 轮。多个分支共享的后继只计一次。
+For a fixed count of verified outputs, maximizing the [ROI index](benchmarks.md#roi-index) minimizes the product of projected completion time and total cost. Starting at the earliest feasible finish, check each subsequent deadline at which a cheaper lane gains capacity. Fill lower-cost slots first at each deadline. Equal products favor the earlier finish.
 
-若连续几轮都能用当前就绪任务填满，且交换顺序不会拖延其他任务，搜索只选这几轮要执行的任务集合。例如，前两轮只能完成前置任务时，交换它们的先后顺序不会改变第三轮可启动的任务。如果中途能启动一个只依赖部分前置任务的分支，搜索会在该分支可能启动前结束合并。没有后继的任务或只通往共同汇总步骤的任务可以后移。
+For eight jobs and single-slot workers taking 100 and 400 ms, the offline speed objective assigns seven and one. It finishes in 700 ms at a projected cost of 1,180 equivalent ms including 10 ms per attempt. The ROI objective assigns eight to the fast worker. It finishes in 800 ms at a cost of 880 equivalent ms.
 
-每次选择都会检查剩余任务能否赶上各自的最迟启动轮次。若某个任务的前置条件在选定的几轮内无法全部满足，紧接着的一轮也无法启动它。推迟某个就绪任务时，其全部后继也受这个限制。若剩余容量不足，立即排除这一分支。只在找到轮数更少的完整方案时修改优先级。实际运行中有空槽就可以启动就绪任务，无需等待整轮完成。
+This option checks programs and capacity before launch. With insufficient timing evidence, use normal placement. Fixed comparisons stay fixed. Online ROI waits only for connected, running work in the plan, for its estimated duration plus 250 ms capped at 30 seconds. An unavailable or over-budget lane can release **undispatched** work to another eligible device. The model assumes stable service times, independent slots and successful attempts. Shared capacity, transfer time, work already in progress and input variation can change the observed result.
 
-每条流水线最多保留 8 个空闲的远端连接，MCP 直接任务保留 1 个。只复用最近 10 秒内归还、设备身份和入组版本一致、路由参数相同且未关闭的连接。每次重新检查授权。脚本和分析完成通知仅触发回执核验，连接中断时不会自动重发模型调用。
+### Dispatch and offline queues
 
-多槽流水线首次提交脚本时可在 Worker 持久入队后收到确认。排队的阶段仍占一个流水线槽位，依赖它的阶段必须等到最终收据核验通过。旧端明确拒绝新方法时才切换到同步提交，控制器恢复时先用原尝试 ID 查状态。分析调用仍走独立的用量检查和恢复流程。
+Online, non-replicated workers with more than one available per-device slot can acknowledge `task.enqueue` before process startup. Fall back to `task.submit` under the same ID only on an explicit `UNSUPPORTED` response. Shared multi-device ROI uses synchronous replies to distinguish real execution from a queue acknowledgement.
 
-若剩余授权有限，控制器先为所有就绪阶段试分配，再按空闲槽位提交。当某阶段没有可用次数时，控制器尝试把本轮尚未提交的其他阶段换到备选授权，直到找到可行分配或用尽选择。还有可替代的入口时，控制器会用本轮已查询到的授权估算后续需求，尽量给下游留下唯一可用的次数。没有就绪的阶段不占用执行槽，也不会触发额外的设备查询。预览能看到所有目标，执行时只利用就绪目标的最新观测。实际接单时仍由 Worker 判定。
+For one local target with asynchronous admission, persist a successful attempt as `collecting` with its manifest, fill newly available slots, then copy files in the same controller pass. Only verified copies count as valid. Single-slot, remote, replicated and resumed transfers preserve the stricter ordering. See [collection recovery](workflow.md#collection-recovery).
 
-1. 按脚本或分析授权、参数、输出、预算、资源要求过滤。设备不可达或超过负载阈值可等待，所有候选都被明确拒绝时停止该阶段。单个目标表示固定设备。
-2. 重试时优先尚未尝试过的可用目标。分析阶段再比较已知可用额度、已报告的使用比例，跳过耗尽的候选。其他阶段不看模型额度。
-3. 以 `(max(一分钟负载, 运行数) + 排队数 + 本轮预留数) / 并行度` 估算压力。已知压力较低的候选优先，同分按输入顺序。状态记录选中原因和实际授权。
-4. 提交前先持久化目标和尝试 ID。确实未发出可重新选址。回执丢失后查原设备，同一脚本尝试允许按原 ID 幂等恢复，模型调用只查询原收据。已确认的失败或超时才可按预算重试脚本。分析阶段仅在明确的额度拒绝后重试。
+`--offline` preloads the current stage. Limit the full run to 1,024 samples including retests. Require global concurrency at least equal to the number of targets. Each worker receives `min(floor(global / targets), per-device limit)` slots. Unused remainder stays idle. The terminal defaults to one slot per device. Running jobs count after a worker restart.
 
-脚本结束时，Worker 会唤醒等待中的队列和进度订阅。短脚本有时先退出，启动记录才写完。两件事都完成后再发送通知，避免订阅者仍读到排队状态。未启动就被取消或拒绝的任务会在状态写入后直接通知。控制器仍需核对原始回执并验证产物，才会让依赖阶段继续。丢失通知、断线或节点重启时，定时检查与原 ID 对账仍可恢复进度。
+With comparable measurements, compute the earliest feasible deadline under fixed slots, existing load and remaining grant uses, then favor faster workers within that deadline. Queue identity includes the caller, mission and run. The worker rechecks access at launch. Acknowledged attempts already consume uses. Revocation can stop a future launch or read. Cancel running work separately.
 
-## Worker 控制本机准入
+`offline.received` counts confirmed samples in progress or valid. Raft commitment alone is insufficient. `offline.ready` requires evidence for all samples. A two-stage run can finish its first accepted batch while the controller is away. The controller must return to collect it, select winners and submit the retest.
 
-Worker 统一核对不同 Leader 发来的请求。权限或能力不满足时明确拒绝，临时资源不足时排队。启动前重新核对授权与可用资源，并在本机统一登记占用，防止两个 Mission 同时拿到最后一个 GPU 名额。
+## Worker admission and priority
 
-排队不代表已经启动。Worker 已确认排队或接单后，Leader 不得将同一工作直接改派给另一台设备。应先确认原请求已撤销或未被接收。响应丢失时沿用原执行标识核对状态，遵循[实验矩阵的重试规则](workflow.md#实验矩阵)。
+The local admission pass serializes pool decisions across missions. A temporarily full pool queues eligible work. Before launch the worker checks membership, the grant and slots again. Order runnable requests by descending priority, then arrival. Priority changes waiting order only. It cannot confer authority, increase concurrency or preempt a live process.
 
-## 优先级只调整等待顺序
+On a short job the process may exit before the worker commits the launch. The worker wakes subscribers after both events. A cancellation, denial or block before launch can signal directly after its state change. Timed checks and reconciliation by the original attempt ID cover a missed notification, a connection change or a worker restart. Each receipt still requires verification.
 
-当前控制器在矩阵的目标设备间分配样本。执行端按资源池限额、优先级与入队顺序启动作业，启动前重新核对授权。见 [Runtime 说明](../crates/runtime/README.md#matrices-and-queues)。
+If a single GPU is running A, ordinary B is queued and urgent C arrives, the expected order is A, C, B. Independent CPU work can start when its own pool allows it. A queue acknowledgement is durable work on the original device. Resolve that acceptance or cancellation before considering any replacement.
 
-资源释放后，先从当前能运行的任务中选择高优先级任务。同级按入队顺序处理。优先级不扩大权限、预算或并发上限。首版不为更高优先级的工作暂停、终止或重启现有进程。
-
-例如 Arch 只有一个 GPU 名额。实验 A 正在运行，普通实验 B 已排队。紧急实验 C 到达后，A 继续运行。若三者都需要此 GPU 且没有其他限制，启动顺序为 A、C、B。另一项只需 CPU 的任务在资源足够时可立即开始。
-
-后续只考虑对明确支持应用级检查点并验证可恢复的任务启用安全抢占。文件快照或进度百分比不足以证明进程能续跑。
-
-## 验收场景
-
-- 两个 Mission 同时申请同一个 GPU 名额，最多一个作业开始运行。其余作业按优先级等待。
-- 提高等待任务的优先级后，运行中的实验不收到停止信号，也不增加执行尝试次数。
-- 正在等待 GPU 的任务不阻塞资源充足的独立 CPU 任务。纯脚本调度全程不调用模型。
-- 即使另一设备空闲，固定硬件的基准测试仍等待指定环境。界面显示阻塞原因。
+See the [scheduler and system benchmarks](benchmarks.md), [queue regression](../crates/cli/tests/offline.rs) and [implementation](../crates/runtime/src/matrix/placement.rs).

@@ -31,7 +31,7 @@ The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations
 
 | Observation | What to check |
 | --- | --- |
-| The client lists fewer tools than expected | Check `/mcp` and `sundancer --version`. Restart the stdio server after upgrades. Version 1.4 exposes 21 tools or 14 with `--read-only`. Version 1.3 exposes 14 or 10. |
+| The client lists fewer tools than expected | Check `/mcp` and `sundancer --version`. Restart the stdio server after upgrades. Version 1.5 exposes 21 tools or 14 with `--read-only`. Version 1.3 exposes 14 or 10. |
 | No programs or `DENIED` | Check the caller's full identity, mission, positional arguments, grant expiry and revocation on the worker. A replicated Mission requires committed assignments. |
 | Lost connection while submitting | List tasks on the same worker. Retry with the original controller identity, worker ID, mission, grant, task ID and arguments. |
 | `CONFLICT` or `BUDGET_EXCEEDED` | Inspect the original receipt before choosing another task ID. Only the worker can issue another grant. |
@@ -39,15 +39,43 @@ The [MCP guide](mcp.md) and `sundancer task --help` describe the same operations
 | File not found or too large | Use the exact name from `task_status` or the logical path from `list_files`. A program grant cannot open a snapshot. Inline reads stop at 128 KiB. Use `task fetch` for larger outputs. |
 | Digest mismatch | Preserve the receipt and original bytes for inspection. The inline reader returns no content on verification failure. |
 
+## Local diagnostics
+
+Use `/diagnostics` in the terminal or run the following in a shell.
+
+```sh
+sundancer diagnostics
+sundancer diagnostics --save report.json
+```
+
+The CLI inspects the local home without starting a worker, migrating stores or querying a model. A new export uses mode 0600 and refuses to overwrite an existing file. The report contains fixed labels, version, OS, architecture, counts and byte totals. There are no raw paths, identities, credentials, prompts, file names or logs. Review it before sharing because aggregate activity can still be sensitive.
+
+Each store query considers at most 2,000 of its newest inserted rows. The counts describe recorded states. A missing store before first use is empty. An unreadable store is `null` and listed in `unavailable`. A job marked active may have finished while no supervisor could report it. Verify the original job.
+
+`storage.bytes` is logical file size. `allocated_bytes` uses allocated blocks. The scan covers known stores and default results under the home, excludes external project directories and links, and counts each hard-linked inode once. Some data such as downloads to a custom destination is outside the scan. The traversal stops after 50,000 entries, at depth 20 or at the two-second scan deadline. Check `partial` and `skipped` before comparing totals. Nothing is deleted.
+
+## Recover existing results
+
+1. Run `sundancer matrix status RUN`. Check `problems` for the task, original attempt, device, reason and recovery action. The list is capped at 50 entries.
+2. For `collect_existing` preserve the existing local file. If a destination collision caused the error, move the conflicting file aside without changing the original receipt or worker output.
+3. Run `sundancer matrix resume RUN` in the original home. `resuming_collections` counts reopened transfers. The controller requests the same successful attempt and verifies the expected file manifest. This transfer consumes no new script use. Other pending stages in the run may resume as well.
+4. Run `sundancer matrix report RUN`. Confirm the verified count, output digest and number of attempts. A changed manifest, revoked access, missing original task or unknown exit must be investigated. Never substitute a different run's output.
+
+## Task outcome unknown
+
+The worker lost the final supervisor record. A child process could still be writing files. The terminal flag ends status polling. Sundancer keeps the original attempt and the debited grant use. The worker withholds results and a 1.5 controller ignores files an older worker may offer for this state.
+
+Check `sundancer job list` on the original worker. Inspect the job, its logs and any outside effects before deciding whether it is safe to repeat the work. Keep any intermediate files for diagnosis. A status check cannot prove that a missing final record means the program never ran.
+
 ## A pipeline is waiting
 
-Read the candidates, attempt IDs and reasons in `sundancer pipeline status ID`. A waiting stage may need a specific GPU, more available capacity or an authorized worker to reconnect. Check `/doctor` and the grant on that worker. For a stopped controller use `sundancer pipeline resume ID` in its original home. Recheck any model stages before supplying `--allow-agents`.
+A preview with `insufficient` or `incompatible` will not launch. Inspect the [preflight fields](pipelines.md#whole-graph-preflight). For an existing pipeline, inspect candidates, attempt IDs and reasons in `sundancer pipeline status ID`. A stage may need a specific GPU, more capacity or an approved worker to reconnect. Check `/doctor` and the grant on that worker. For a stopped controller use `sundancer pipeline resume ID` in its original home. Recheck any model stages before supplying `--allow-agents`.
 
 If a stage says `needs_review`, check its original worker and receipt before starting additional work. For a native attempt, use `sundancer task --device DEVICE status --mission MISSION ATTEMPT_ID`. For an analysis request use `sundancer agent result --from DEVICE_ID --id ATTEMPT_ID`. A missing acknowledgement alone cannot establish whether work ran. A new ID can spend budget again. See [recovery rules](pipelines.md).
 
 ## Restart a worker after an upgrade
 
-A worker can outlive its terminal. Run these commands on the device that needs the restart, in the same `SUNDANCER_HOME`. Use the new 1.4 executable for both. If you unpacked an archive, use `./sundancer` in place of `sundancer`.
+A worker can outlive its terminal. Run these commands on the device that needs the restart, in the same `SUNDANCER_HOME`. Use the new 1.5 executable for both. If you unpacked an archive, use `./sundancer` in place of `sundancer`.
 
 ```sh
 sundancer node status
@@ -58,12 +86,14 @@ The first command reports the running worker's `version`, the invoking binary's 
 
 - An idle default worker started by `/node` or pairing is restarted. Connections can briefly drop. Identity, membership, grants, usage and results stay in the same workspace.
 - If no worker is running, the command starts a default background worker with LAN listening and discovery. Use your original `node serve` command instead if you need custom bind addresses, queues or `--no-mdns`.
-- If tasks are running or queued, or a delegated agent call is in progress, let them finish. Check `/tasks @local` and `/jobs`.
+- If tasks are running or queued, or a delegated agent call is in progress, let them finish. Check `/tasks @local` and `/jobs`. A refused restart leaves the previous ledger format intact. If a command reports that an older worker is using the ledger, leave the original process running until its work finishes. Retry `sundancer restart` once it is idle.
 - An unresponsive, unrecognized or externally managed worker is left alone. Check its supervisor and logs. For a foreground `node serve`, stop it with **Ctrl+C** in its own terminal and restart it with the original options.
 
 Check the status again. For nearby pairing both workers should report `nearby_pairing: true`. This field describes software support. Discovery also needs a usable network interface and multicast. You can still exchange invitations if either worker is older.
 
 ## A worker is unreachable
+
+A followed direct task retries status reads with a bounded delay after a transport outage. The last verified state can be stale. A refusal or changed membership stops the watch. Use `/tracking` to see what is still being polled. `/tracking off` leaves the work itself running. `/alerts` shows updates observed after reopening the terminal. Neither route recovery nor reading a notification starts a new task.
 
 Confirm the worker is awake and serving in the expected home. Run `/doctor` on each end. The check contacts workers without launching a model or experiment. The command `sundancer doctor --no-mdns` skips discovery, so a new peer without a saved route can appear unreachable.
 

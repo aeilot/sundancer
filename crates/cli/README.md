@@ -7,6 +7,8 @@ The `sundancer-cli` crate builds the `sundancer` executable. It hosts the termin
 | Shell command | Behavior |
 | --- | --- |
 | `sundancer` | Opens the interactive workspace. |
+| `sundancer model` | Inspects local model preferences. In the terminal, `/model` and `@` use the same list. |
+| `sundancer diagnostics` | Summarizes bounded local storage and recovery information. Use `--save FILE` for a new private report. |
 | `sundancer --demo` | Opens a simulated session for exploring the interface. |
 | `sundancer --help` | Lists shell commands. Add `--help` after any subcommand for its flags. |
 | `sundancer node serve` | Starts a foreground network worker. |
@@ -24,11 +26,11 @@ The default home is `~/.sundancer`. Set `SUNDANCER_HOME` **before** starting eac
 
 Press **/** for commands, **@** for devices, agents and missions, or **Tab** to toggle Mission Control. While completing text, Tab selects the highlighted suggestion. **Esc** closes a preview. Use `/help` for examples and `/quit` or Ctrl+C twice to leave.
 
-Sundancer keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. With a run selected, **Shift+Tab** changes the prompt between planning, analysis and a follow-up with a reviewed excerpt.
+Sundancer keeps answers in the [current conversation](../../docs/quick-start.md#read-a-conversation). Press **↓** on an empty prompt for actions. Start in **Chat** and switch to **Plan** with **Shift+Tab**. A selected run adds analysis and follow-up modes. Use `/model` to save a model or `@` for one message. **Enter** uses the current model and **Right** opens the model list.
 
 ### Set up local agents
 
-On startup the terminal looks for `codex` and `claude` in absolute directories on `PATH`. The welcome screen shows what it found. You can pair devices, run approved tasks and inspect results without installing either tool.
+On startup the terminal looks for `codex` and `claude` in absolute directories on `PATH`. The welcome screen shows what it found. Install and sign in to Gemini CLI or OpenCode separately to use either as an explicit local provider. You can pair devices, run approved tasks and inspect results without installing an agent.
 
 1. Enter `/setup` or press **S** inside `/agents`. Sundancer runs version and login-status checks for the standard CLIs. It discards account details and does not send a prompt.
 2. Select a tool with **↑↓**. For a missing tool, press **Enter** to inspect the executable and installation command. Sundancer uses a Homebrew cask on macOS when available, otherwise global npm. If neither is available, install [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup) yourself.
@@ -43,6 +45,9 @@ If a new shell changes `PATH`, restart Sundancer from that shell. Custom paths s
 | --- | --- |
 | Connect an agent | `/setup` previews full (**I**) or read-only (**O**) registration and managed removal (**U**). `/mcp` shows the executable and controller home. See [client configuration](../../docs/mcp.md#connect-a-client). |
 | Manage work in one conversation | `/chat bench` opens a mission. Ask a question, review proposals with `/plan` or decline with `/dismiss`. `/chats` reopens conversations and `/chat off` returns to runs. |
+| Inspect local context | `/open PATH` selects a directory. `/trust` controls read access for the master. |
+| Choose an execution environment | `/docker` and `/microvm` select [local execution settings](../../docs/execution.md) for new approvals. |
+| Recover and diagnose | `/tracking` lists status checks. `/alerts` lists recent events. `/diagnostics` inspects local storage and state. |
 | Start a reviewed graph | `/pipeline start FILE` previews a [pipeline](../../docs/pipelines.md). Check progress with `/pipeline ID` or `/activity`. |
 | Run one approved program | `/task @arch MISSION GRANT ID [ARG ...]` previews a direct submission. Confirm with **Y**. |
 | Monitor or cancel one task | `/tasks @arch`, `/tasks @arch MISSION ID` and `/cancel @arch MISSION ID`. Cancellation also requires confirmation. |
@@ -56,9 +61,11 @@ If a new shell changes `PATH`, restart Sundancer from that shell. Custom paths s
 | Keep context locally | `/history`, `/history @mission-NAME` and `/note TEXT` |
 | Request model work | `/design`, `/draft`, `/analyze` and `/followup` ask for confirmation before inference. `/usage` displays observed costs and limits. |
 
-Plain-language goals can request planning. To run without a model, use the [built-in experiment](../../docs/quick-start.md) or [send a script](../../docs/experiments.md).
+Discuss a goal in Chat. Select Plan when you want a proposal. To run without a model, use the [built-in experiment](../../docs/quick-start.md) or [send a script](../../docs/experiments.md).
 
 ## Inspect a run from the shell
+
+[CLI highlighting](../../docs/tui.md#output-in-a-shell) is automatic on supported terminals. Piped output stays plain.
 
 Use the actual run ID on the controller. The following commands read existing state and recheck collected results.
 

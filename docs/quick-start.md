@@ -1,8 +1,8 @@
-# Sundancer 1.4 · A distributed agent harness for machines you own
+# Sundancer 1.5 quick start
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
-**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.4.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
+**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.5.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
 
 ## Try the harness
 
@@ -20,11 +20,11 @@ The client reads a shared snapshot and asks each worker to check a script. It re
 | Connect an MCP client | `/mcp` | Server command and workspace for your client |
 | Inspect a worker | `/node`, then `/grants` and `/tasks @local` | Programs and direct tasks visible to this device |
 | One computer | `/node`, then `/start @local` | 6 verified samples |
-| Mac and Linux | `/pair` on both devices, then follow the pairing steps | 12 verified samples and 3 comparisons |
+| Mac and Linux | `/pair` on both devices, then review `/start @local @arch` after naming the peer | 12 verified samples and 3 comparisons |
 | One conversation for many devices | `/chat bench` | Reviewed tasks and results in a single mission |
 | Inspect background work | `/activity` | Recent tasks, matrices and pipelines |
 
-Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.4 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.5 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -32,7 +32,7 @@ Each device keeps a separate identity and results directory. Before upgrading, s
 
 **From an archive**, check `uname -sm`. Use `macos-arm64` for Apple Silicon, `linux-x86_64` for Intel or AMD Linux and `linux-arm64` for 64-bit Arm Linux. Verify the archive against a trusted copy of `SHA256SUMS` before extraction. Local Mac builds are unnotarized unless the distributor explicitly signed and notarized them. Open a terminal in the extracted directory.
 
-Use the same version on both devices. Run these commands in a shell, then enter the slash commands in the Sundancer interface.
+Use 1.5.0 on the controller and workers. Run these commands in a shell, then enter the slash commands in the Sundancer interface.
 
 ```sh
 ./sundancer --version
@@ -55,27 +55,28 @@ Codex and Claude Code are optional. You can pair machines, run approved programs
 3. Press **Y** to approve the displayed action or **Esc** to go back. Sign-in requires a separate review. Enter credentials only in the agent's own login flow.
 4. Press **R** to rescan. On a signed-in row, press **Enter** to save the default agent. Select **Auto** in `/agents` to undo that choice.
 
-To use Sundancer from your agent, select an installed CLI in `/setup`. Press **I** to preview all MCP tools or **O** for read-only access. Review the executable, workspace and skill destination. Press **Y** to register the user-level MCP server and install the bundled skill, or **Esc** to cancel. In a new session invoke `$sundancer` in Codex or `/sundancer` in Claude Code. Use **U** to review disconnection. See [setup and removal](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md#codex-and-claude-code) for commands and paths.
+To use Sundancer from your agent, select an installed CLI in `/setup`. Press **I** to preview all MCP tools or **O** for read-only access. Review the executable, workspace and skill destination. Press **Y** to register the user-level MCP server and install the bundled skill, or **Esc** to cancel. In a new session invoke `$sundancer` in Codex or `/sundancer` in Claude Code. Use **U** to review disconnection. See [setup and removal](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/mcp.md#codex-and-claude-code) for commands and paths.
 
 Custom commands set with `SUNDANCER_CODEX_BIN` or `SUNDANCER_CLAUDE_BIN` are left for you to manage. A signed-in CLI may still show `no quota data`. Check `/usage` for limits the CLI has reported.
 
 ## Work in one conversation
 
-Use `/language` to choose English, 简体中文 or Auto. Save a choice with `/language zh`, `/language en` or `/language auto`. The startup override `SUNDANCER_LANG` uses the same values. Auto checks `LC_ALL`, `LC_MESSAGES`, then `LANG`. Commands, program arguments, file contents and agent replies keep their original text.
+Choose a language with `/language`. The saved values are `auto`, `en`, `zh`, `zh-TW`, `ja`, `ko` and `es`. A valid `SUNDANCER_LANG` overrides the saved choice. Automatic detection checks `LC_ALL`, `LC_MESSAGES` and `LANG` in that order. Commands, arguments, file contents, model IDs and agent replies retain their original text.
 
-Open `/chat bench` and ask a question. Review the context and agent before sending. Watch elapsed time and any draft answer the local CLI sends. The final answer and proposed plan appear after validation. Some CLIs only send the complete answer at the end. The mission stays selected across restarts. Use `/chat off` to return to runs.
+1. Open `/chat bench` or enter a question in **Chat**. Ask which machines can run a test. Review the agent and context. **Y** sends this message. **A** remembers this sending decision for the same mission, agent, model, mode, workspace scope and roster in this session. A model turn can consume subscription quota.
+2. Discuss the approach on the main screen. Use **Shift+Tab** to select **Plan** when ready for a proposal. Mention `@local @arch` or use `@all` for the entire paired fleet including this machine. Check the actual recipients. A comparison repeats work on each device. For disjoint work, ask for one partition per device.
+3. Inspect a proposed plan with `/plan`. A script draft requires a separate source review and approval from each owner. Wait for approvals or reopen the request with `/sent` and `/launch ID`. Starting execution requires its own confirmation. Use `/dismiss ID` to decline a proposal.
+4. Inspect current work with `/activity` or `/pipeline ID`. Use `/alerts` to see decisions and completed work across missions. Open `/chats` to switch threads. Use `/chat off` to leave a named thread.
 
-1. If you need permission, use `/request @arch` or press **Enter** when the master offers that action. Choose a local Python or shell script, expected output names, optional literal arguments and a timeout. Separate values with spaces and quote any value containing a space. A path goes in its own field without quotes.
-2. Read the source and limits through the end. **Y** sends the reviewed bytes for a single run. For a remote worker, the operator opens `/review`, checks the full source and permissions, then approves or declines. A native process can access the worker account's files and network. Approve only trusted code.
-3. Wait on the controller or return later with `/sent` and `/launch ID`. Review the proposed plan and press **Y** to start. **Esc** keeps the proposal for `/plan`. This workflow does not need a model.
+Select a provider with `/model`. **Enter** accepts the current model. **Right** opens model choices. In a message, `@claude:opus` or `@opencode:provider/model` applies to that turn only. Availability depends on the installed CLI and account. The [agent guide](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/pilot.md) explains model selection, setup and quotas.
 
-Open `/alerts` for recent results and pending approvals across missions. Opening the list marks the displayed notifications read. Select one to inspect the work. Reading a notification never starts a task.
+The current directory starts with restricted access unless already trusted. Use `/open PATH` to choose a project. Review `/trust session` for temporary read access or `/trust always` to remember a directory. The master may send selected names and text to its provider without asking about each file. Choose `/trust off` to prevent new reads. Trusting a folder never grants script execution.
 
 ## Read a conversation
 
-Open Sundancer with the same controller home to read saved answers, including analyses from 1.1. Reopening a conversation makes no model calls.
+A conversation can contain discussion, a proposed graph, decisions, attempts and checked outputs. For a model-free graph, prepare the CPU grants in the [two-worker guide](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/pipelines.md) and enter `/pipeline start examples/pipeline.json`.
 
-For a [mission conversation](https://github.com/aeilot/sundancer/blob/main/docs/pipelines.md), enter `/chat bench` and describe work for the approved devices. Review the request to the local master, then review the plan separately. `/chats` lists saved conversations and pending plan counts. `/plan` reopens a proposal. `/activity` shows progress. `/chat off` returns to the experiment view. Use `/pipeline start examples/pipeline.json` for a model-free example once both workers have the documented CPU grants. `/pipeline ID` shows the branches and their results.
+The [daily examples](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/daily.md) use `examples/daily.py` to prepare cross-platform CI or query an existing GPU embedding index. The helper prints a plan and never initiates execution.
 
 Open `/theme` and press **↑↓** to preview colors on a sample conversation, a grant warning and task status. **Enter** applies the highlighted theme for this session, **S** saves it for this workspace and **Esc** cancels. Previewing a theme starts no work.
 
@@ -96,14 +97,14 @@ At startup a valid `SUNDANCER_THEME` wins. Otherwise a nonempty `NO_COLOR` or `T
 | Find an answer | Open `/runs`, choose a row with an analysis, then press **Enter** to switch runs or **H** to read its history without switching. |
 | Read a long answer | **PgUp** and **PgDn** scroll the conversation. **Home** and **End** jump to the beginning or end when the prompt is empty. |
 | See what you can do | Press **↓** or **Enter** on an empty prompt. Use **↑↓** to choose an action. |
-| Change what a message does | **Shift+Tab** cycles through **New plan**, **Analyze results** and, after an analysis or design, **Follow up**. The arrow marks the active mode. You can still use slash commands directly. |
+| Change what a message does | **Shift+Tab** cycles through **Chat**, **Plan**, **Analyze results** and **Follow up** when available. The arrow marks the active mode. You can still use slash commands directly. |
 | Check a worker or task | At 100 columns or wider the panel opens alongside the conversation. **Tab** toggles it. In narrower windows **Tab** switches between the two views. |
 
-After an analysis, the answer stays on the main screen. If the prompt is idle it switches to **Analyze results**. **Follow up** also includes the previous question and summary for review. Confirm the recipients and the excerpt before sending. Starting the terminal or switching runs restores **New plan**. Navigation and reading history make no model requests.
+After an analysis, the answer stays on the main screen. If the prompt is idle it switches to **Analyze results**. **Follow up** also includes the previous question and summary for review. Confirm the recipients and the excerpt before sending. New conversations begin in **Chat**. Navigation and reading history make no model requests.
 
 `/history ID` includes local notes. In the shell, `./sundancer history ID --full` includes findings and suggested next steps. Omit `--full` for the original summary format. Replace `ID` with a run ID.
 
-The terminal checks saved routes to paired workers in the background. It shows new grants after the first successful check. Open `/grants`, select a program and press **Enter**. **T** prepares a draft if attempts remain. **L** lists visible tasks for that mission. Starting a task still requires review. The panel follows the latest direct task you open in this session. If it shows `last known`, reopen the task to refresh it.
+The terminal checks saved routes to paired workers in the background. It shows new grants after the first successful check. Open `/grants`, select a program and press **Enter**. **T** prepares a draft if attempts remain. **L** lists visible tasks for that mission. Starting a task still requires review. Direct task watches survive a terminal restart. `/tracking` lists status checks. `/tracking off` stops following without cancelling the work. On a connection failure Sundancer retries status reads against the original device. Use `/doctor` to inspect routes.
 
 ## Run a direct task
 
@@ -125,7 +126,7 @@ In the UI, enter each command and confirm the grant and task separately.
 
 Wait for `succeeded`. Run `./sundancer task read-result --mission ci smoke check.txt` from a shell in the same workspace. Repeating the same task recovers the receipt. To make a new attempt, choose another task ID.
 
-If you have already connected your agent, ask it to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. For manual setup, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/main/docs/mcp.md) for remote grants and snapshot shares.
+If you have already connected your agent, ask it to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. For manual setup, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/mcp.md) for remote grants and snapshot shares.
 
 ## Run on one computer
 
@@ -148,7 +149,7 @@ Discovery finds candidate addresses. Reopen the terminal with `./sundancer` and 
 
 ## Pair once
 
-1. Run matching 1.4 or newer workers on both devices. Open `/pair` on both and keep the windows open. On Linux select the Mac with **↑↓** and press **Enter**. Discovery skips the local identity and addresses assigned to this machine.
+1. Run matching 1.5 workers on both devices. Open `/pair` on both and keep the windows open. On Linux select the Mac with **↑↓** and press **Enter**. Discovery skips the local identity and addresses assigned to this machine.
 2. Check both full IDs and press **Y** on Linux. On the Mac press **R**, check both IDs and press **Y** to approve or **N** to reject. Wait for both devices to show the pairing.
 3. If discovery is unavailable or a peer says `Invitation only`, press **M** on the Mac to open a five-minute invitation or **C** to create and copy one. Send it privately. On Linux paste it at an empty prompt, press **Enter**, check the owner ID and press **Y**. On the Mac review with **R** or `/fleet` and approve only the expected identity.
 4. On the Mac, type `/name @PREFIX arch` with the Linux ID prefix. On Linux, type `/name @PREFIX mac` with the Mac ID prefix.
@@ -259,14 +260,20 @@ python3 dev/m6/accelerator.py --paired --verify "$HOME/.sundancer/results/gpu/re
 
 ## Optional agents
 
-Use `/agents` to choose a default planner or add `@codex` to one goal to use only the local Codex CLI. On the controller, `/refresh` reads Codex quota without making a model request. Check `/usage` afterward. An agent marked `unknown` has no current quota data in this workspace. Claude Code reports limits through normal CLI events or its status line.
+`/setup` manages Codex and Claude Code. Install and sign in to Gemini CLI or OpenCode separately to use either as an explicit local backend. Choose a default with `/agents`. Use `/model AGENT ID` to save a model preference. `/usage` reports observed limits and usage. `unknown` indicates missing current data. `/refresh` can query local Codex quota without inference.
 
-For a goal using an existing grant, **Y** at `Ask Pilot for a plan?` sends the goal and program details to the selected planner. That request can consume subscription quota. To preview only, press **Esc** at `Review plan`. Pressing **Y** there starts the work.
+Try `/design @codex @local @arch @mission-math Split the range 1 through 100 into two partitions. Have each machine write its squares to squares.csv.` After the draft appears, open `/plan`. Confirm the partition, program, output names and recipients before sending the review. For a draft alone, try `/draft sh @claude GOAL`.
 
-With a logged-in local Codex or Claude Code CLI, try `/design @codex @local @arch @mission-math Square 2 and 3 twice and write value.txt`. Review the script and proposed matrix before sharing. For a draft alone, use `/draft sh @claude GOAL`. A plain-language goal can also plan from existing grants.
+`/analyze @codex QUESTION` requests analysis of the current run. Read saved exchanges with `/history`. `/note TEXT` stays local. For `/followup @arch/claude QUESTION` review the previous question and summary before confirming. A remote CLI needs its owner's analysis grant. Keep credentials on the device where the tool runs.
 
-`/analyze @codex QUESTION` requests an analysis of the current run. `/history` reads saved exchanges. `/note TEXT` is local. To share the last question and summary, use `/followup @arch/claude QUESTION` and check the excerpt before confirming. These CLI calls can consume subscription quota. A remote CLI requires its own `agent allow` grant. Keep login credentials on their original machine.
+## Recovery and execution choices
+
+`/docker image NAME` requests a fresh offline container from a local Linux image. `/docker container NAME` requests execution inside a trusted running Linux container, including its existing file and network access. `/microvm PATH` is experimental and needs BoxLite, virtualization support and a local Linux OCI image directory. Check the target on the device issuing the grant. A missing target stops execution. These choices apply to new local script grants. Review [execution modes](https://github.com/aeilot/sundancer/blob/v1.5.0/docs/execution.md) before using them.
+
+If a successful matrix task cannot save an output, check `/history ID` and the destination. Preserve the conflicting file before moving it. Use `/resume ID` to collect from the original attempt. The same command can also restart scheduling of other pending tasks in this run. An unknown outcome requires checking the original worker.
+
+`/diagnostics` reports bounded storage and recovery counts. In a shell, `sundancer diagnostics --save report.json` writes a new private file containing counts, version and platform. Nothing is uploaded.
 
 ## More information
 
-See the [project documentation](https://github.com/aeilot/sundancer/tree/main/docs) for operating guides and the [security page](https://github.com/aeilot/sundancer/security) for private reports. The project is distributed under the MIT license. The full notice is in `LICENSE` at the root of the source tree and in each v1 archive.
+See the [project documentation](https://github.com/aeilot/sundancer/tree/v1.5.0/docs) for operating guides and the [security page](https://github.com/aeilot/sundancer/security) for private reports. The project is distributed under the MIT license. The full notice is in `LICENSE` at the root of the source tree and in each v1 archive.

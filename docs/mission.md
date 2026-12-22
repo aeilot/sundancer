@@ -1,45 +1,39 @@
-# 工作空间、Mission 和运行记录
+# Workspaces, missions and identifiers
 
-可以把一项持续的工作命名为一个 Mission，例如 `ci`。在这个范围内，Agent 或用户可以用 `/task @arch ci syntax smoke` 对应的授权运行一次检查。用 `/tasks @arch ci smoke` 找回它。批量测量时可使用独立的 Run ID，并用原 Run ID 继续中断的实验。
+A mission is a named scope for related work. One controller can discuss several possible plans, execute independent direct tasks and review pipeline or matrix results under the same mission. Reopening a mission does not repeat its work.
 
-## 名称与归属
-
-| 名称 | 例子 | 保存什么 |
+| Identifier | Owner and lifetime | How to use it |
 | --- | --- | --- |
-| Workspace | 本机的 `~/.sundancer` | 设备身份、名称、授权、运行、用量及本地记录 |
-| Fleet | Mac、Linux 工作站 | [设备组名册](network.md#fleet-与授权)与成员身份。每个设备都有自己的工作空间 |
-| Mission | `ci`、`compare` | 一组相关工作使用的稳定名称，关联脚本授权、Agent 授权、可选投票组及多次运行 |
-| Direct task | `smoke` | 一个调用方在指定 Worker 和 Mission 下的一次执行。重复同一请求可找回原尝试，见[分布式工具](mcp.zh-CN.md#跟进一项任务) |
-| Workflow | `quick` | 可复用的矩阵版本，包括目标、参数、重复次数、授权引用和可选的复测规则 |
-| Run | `first`、`replay` | 一次执行的计划、进度、选择和结果目录 |
-| Task | 在某台设备上对 4 MiB 输入做第二次测量 | 一个需要完成的样本及其记录 |
-| Attempt | 一次具体尝试 | 发起端在发送前登记的尝试 ID。重连使用原 ID，明确失败后允许的重试使用新 ID |
-| Job | 执行端的本机进程 | 进程状态、日志、退出结果和进度 |
-| Artifact | `benchmark.json` | 允许取回的结果文件及对应收据 |
+| Sundancer home | A private local installation, default `~/.sundancer` | Set `SUNDANCER_HOME` before starting all processes for that installation |
+| Project directory | The operator's current or opened directory | `/open PATH` selects a project. Its read permissions are separate from the state directory |
+| Endpoint ID | The device's persistent identity | Compare the full ID at pairing. A local nickname can change |
+| Membership revision | The join of a given identity | A leave and rejoin invalidates grants and watches tied to the old revision |
+| Mission | An application scope such as `ci` | Open `/chat ci` to continue the local discussion. A name alone does not create a replicated group |
+| Turn and request key | The controller's local conversation store | Find a response or proposal. A request key can recover a turn when the original client disconnected |
+| Grant | The worker's approval ledger | Names the reviewed program or agent permission. Program and agent budgets are independent |
+| Task | The submitting controller and selected worker | Keep the same mission, task ID, grant and arguments to reconcile a lost acknowledgement |
+| Pipeline | An immutable graph on its originating controller | A new graph needs a new ID. Resume the original graph by its original ID |
+| Matrix run | A fixed experiment and result destination | Use the original run to resume or a new ID to repeat a saved experiment |
+| Attempt | One accepted execution or analysis call | A deliberate retry creates a new attempt. Polling and result collection reuse the original |
+| Job | A worker-local supervisor record | Inspect exit status, process metrics and logs on that worker |
 
-工作空间无需 Git 仓库。启动程序前可以设置 `SUNDANCER_HOME` 来选择本机目录。换目录也会切换设备身份与本地记录。跨设备共享输入时使用[快照](vfs.md)，不要把一个工作空间复制为另一台活动设备的身份。
+Use portable identifiers of 1–64 ASCII letters, digits, underscores or hyphens for mission, grant and run names. Device labels and artifact paths have their own limits. The controller uses full endpoint IDs after resolving labels.
 
-## 继续还是复跑
+## Choose the operation
 
-以[双机手动授权示例](quick-start.md#optional-manual-setup)为例。首轮运行名为 `first`，属于 `compare`，授权覆盖一次首跑和一次复跑。
-
-| 意图 | 操作 | 结果 |
+| Goal | Terminal command | Expected effect |
 | --- | --- | --- |
-| 查看首轮结果 | `/watch first`，然后 `/report` | 在本地核对已收取的文件 |
-| 恢复被暂停的首轮 | `/resume first` | 恢复已有 Run，保留已接收任务和已验证结果 |
-| 保存首轮的参数 | `/watch first`，然后 `/save quick` | 保存可复用的 Workflow 版本 |
-| 再做一次测量 | `/run quick --id replay --offline` | 预览新 Run，确认后消耗同一 Mission 下剩余的授权次数 |
-| 查看本项研究最近一次运行 | `/watch @mission-compare` | 选中该 Mission 最近的 Run |
-| 回看研究过程 | `/history @mission-compare` | 查看同一 Mission 下的多次运行和本机记录 |
+| Continue the main discussion | `/chats`, then select the mission | Reopen local history |
+| Review the latest proposal | `/plan` | Inspect the exact proposal and current placement |
+| Revisit a direct task | `/tasks @arch ci smoke` | Read the original worker's current status |
+| Inspect a pipeline | `/pipeline ID` | Show stage dependencies and receipts |
+| Resume a stopped controller | `/pipeline resume ID` or `/resume RUN` | Reconcile original attempts before possible new authorized work |
+| Repeat an experiment | `/save nightly`, then `/run nightly` | Use the recipe for a fresh execution and new grant uses |
+| Annotate a result | `/note TEXT`, then `/history ID` | Preserve local context without inference |
+| Review across missions | `/alerts` and `/activity` | Read notifications and recent authorized work |
 
-`/pause` 只影响指定 Run 的后续分派。已被执行端接收的离线队列仍能继续。结束后台进程、撤销授权与暂停调度是三个独立操作，详见[停止作业或撤销权限](troubleshooting.md#stop-a-job-or-revoke-access)。
+The foreground terminal can exit while workers and detached controllers continue. The initiating controller retains its graph, experiment settings, result directory and private conversation. A [leadership change](state.md) does not transport those files or turn a second device into the original controller.
 
-## 研究记录与交接
+## Handoff to another operator
 
-`/note 文字` 在当前 Run 保存一条本地笔记。`/history` 读取本机历史。询问「现在跑到哪了？」会直接显示记录的进度。以上操作不调用模型。
-
-`/analyze` 可把问题与汇总数据交给已授权的分析端。`/followup` 还会显示可选的上次问题和摘要，用户确认后才发送。私人笔记、原始结果文件和 CLI 会话不会随摘录自动传输。详见 [Pilot](pilot.md)。
-
-## 当前边界与后续设计
-
-v1 支持固定矩阵及一次按首轮结果选优的复测。已保存的 Workflow 只引用执行授权，不能续期或扩大额度。跨设备自动迁移控制器、共享整个工作空间、任意父子任务图和自然语言追加运行分支均属于后续设计。参见[工作流设计](workflow.md#更复杂的流程设计)。
+Share a reviewed snapshot or selected exported artifacts with their digests, the expected input versions, environment description and a minimal explanation of the result. Keep personal project paths, home directories, raw logs, provider sessions, invitations and credentials private. A collaborator uses their own identity and separately approved grants. For support, start with [local diagnostics](troubleshooting.md#local-diagnostics).

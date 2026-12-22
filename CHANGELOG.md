@@ -1,11 +1,35 @@
 # Changelog
 
-This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-a-010-workspace) before opening an older workspace.
+This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-from-14) before opening an older workspace.
 
-## Unreleased
+## [1.5.0](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)
 
-- Pipeline planning checks which dependencies can finish soon enough to keep the next slots busy. [Replay paired benchmarks](dev/v1/bench_replay.py) with new prices or limits without launching more jobs.
+See the [upgrade guide](docs/distribution.md#upgrade-from-14) before opening a 1.4 workspace. The task ledger migrates to schema 11 and the run store to schema 7. Back up the whole home on each device and stop active writers first. Existing grants keep their original native execution settings.
+
+### Reliability and recovery
+
+- Check first-attempt budgets across an entire pipeline before starting. Preview and dispatch use the same allocation rules. A known shortfall or incompatible pinned input stops the plan before work starts. A preview never reserves a worker's remaining uses.
+- Recover [collection failures](docs/troubleshooting.md#recover-existing-results) with `matrix resume`. After moving a conflicting file, fetch the original successful attempt's output again without consuming another use.
+- Withhold files when a job loses its final supervisor record. A 1.5 controller also ignores an older worker’s unconfirmed files. Keep the original attempt and its spent use for [investigation](docs/troubleshooting.md#task-outcome-unknown).
+- Follow direct tasks and approvals across disconnects, navigation and terminal restarts. Inspect `/tracking`, `/alerts` and `/activity`. Independent tasks remain discoverable below full pages of pipeline children.
+- Pin a source revision with `requires.snapshot`, check the receipt and compare [Mac and Linux CI results](docs/daily.md). Try [GPU retrieval](docs/daily.md#query-an-existing-embedding-index) and keep a local journal of verification failures and manual interventions.
+- Query an active 1.3 or 1.4 worker without migrating its live task history. A refused restart leaves the old worker running. An idle replacement migrates the ledger after taking ownership of the listener.
+- Inspect local usage and recovery counts with `/diagnostics`. Export a bounded report without source, device IDs, file names or raw logs.
+
+### Conversation and execution
+
+- Discuss a goal before creating a proposal. Use **Shift+Tab** to change modes. Read answers and review steps on the main screen. Keep permission and execution decisions separate.
+- Use `/model` to select a default and `@` for this turn. Press **Enter** to use the selected agent's current model or **Right** to open its model list. Add Gemini CLI and OpenCode as explicit local choices alongside Codex and Claude Code. Review parallel analysis and remote delegation separately.
+- Use `@all` to include local and paired devices. Review distinct partitions for split work and repeated samples for comparisons. Set `/open PATH` for local context. Only `/trust` allows the master to inspect bounded file excerpts.
+- Choose among six interface languages. CLI status, structured fields and diagnostics gain terminal highlighting. Protocol output and pipes stay plain.
+- Run approved sh, Python, Bash, JavaScript or Ruby scripts. Workers can bind new grants to a local Docker image, a running container or an experimental BoxLite microVM. See [execution settings and limits](docs/execution.md).
+- The [English technical manual](docs/README.md) includes CLI and TUI procedures, the MCP interface, on-disk formats, failure drills and a field acceptance protocol.
+
+### Scheduling and measurement
+
+- Pipeline planning checks which dependencies can finish soon enough to keep the next slots busy. A bounded search skips placements that would leave too little capacity for dependent stages.
 - Short tasks now wake subscribers after the worker records both launch and exit. Pipelines also account for the slots needed after a group of prerequisites finishes.
+- [Replay a paired benchmark](docs/benchmarks.md#recalculate-from-recorded-trials) to change prices, check per-workload limits and inspect how each block affects the comparison.
 - Local matrices can fill a released slot while collecting outputs. Snapshot pulls overlap up to four distinct object transfers and publish the snapshot only after all checks pass.
 - Pipelines can rearrange tentative choices to fit more stages within grant budgets, including preserving the only usable grant for a later dependency. They prioritize downstream dependencies on a tie and verify completed tasks as soon as the worker signals an exit.
 - Matrix and workflow runs can opt into [ROI scheduling](docs/scheduler.md) with `--roi`. MCP accepts the corresponding `roi_attempt_ms` price. Multi-slot workers can acknowledge queued work while starting earlier tasks.
@@ -101,4 +125,4 @@ Stop old workers and controllers and back up the full workspace first. This cand
 
 ### Verification limits
 
-The [acceptance record](docs/v1.md#100-本地验收) distinguishes local and container tests from physical-device testing. Apple notarization, a physical Mac and Arch CUDA comparison, Tailscale roaming and successful live-provider inference still require separate verification.
+The [acceptance record](docs/v1.md#original-experiment-baseline) distinguishes local and container tests from physical-device testing. Apple notarization, a physical Mac and Arch CUDA comparison, Tailscale roaming and successful live-provider inference still require separate verification.

@@ -191,6 +191,8 @@ See [Pilot](../pilot/README.md) for agent selection, quota reads and handoff. Fo
 
 The worker provides `SUNDANCER_OUTPUT_DIR`, `SUNDANCER_MISSION_ID`, `SUNDANCER_TASK_ID` and `SUNDANCER_ATTEMPT_ID`. Snapshot jobs also receive `SUNDANCER_INPUT_DIR`. Only eligible regular files in the top-level output directory are registered, up to 64. Symlinks, hard-linked files and subdirectories are excluded. Repeat `--output` on the grant to restrict files. `--expect` restricts what the matrix collects and requires.
 
+A failed local download following confirmed success can report `collect_existing`. Resolve the local conflict and run `sundancer matrix resume ID` on the original controller to fetch that same attempt. See [collection recovery](../../docs/workflow.md#collection-recovery).
+
 Results arrive in locked partial files. Downloads can resume at the saved offset. The controller verifies length and SHA-256 before publishing. Conflicting existing files are never silently replaced. `summary.json` retains attempt history. `report.json` and `report.md` recheck raw evidence, distinguish missing samples and compare complete matching groups. The controller records remote progress and cursors together, then confirms terminal evidence with the worker.
 
 The node's local control socket uses a private token in `runtime/control.json`. All remote operations use authenticated Beacon connections. See the [protocol](../../docs/protocol.md) and [storage model](../../docs/data-model.md) for exact fields.
@@ -228,6 +230,6 @@ The [first-run test](../../dev/m6/first_run.py) drives two clean terminals throu
 
 Run `python3 dev/m6/endurance.py start --dir target/long-check` for a **60-second** job on an isolated network. Progress updates every five seconds. Add `--seconds 72000` to `start` for a 20-hour test with five-minute updates.
 
-Use `check`, `offline` and `online` with the same directory to inspect progress or interrupt the connection. Run `python3 dev/m6/endurance.py collect --dir target/long-check` to wait for completion, reconnect if needed, verify the result and write `passed.json` after cleanup. For manual cleanup, use `finish` once the result arrives or `down` to stop early. See the [acceptance guide in Chinese](../../docs/acceptance.md#%E9%95%BF%E4%BB%BB%E5%8A%A1%E5%AD%98%E7%BB%AD).
+Use `check`, `offline` and `online` with the same directory to inspect progress or interrupt the connection. Run `python3 dev/m6/endurance.py collect --dir target/long-check` to wait for completion, reconnect if needed, verify the result and write `passed.json` after cleanup. For manual cleanup, use `finish` once the result arrives or `down` to stop early. See the [long-running work procedure](../../docs/acceptance.md#long-running-work).
 
 The [integration suite](../cli/tests) covers process recovery, authorization, event cursors, corrupted evidence, model-event replay, workflows and real QUIC connections on loopback.

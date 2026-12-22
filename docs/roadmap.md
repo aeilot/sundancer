@@ -1,38 +1,103 @@
-# M1–M6 路线图与历史验收记录
+# Reliability strategy for 1.5
 
-1.4支持从终端、命令行和本地 MCP 客户端[用一个主对话管理多机任务](pipelines.zh-CN.md)。当前目标平台为 macOS ARM64、Linux x86-64 和 Linux ARM64。Windows 支持列为 2.0 的候选项，版本尚未确定。浏览器与手机入口留待后续版本。
+The target is one month of ordinary development from a laptop with an intermittently available workstation. A user should be able to close the terminal, return on another network and identify the work that finished, the work still in progress and the decisions that need attention. The [field procedure](daily.md) measures that outcome. A passing CI run cannot establish a month of availability.
 
-下文保留 0.1.0 阶段的范围和证据。单任务与客户端接入见 [MCP](mcp.zh-CN.md)，两阶段复测与离线接单见 [v1.0](v1.md)，构建和升级见[分发说明](distribution.md)。
+## Decisions in this release
 
-这一版以双设备实验为交付范围。用户在一个真实 TUI 或 CLI 里确认计划，设备按授权执行，控制端重新打开后能核对进度、原始结果和用量。以下区分已通过的软件验证和仍需两台实机才能确认的结果。复现命令见[验收手册](acceptance.md)。
+| Priority | Failure the user sees | Engineering decision | Acceptance condition |
+| --- | --- | --- | --- |
+| P0 | One remaining use appears available to both halves of a chain | Match first attempts over the entire graph before launch | One use for two stages reports a shortfall of one. Neither a controller nor an attempt starts |
+| P0 | Preview chooses a feasible allocation, then dispatch strands a grant | Use the same matching logic for preview and dispatch. Keep feasible finite assignments when advancing the graph | The four-stage regression consumes the four expected grants. In the five-stage swap, five grants are used once and a spare remains untouched |
+| P0 | A successful process is repeated to recover a missing file | Persist the output manifest and attempt before collection. Reopen only confirmed collection failures | A conflicting local file survives. After the user moves it, the original attempt supplies the output even if no uses remain |
+| P0 | A worker offers a file after losing the supervisor outcome | Require a recorded outcome before exposing the file. Recheck older indexes before a download | A partial file remains private on the worker. The attempt stays unknown and its use remains spent |
+| P0 | Identical test scripts run on different source revisions | Pin the input snapshot in the plan and verify the returned identifier | A confirmed mismatch prevents launch. Independent, unpinned branches retain their existing scheduling rules |
+| P0 | A refused restart upgrades an active worker's ledger | Check activity under the current schema. Let the replacement worker migrate after it owns the listener | The first restart is refused, the previous worker finishes the task and the new worker returns the same file with zero uses remaining |
+| P1 | A brief outage ends a watch or a navigation command cancels the approval wait | Keep status checks outside the active command. Save bounded bookmarks tied to membership revisions | A worker can restart at another address, a draft survives and a pending review returns without executing its plan |
+| P1 | Pipeline children hide unrelated tasks | Page through authorized history while filtering children | A direct task older than a full page of child tasks still appears |
+| P1 | Investigating a failure requires sharing the workspace | Count local records and file metadata with fixed limits | An exported report contains no file names, device identities, source, prompts or raw logs |
+| P2 | A speedup reduces the number of correct results | Gate scheduling changes on correctness, then measure verified work, elapsed time and costs separately | Every benchmark reports attempts, verification, model calls and the environment used |
 
-## M1–M6 历史验收
+A preview observes current resources. It cannot reserve remote grants against another controller. A grant, membership, route or load change can invalidate a placement. Each worker decides whether to admit the exact request when it arrives. A retry requires a confirmed retryable outcome and another permitted use.
 
-2026-12-21 UTC 在 Apple Silicon 上，macOS 原生进程和断网的 Linux ARM64 容器各通过 99 项 Rust 测试。`cargo fmt` 与严格 Clippy 检查通过。三份试用包覆盖 macOS ARM64、Linux ARM64 和 Linux x86-64。解包后分别运行，核对示例与 SHA-256。x86-64 程序由 ARM64 Docker 主机模拟运行，另与原生 Mac 配对完成 100 个 CPU 样本，不能据此判断实际 Arch 性能。试用包未公证，未对外发布。
+## Daily acceptance
 
-## 已实现和已验证
+Use [snapshot-based CI](daily.md#run-the-same-tests-on-two-machines) for a routine change. Use [embedding retrieval](daily.md#query-an-existing-embedding-index) for a workstation workload. Repeat the same operation after a disconnection and distinguish a status read from a new execution.
 
-| 阶段 | 已交付 | 验收依据 |
+Track three families of observations.
+
+1. **Correctness**. Count duplicate executions, mismatched or missing verified results, attempts outside an approved scope and unexpected model calls. Any occurrence blocks release or requires incident review.
+2. **Recovery**. Record each manual route change, restart, approval, grant renewal, resume, file repair and repeated execution. Count affected runs separately. A deliberate approval is a decision to preserve. An approval forced by lost local state is a recovery defect.
+3. **Cost**. Compare completion latency, resource usage, disk growth and accepted attempts per verified result on equivalent inputs. Keep failed and interrupted runs in the record. Report a recovery delay only when both the incident and the first verified status after recovery were observed.
+
+Use the same journal for a full field period. Compare changes against the first week on the same laptop, workstation and network types. Keep the count behind each rate.
+
+| Signal | Calculation | How it guides the next change |
 | --- | --- | --- |
-| M1 持久执行 | Native 脚本、独立 Supervisor、超时、取消、状态恢复、日志轮转与进度 | [Worker](../crates/cli/tests/worker.rs) 强制重启后恢复原进程和离线退出证据。[本机测试](../crates/cli/tests/jobs.rs)覆盖并发请求、进程组与未知状态 |
-| M2 双机协作 | Beacon 配对、mDNS、显式私网路由、脚本和结果授权、断点续传 | [Compose](../dev/m2/demo.sh) 在无默认路由的网络里验证发现和断网恢复，10 个 CSV 样本各一次。[Fleet](../crates/cli/tests/fleet.rs) 覆盖成员移除、重放和越权拒绝 |
-| M3 可复现实验 | 内容快照、按需分发、外部文件可选摘要、按池排队和矩阵重试 | [矩阵](../crates/cli/tests/matrix.rs) 中途强杀控制端，100 个有效样本共 101 次执行。[快照](../crates/cli/tests/snapshots.rs) 验证对象复用、数据留在本地、内容变更阻止启动 |
-| M4 分布式恢复 | Mission 独立 Raft 组、经提交的矩阵分派、领导权交接、事件流和持久游标 | [双节点断网](../dev/m6/demo.sh) 停止新增提交，已提交工作继续。[三节点断网](../dev/m6/partition.py) 多数派选举和提交，旧 Leader 恢复后收敛。[提案测试](../crates/cli/tests/mission.rs) 验证发送者身份与去重 |
-| M5 按需推理 | 本机草稿、跨设备规划和结果分析、按授权交接、额度窗口、Token 记账、Workflow 与 MCP | [本机回放](../crates/cli/tests/pilot.rs) 与[异机回放](../crates/cli/tests/agent.rs) 走真实进程和 QUIC。实验不重启，脚本复跑不调用模型。[安装版 CLI](../dev/m6/cli.py) 通过本地固定回复验证草稿、分项用量、额度拒绝和切换。真实 Codex App Server 在本机返回了可用窗口与重置时间，重复查询命中缓存 |
-| M6 用户流程 | [默认终端](tui.md)、确认后脱离终端运行、每设备完整比较或分摊、按收据核对报告 | [首次启动](../dev/m6/first_run.py) 从空白容器按[英文指南](quick-start.md)完成两轮共 24 个样本，模型请求为零。[伪终端](../dev/m6/terminal.py) 覆盖配对、私网地址切换、拒绝计划、退出再打开、复用、跨 Mission 暂停恢复和交接。一次本地 CLI 回放生成脚本，审阅授权后两轮共四次执行未再次调用模型。Compose 运行 2 × 10 × 5 个 CPU 样本。[原生 Mac 与 Linux 容器](../dev/m6/host.py)再运行 100 个 CPU 样本，核对快照复用、原始文件和不同平台的结果。Apple M4 独立完成 10 × 5 个 Metal 样本 |
+| File verification | Count verified runs by workload. Report failed, cancelled, pending and unverified successes alongside them. | Investigate any successful status with unreadable results. |
+| Manual recovery | Count affected runs and actions by reason. Separate initial approvals from repeat decisions and report notes with no run ID. | Fix the most frequent avoidable intervention first. Count a repeated intervention on the same run once for reach and twice for effort. |
+| Unexpected attempts | Compare each attempt ID and grant debit with the reviewed plan and its explicit retries. | Stop on an unexplained attempt, preserve the receipt and reconcile with the owner. |
+| Time to recover | Record the observed disruption and first verified status using the same clock. Record gaps if either observation is missing. | Separate time spent offline from time spent waiting after connectivity returns. |
+| Cost per result | Divide observed attempts, worker seconds and model usage separately by verified outputs on equivalent inputs. | Investigate slower or more expensive cases independently of an aggregate score. |
 
-离线、重连和长时间等待由程序处理。20 小时边界使用[虚拟时钟](../crates/runtime/src/matrix.rs)验证，覆盖重复恢复和零模型调用。真实进程重启、事件游标、撤销、预算、结果缺失和篡改由[实验测试](../crates/cli/tests/experiment.rs)覆盖。[隔离网络存续测试](acceptance.md#长任务存续)默认运行 60 秒。中途断线重连的 60 秒用例和离线结束的 24 秒用例都只执行一次，两个节点的模型请求均为零。[后台回收](acceptance.md#在后台收尾)通过后写入 `passed.json`。两组 20 小时实测已提前停止，未计作通过。
+The journal records checkpoints, verification and intervention counts. The receipt comparison, network timing and cost calculations use separate observations. If a denominator is zero, report the counts and omit the rate.
 
-## 待实机复验
+Review the journal weekly. First investigate lost work or expanded permissions, then repeated manual recovery, then measured latency. Keep Mac to Linux loopback, Docker, two physical devices and actual GPU results separate. Report days with observations, gaps and failures. Do not infer continuous uptime from a count of successful runs.
 
-- **Mac 与 Arch**　按[双机步骤](acceptance.md#mac-与-arch-双机复验)验证物理 LAN、实际 mDNS 和已有 Tailscale 网络切换。Compose 已经验证隔离 LAN 和关闭组播后的显式路由。
-- **Metal 与 CUDA**　同一份脚本、相同输入，每端 10 组参数，每组 5 次。使用 `--paired --verify` 检查完整的 100 份原始数据及 10 个对比值。当前没有 Arch CUDA 的实测数据。
-- **真实 Agent 成功调用**　两个回环 Worker 用已安装的 Codex 和 Claude Code 配合本地固定回复，验证了规划、执行、额度拒绝和跨节点分析交接。额度读取、固定回复和真实订阅推理分别验收，最后一项仍待复验。
+## One month on two machines
 
-## 当前边界
+Use one physical laptop and one physical workstation for the whole period. Keep both homes and their membership revisions stable. Record the exact build on each side. Rotate the journal when a build changes and keep the previous summary for comparison. Do not combine a container trial with the physical results.
 
-一个 `SUNDANCER_HOME` 是一个本地工作空间，能管理多个 Mission，不要求 Git 仓库。当前 Workflow 是有版本的参数矩阵。自然语言规划从已批准的程序中选择。模型返回的命令、文件路径和权限变更不会被执行。
+| Period | Ordinary workload and disruption | Evidence to keep |
+| --- | --- | --- |
+| Week 1 | Run the same revision through both approved CI stages on ordinary development days. Include an intentional test failure. | Snapshot ID, two original receipts, verified outputs or the failing exit code, and baseline disk usage. |
+| Week 2 | After a remote job is acknowledged, close the terminal or sleep the laptop. Repeat while waiting for approval. | Original attempt ID, last confirmed progress, first status after wake, and any repeated prompt. The approval must still require a launch decision. |
+| Week 3 | Move between the original network and a private overlay. Interrupt collection with a conflicting file. | Worker identity, route change, original attempt ID, preserved local file, verified recovered bytes and grant balance. |
+| Week 4 and remaining days | Repeat the most disruptive case and run a workstation workload with an independently checked answer. | Intervention counts, status gaps and disk growth. Record the actual accelerator, or mark that check untested. |
 
-用户显式建组后才有 Raft 多数派保护。Leader 可以交接，矩阵控制器和结果库仍在启动它们的设备，失去控制端时已提交且已下发的作业可以继续。两台投票设备互相断开时无法提交新分派。执行端在离线期间只知道本机已收到的成员版本与授权。
+At review, select the most frequent avoidable intervention by affected runs. Keep the count of actions as a second measure. For example, fixing one route five times on one run affects one run. Reauthorizing four unrelated runs affects four. Separate deliberate, correctly requested decisions from repeated prompts. If an attempt cannot be reconciled, suspend that run and preserve its original evidence before continuing.
 
-多阶段任务图、完整的会话恢复、历史 CLI 日志补录、自动迁移控制器、动态投票成员、只读副本、系统级文件挂载、安全抢占、Docker 执行后端和公网中继均在本版范围之外。Docker Compose 只用于开发验收。
+Keep raw IDs and file names in private incident notes. Share only the [diagnostic counts](troubleshooting.md#local-diagnostics) and reviewed aggregates. See [acceptance and failure drills](acceptance.md) for the exact test boundaries.
+
+## Follow-on work
+
+### Explicit pipeline inputs
+
+Today `needs` orders stages. A script cannot read an upstream file through that dependency. For a current workflow, [fetch a verified output](pipelines.md#check-and-recover-a-run), include the intended file in a new [snapshot](vfs.md), then review and authorize the next plan.
+
+The following fragment illustrates a **proposal** for a future plan format. Sundancer 1.5 does not accept `inputs`.
+
+```json
+{
+  "id": "analyze",
+  "needs": ["inference"],
+  "inputs": [
+    { "from": "inference", "artifact": "results.json", "as": "input.json" }
+  ]
+}
+```
+
+Before implementing the proposal, define these checks at the control and worker boundaries.
+
+1. Require a direct dependency and an output listed by the producing grant. Authorize export to the exact receiving identity and authorize the consumer to read the named file with a byte ceiling. A script grant, snapshot share or pairing alone cannot imply that consent.
+2. Bind the original producing attempt, file digest and size to the consuming attempt. Check the file before dispatch and again on the receiver. Reject changed bytes, alias collisions, traversal and links. Install a complete file atomically into a fresh input directory.
+3. Preserve the binding across controller restarts. Reuse already verified bytes when recovering a transfer. A new producer attempt must never silently change the input of a reviewed or running consumer.
+4. Exercise a laptop → workstation → laptop flow with a lost connection during transfer, an expired grant, a failed digest check and a retried producer. In every refusal case, check which transfer finished and that the consumer did not launch with a substituted input.
+
+### Storage retention and other clients
+
+Start with the read-only storage report. A future cleanup command should show a dry run, exclude in-flight transfers and referenced snapshots, and preserve grant consumption, attempt identities and replay protection across restarts. Its key regression should spend a one-use grant, clean eligible files, restart the worker and replay the original request. The original ID must remain recognizable, with no new use available. Never remove a ledger to make a plan runnable again.
+
+Evaluate Windows, browser and mobile clients against the same identity, approval, cancellation and recovery rules after the desktop path has field evidence.
+
+## Implementation history
+
+| Foundation | Current reference | Representative verification |
+| --- | --- | --- |
+| M1. Supervised local processes | [Ignition](../crates/ignition/README.md) | [Worker restart](../crates/cli/tests/worker.rs), [job identity](../crates/cli/tests/jobs.rs) |
+| M2. Pairing and scoped access | [Network](network.md) | [Membership](../crates/cli/tests/fleet.rs), [isolated network](../dev/m2/demo.sh) |
+| M3. Snapshots and matrix placement | [Inputs](vfs.md), [scheduling](scheduler.md) | [Matrix recovery](../crates/cli/tests/matrix.rs), [snapshot transfer](../crates/cli/tests/snapshots.rs) |
+| M4. Replicated mission decisions | [State](state.md) | [Partition](../dev/m6/partition.py), [authorization](../crates/cli/tests/mission.rs) |
+| M5. On-demand agents | [Pilot](pilot.md) | [Remote grants](../crates/cli/tests/agent.rs), [provider transcripts](../crates/cli/tests/pilot.rs) |
+| M6. End-to-end terminal workflows | [Terminal](tui.md) | [First run](../dev/m6/first_run.py), [terminal recovery](../dev/v1/recovery.py) |
+
+Use the [acceptance guide](acceptance.md) for the test matrix and its limits. The [v1 release record](v1.md) preserves the historical baseline.

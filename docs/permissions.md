@@ -1,74 +1,62 @@
-# 安全与权限
+# Authorization and data exposure
 
-## 本版已生效的授权
+A Sundancer installation is intended for devices whose administrators trust one another. Local processes with access to the worker account can affect that account's state. Treat a writable `SUNDANCER_HOME` or a compromised worker as an administrative incident. See [SECURITY.md](../SECURITY.md) for private reporting.
 
-在 Worker 本机分别授权。所有者批准配对后，加入设备完成握手。此时尚无执行和读文件的权限。
+## Authority by operation
 
-| 操作 | 生效范围 |
+| Operation | Who authorizes it | Scope and expiry |
+| --- | --- | --- |
+| Pair a device | Both operators | Authenticated membership. No implicit scripts, shared files or model access |
+| Read a trusted project | Controller operator | The chosen directory, session or saved identity. The selected local agent provider can receive excerpts |
+| Execute a program | Worker owner | Caller identity and membership revision, mission, grant ID, script digest, optional snapshot and execution target, argument rules, pool, timeout, expiry, outputs and remaining uses |
+| Read a task or fetch its results | Original authorized caller | The same worker and mission. The worker checks current membership and grant access |
+| Copy snapshot inputs | Snapshot owner | A separate share bound to one peer and expiration. External files and their host paths are excluded |
+| Ask a provider | Local operator, plus agent owner for delegated work | Model/provider permissions and call limits are separate from execution grants |
+| Dispatch a replicated mission | A majority of that mission's voters, then the worker | A committed assignment still needs the worker's current authorization |
+| Access MCP tools | Owner of the local client process | The connected process acts as the local device within the exposed tool set |
+
+## Script approval
+
+When possible, authorize one caller, an immutable input, one expected output and one attempt. The worker stores reviewed bytes. A changed source file requires a new grant to take effect. The script digest covers the entry file. A [snapshot](vfs.md) also pins copied inputs. An absolute interpreter path does not pin the interpreter binary or all its dependencies.
+
+1. Verify the caller's **full** endpoint ID, the mission and the operation. Device aliases are local conveniences and can change.
+2. Review source, interpreter, execution environment, arguments, timeout, output names, expiry and maximum uses. The source preview treats submitted text as untrusted. An agent's description is advisory.
+3. Authorize the program on the worker. A review request is inert until accepted. The review flow then requires a separate decision to start the plan on the controller. An existing grant permits matching future requests, including from an authorized MCP client.
+4. Check `/grants here` or `sundancer grant list` on the owner. Inspect an accepted attempt before deciding whether to allow more work. Keep the grant ledger intact during recovery.
+
+A CLI grant accepts up to 32 positional rules. Commas separate exact choices, with at most 64 choices per rule. `1..5` permits an inclusive integer range. A grant can declare up to 64 distinct portable output names. An omitted native output list permits all eligible top-level files. Guest grants require explicit names. Set `--max-runs` for a finite ceiling. If omitted, attempts can continue until expiry or revocation. The default grant lifetime is 86,400 seconds. The maximum is 30 days.
+
+The worker checks and charges a fresh attempt in local persistent state. A replay with the same identity and request returns the recorded attempt. Changing its grant or arguments is a conflict. Failure, cancellation and timeout do not restore consumed uses. A completed attempt may still be readable when the last use was spent. Expiry, revocation or loss of membership can block later reads.
+
+## Native and isolated execution
+
+**Native programs run with the worker account's permissions.** Their working directory, a file allowlist, a process group and a timeout do not provide OS isolation. Programs can read other accessible files, call network services, launch subprocesses or write secrets into allowed results or logs. Use a dedicated account and a reviewed environment. Avoid personal credentials in a worker's environment.
+
+Review the [execution matrix](execution.md) before selecting a Docker image, running container or experimental BoxLite guest. An existing container can already have sensitive host mounts and network access. The worker owner controls the selected target. An unavailable target fails without switching to native execution.
+
+## Project trust and models
+
+The master starts with restricted project access unless a matching directory was trusted earlier. `/open PATH` changes the project directory. Inspect the directory before granting read access. `/trust session` lasts for the current session. `/trust always` saves directory identity. `/trust off` disables subsequent reads. A changed directory identity invalidates the saved decision.
+
+The read broker accepts bounded relative requests. It walks filesystem components without following links, restricts regular files and rejects common hidden, generated and credential paths. It caps a file at 1 MiB and a returned text segment at 8 KiB. In a trusted turn there can be two follow-up read rounds of up to four requests each. The provider can therefore receive selected excerpts without prompting for each path. Filters cannot recognize every secret. Do not trust a project whose contents should stay off the selected provider.
+
+A message send and a plan launch are separate operations. Session consent remembers a matching mission, agent, model, mode, workspace scope and roster. It does not authorize another device to execute scripts. Treat model output, repository instructions, logs and imported results as untrusted data. Removing trust cannot recall material already disclosed.
+
+## Client and file access
+
+MCP serves JSON-RPC over stdio. An untrusted local client can submit work through its exposed tools or read data the local identity can access. Start with read-only registration for inspection. Read-only tools can still retrieve sensitive information. Keep the launch configuration and agent environment private. A registered skill supplies instructions and cannot create grants.
+
+Use `snapshot share` only for reviewed copied inputs. Inspect the full list before sharing a directory. Exclude credentials and local configuration. Log access is separate from the declared result-file list. A verified digest establishes byte integrity. Evaluate the file’s contents independently.
+
+## Stop, revoke and investigate
+
+| Intention | Operation |
 | --- | --- |
-| [`/request`](tui.md#申请一次脚本运行) | 选择一个目标和一份本地脚本，限定为一组参数、指定输出和一次尝试。分享给远端后需要对方批准。在本机执行时由操作者批准本机授权。两种情况都需另行确认启动 |
-| `/send`、`/design`、`/start` | 发起人审阅后，向选定设备发送文本和额度请求。包含本机时，同一确认也批准本机运行该程序。仍需单独确认启动计划 |
-| `/review` 或 `review approve` | 仅接收端本机可批准。授权绑定原调用方、加入版本、Mission、固定源码、允许的参数组合、输出名、次数、超时、本机解释器和资源池 |
-| `grant add` | 指定提交设备、Mission、不可变脚本或快照、参数范围、有效期、超时和资源池。`--max-runs` 限制累计执行次数，`--output` 可重复限定返回文件名 |
-| `snapshot share` | 指定接收身份、快照与期限，可以显式指定本机。分享覆盖该快照中的全部已复制对象，外部数据的主机路径和正文不会传输 |
-| `agent allow` | 指定控制设备、Mission、Agent、累计调用次数和期限。默认仅允许汇总分析。`--scope plan` 单独允许一次规划或指定次数。两种用途分别计次。发起前登记调用，结果不明时查收据 |
-| `mission allow` | 允许指定设备为相应 Mission 建立控制组。不会授予脚本或模型权限 |
+| Stop following updates | `/tracking off`. The worker continues |
+| Stop a direct task | Request cancellation on its original worker with `/cancel @arch MISSION ID`. Confirm its final state |
+| Revoke a script grant | Run `sundancer grant revoke GRANT` on the worker |
+| Close a snapshot share | Run `sundancer snapshot revoke SHARE` on the owner |
+| Remove local analysis permission | Use `/agents list` and `/agents revoke AGENT` |
+| Remove a peer | Review the membership change in [network operations](network.md). Allow for disconnected peers |
 
-主 Agent 的 `request_device` 字段只能提示打开申请表。控制端检查设备是否在当前在线列表中。只有操作者可以选择本地文件、参数、输出和时限。申请与计划都不需要再次调用模型。确认运行前检查原始源码摘要和授权。主对话拒绝计划或退出界面后，已经批准的授权仍按原期限和次数生效，必要时应在 Worker 撤销。
-
-`/draft` 可在本机写入一份无执行权限的源码。模型返回的脚本仍是不受信任的输入。应阅读整个文件，检查依赖和副作用，核实解释器和授权时显示的摘要。`--draft` 只接受本机标识，实际启动需要单独的执行授权。分享文件与允许执行是两次独立的操作。
-
-TUI 使用者确认计划，CLI 或受信任的 MCP 客户端直接提交显式参数。Worker 每次独立检查本机授权。脚本重试占用新次数，重放相同请求复用既有记录。剩余次数不足时显式批准新的授权，再用 `--grant` 选择它。授权不会随 Workflow 自动续期。具体操作见 [Runtime](../crates/runtime/README.md)。
-
-审阅请求默认有效 24 小时。批准后本机执行授权有效 24 小时。申请的额度是整个授权可用的尝试次数，每端独立计数。批准后，请求方可以在该范围内通过 CLI 或 MCP 直接提交任务。输出名限制了 Sundancer 回传的文件，无法限制 Native 进程本身访问网络或磁盘的能力。拒绝后，相同请求不能靠重新发送变成待审状态。操作步骤见[终端说明](tui.md#第一次实验)。
-
-## MCP 客户端的权限
-
-`sundancer mcp` 使用本机控制设备身份。连接同一 `SUNDANCER_HOME` 的客户端共用授权、剩余额度、可见任务与文件。客户端可以在已批准的范围内直接提交，不会再弹出 TUI 确认框。服务没有配对、发放授权、批准脚本或新增分享的工具。
-
-`sundancer mcp --read-only` 同时禁止发现和调用 `start_task`、`cancel_task`、`start_matrix`、`start_workflow`、`start_pipeline`、`resume_pipeline` 和 `cancel_pipeline`。只读仍可读取获准的文件、设备信息、任务状态、计划问题与分析结果。连接前核对客户端和数据去向，所有外部内容都应作为不可信数据处理。
-
-主对话把模型请求和启动计划分开确认。MCP 不能读取私人主对话。普通 MCP 可启动已授权脚本，分析阶段还需 `--allow-agents` 和每台执行端的 `analysis` 授权。控制设备可以用自身的完整 ID 授予本机分析阶段有限调用。授权绑定身份、Mission、Agent、用途、次数和期限。分析只传递[明确依赖的摘要](pipelines.zh-CN.md#交给另一台设备上的-agent-分析)。
-
-单任务的 `--output` 可以重复使用。省略时，所有符合规则的顶层结果文件均可被读取。输入需要另外签发限时快照分享。`read_file` 仅接受清单内的逻辑路径，`read_result` 仅接受当前任务的结果名。输出读取和取消都需要有效授权。必须终止任务时先取消并核对退出状态，再撤销授权。详见[恢复与撤销](mcp.zh-CN.md#恢复与撤销)。
-
-## 后续交互目标
-
-授权列表与确认页的字段分组、风险高亮和窄屏验收见[表格与权限高亮](tui.md#表格与权限高亮)。控制端会在收到新授权时[主动提醒](tui.md#主动提醒新授权)，启动任务仍需单独操作。
-
-计划让用户在添加设备时确认身份，启动 Mission 时随计划批准执行范围，运行中仅对新增权限请求确认。运行前由 Worker 核对请求，授权记录由用户控制。模型输出、项目文件、日志和远端节点自报的批准状态都不能新增权限。
-
-### 计划中的确认时机
-
-| 场景 | 默认行为 |
-| --- | --- |
-| [设备配对](network.md#fleet-与授权) | 核对身份并加入 Fleet，不授予远程运行任意代码的权限 |
-| 首次运行 | 在同一份计划中展示设备、执行内容、数据来源与去向、隔离状态、额度和离线期限 |
-| 按计划执行 | 已批准的矩阵展开、重试、结果收集和重连由程序处理，不逐项打断 |
-| 超出范围 | 暂停受影响的步骤，只展示变化、原因和影响。拒绝后保留其他已授权工作 |
-| 撤销或到期 | 停止接受依赖该授权的新操作。离线节点收到撤销前仍可能执行原授权。分别显示撤销同步情况和仍在运行的进程 |
-
-Worker 在每次操作前检查设备身份、本机策略、适用的 Workspace 授权与当前 Mission 的范围。准入检查覆盖 MCP、CLI、子任务、重试和 Leader 迁移。不能可靠核对的请求不得自动放行。保留原生 Agent 的必要确认，不全局跳过其权限检查。
-
-## 记住 Workspace 授权的后续设计
-
-默认只批准本次。用户可明确选择「记住这个工作区的同类操作」，先预览再保存。记录绑定设备身份、操作、可验证的脚本和依赖版本、参数范围、输入输出位置、数据接收方、预算及期限。提供查看和撤销入口，不根据历史行为自动放宽权限。
-
-若将来支持跨 Mission 复用，需重新验证上述条件，为新的 Mission 生成独立授权。当前复跑仍沿用原 Mission，并检查原授权的剩余次数和期限。保存 Workflow 本身不等于授权。脚本尚未生成或版本无法验证时，不能凭路径复用先前的脚本批准。
-
-例如用户批准 Arch 上的固定版本脚本重复 1 至 5 次，只将 CSV 发回 Mac。重复次数从 3 改到 5 可沿用授权。脚本被替换或新增外部上传目的地时必须重新评估。未获批准的额外付费、管理员操作和删除原始数据不包含在普通复跑授权内。
-
-## Native 执行边界
-
-本版只运行用户已审阅的可信脚本。Native 后端使用本机用户权限，不提供系统级隔离。计划页标明 `native processes, no sandbox`。Docker Compose 只用于验收。
-
-Runtime 能约束其管理的文件接口、任务分派和产物传输。原生进程仍可能直接使用本机用户拥有的文件和网络权限。任务目录、文件快照和输出名清单都不能单独提供系统隔离。需要强制隔离时，请勿在此执行端批准脚本。
-
-## 后续设计的验收场景
-
-- 100 组参数都在已批准范围内，Sundancer 不逐组询问。新目标设备只触发受影响步骤的授权请求。
-- 复用同一路径下的不同脚本时，旧授权不匹配。Agent 自行修改项目配置不能改变授权。
-- 设备离线撤销后，界面显示待同步。恢复连接后，先核对撤销再启动排队工作。
-- 要求系统级隔离的任务不能落到未提供所需保护的 Native 节点。
-
-设计参考见 [OWASP 授权指南](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)和 [AI Agent 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html)。
+Cancel before revoking if the caller must retain access to the result of cancellation. Revocation prevents future authorized requests once observed. It neither kills a running process nor erases received data. Never delete a ledger, copy an identity between live devices or reuse a task ID for different work to bypass a refusal.

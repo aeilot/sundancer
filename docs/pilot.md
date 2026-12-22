@@ -1,48 +1,78 @@
-# Pilot 与按需模型调用
+# Agent backends and model selection
 
-已有 Agent 会话时，可用 [MCP 工具](mcp.zh-CN.md)操作设备、单任务和共享文件。该客户端自行管理上下文和模型用量。本文介绍 Sundancer 通过 Pilot 主动向已安装的 CLI 请求一次决策的流程。
+Pilot is the adapter layer for local command line agents. The controller supplies a structured request and validates the reply. A worker runs an approved program through a separate execution path. Polling a task, reading an existing answer, transferring a result and repeating a saved script require no model calls.
 
-## 已交付的入口
+## Select a backend
 
-- [`/chat MISSION`](pipelines.zh-CN.md) 让本地主 Agent 跨设备、跨任务回答问题。先确认一次模型调用，再审阅拟议的计划。只有确认执行后，已授权的分析者才会收到交接。CLI 可用 `chat history MISSION` 查看，关闭终端后仍可继续。
+| Agent ID | Executable | Local model selector | Permitted roles |
+| --- | --- | --- | --- |
+| `codex` | `codex` | `@codex:MODEL` | Master, local analysis, explicitly delegated planning and analysis |
+| `claude` | `claude` | `@claude:opus` | Master, local analysis, explicitly delegated planning and analysis |
+| `gemini` | `gemini` | `@gemini:MODEL` | Explicit local master or analyst |
+| `opencode` | `opencode` | `@opencode:provider/model` | Explicit local master or analyst |
 
-- 在 [`/setup`](tui.md#设置本机-agent) 中检查本机 Codex 和 Claude Code 的安装与登录状态，或选择默认 Agent。安装和登录需要分别确认。检查不调用模型，额度记录请看 [`/usage`](quota.md)。
-- `/design @codex @local @arch 目标` 请求本机 CLI 提出一份可移植的脚本和参数矩阵。发送设备别名、平台及解释器等能力摘要。模型不能指定设备、工作目录、解释器路径、授权或重试策略。需要用户确认授权和启动。没有匹配程序而且只选择了本机 Agent 时，普通目标也可走此流程。
-- 终端将成功分析的结论、发现与建议保留在[主屏对话](tui.md#对话与任务)。`/history` 可读取本机记录与私人笔记，Shell 中用 `sundancer history ID --full` 查看分析明细。回看不会重新调用模型。
-- `/followup` 将显示的上一轮问题和摘要附到本次分析。只有显式选择的异机分析者能收到该摘录。每段最多 1000 个字符。私人笔记、完整发现列表、下一步建议和 CLI 会话不会自动加入摘录。普通 `/analyze` 不传摘录。
-- 在 `sundancer` 中输入目标，确认是否允许模型读取目标与已授权的程序目录。规划默认使用本机 Codex 或 Claude Code。显式输入 `@arch/claude @mission-ffn` 和目标，可选其他设备上的规划者。模型只能选择目录中的程序并填写矩阵字段。Runtime 再做范围校验，独立展示启动计划。
-- 在 Arch 上用 `sundancer agent allow --peer "$MAC" --mission ffn --agent claude --scope plan --calls 1` 授予一次规划调用。`analysis` 为默认用途，规划另行计次。模型只看到目标和该 Mission 的程序昵称、平台、参数范围与输出名，不能看到原始结果。参数内容可能敏感，需先核实可以分享。
-- `/draft sh` 与 `/draft python` 使用本机 CLI 生成脚本草稿。按[终端操作](tui.md#从目标生成脚本)审阅源码、另行授权。草稿不自动运行，也不能从模型返回的字段创建授权。与规划和分析一样，每次调用按可用的 CLI 事件记录用量。
-- `/run` 和保存模板的复跑完全由程序完成。脚本监控、排队、重试、断点续传、核验和生成对比报告均不调用模型。
-- `/analyze @codex @arch/claude 比较批次吞吐量` 可以把一次分析交给另一端已登录的 CLI。远端先在本机按请求设备、Mission、Agent、有效期和调用次数执行 `agent allow`。远端只接收问题、汇总和必要的状态，无法从请求里指定执行命令或访问本地原始文件。授权不会自动延长。
-- 收据在启动前登记。响应丢失时只查询原收据。状态不明时停止自动交接，保留请求 ID 供 `sundancer agent result --from ID --id RECEIPT` 核实。每次决策使用独立会话，按阶段恢复会话属于后续设计。
-- `sundancer mcp` 可让受信任的客户端查询任务、读取文件和启动已授权的脚本、矩阵或多阶段计划。启动或恢复含分析阶段的计划还需要 `mcp --allow-agents` 和执行端对应的分析授权。接入前先核对客户端对文件的访问权限和数据去向。见 [MCP 接口](mcp.zh-CN.md)。
+`MODEL` and `provider/model` stand for IDs accepted by the local CLI and account. The terminal's automatic master selection considers Claude Code and Codex. To select another provider, open `/agents` or mention it explicitly. `/setup` guides installation, sign-in and optional MCP registration for Codex and Claude Code. Prepare the other clients using their own installers and login flows. Sundancer does not distribute credentials.
 
-## 终端中的回答预览
+Use `/model` to select a persistent local preference. Type `@` in the main composer to use the same provider and model list for one message. In either list **Enter** uses the current model, **Right** opens that provider's model list and **Left** returns. The choices come from local configuration, recorded choices and available client metadata. They are hints. A listed ID may still be unavailable to a given account.
 
-本机 Pilot 在当前终端请求内观察 CLI 事件。Claude Code 支持时返回增量，Codex 按消息更新或完成事件给出文本。只有当前输出结构中公开的 `answer` 或 `summary` 字符串能进入预览。没有可展示的增量时，终端仍显示当前阶段和用时。单独的推理事件、其他工具输入和计划参数不会作为预览展示。
+```sh
+sundancer model
+sundancer model claude opus
+sundancer model claude default
+```
 
-预览只在内存中保留最近一版。最终结果经过原有的完成事件和结构校验后才能成为回答或计划。中途断开不会凭草稿授权、执行或触发第二次请求。详见[终端交互](tui.md#语言和实时回答)。
+The effective order is an explicit local message override, `SUNDANCER_<AGENT>_MODEL`, the saved local preference, then the CLI default. Use uppercase agent names for environment variables. `default` delegates selection to the provider. An environment override blocks a conflicting saved preference. An ID must be 1–160 bytes, start with an ASCII letter or digit and contain only supported ID characters. OpenCode requires a provider prefix and slash. User text is never treated as extra CLI flags.
 
-## 哪些数据离开设备
+Use `SUNDANCER_<AGENT>_BIN` for a local executable path and `SUNDANCER_<AGENT>_POOL` for its accounting pool. A model switch preserves the pool and existing consumption. Remote selectors such as `@arch/claude` select an owner-authorized provider. Only that owner chooses the model on their machine.
 
-| 操作 | 发送给选定 CLI 的内容 |
+## Conversation lifecycle
+
+The [master instructions](../crates/runtime/src/conversation/instructions.txt) define the role, mode and allowed form of a response. They ask for replies in the user's language. The runtime validates choices, targets, budgets, dependencies, argument rules and allowed output names independently of what the agent says.
+
+| Mode | User action | Maximum effect of a successful response |
+| --- | --- | --- |
+| Chat | Type into the default conversation | Answer, explanation or clarification |
+| Plan | Select **Plan** with **Shift+Tab** | An answer, proposed graph using current grants or a script proposal |
+| Design | `/design @codex @all GOAL` | A draft experiment or clarification |
+| Analyze results | `/analyze QUESTION` | A saved assessment of checked results |
+| Follow up | `/followup QUESTION` | A reply using the reviewed prior exchange |
+
+Shell callers select the mode explicitly. `chat ask` retains its planning default for compatibility. Only run the following command when you intend to send context to the selected provider.
+
+```sh
+sundancer chat ask ci "How should we divide the checks?" --mode chat --agent codex --request question-1
+sundancer chat history ci
+```
+
+Reusing the same request key for the same turn reads its recorded state. A conflicting request cannot replace it. Use `chat review MISSION TURN` to inspect a saved graph, then `chat approve MISSION TURN` or `chat decline MISSION TURN`. New script proposals go through the [terminal source review](tui.md#review-and-launch). Answers stream into the main conversation as provisional text. Wait for the recorded final turn before acting on it.
+
+## What the provider can see
+
+| Input | Scope |
 | --- | --- |
-| 主对话 | 当前问题、同一 Mission 的近期问答摘录与任务摘要、设备资源和授权目录 |
-| 多阶段分析 | 已审阅的问题、直接依赖的设备和脚本标识、耗时、文件元数据、已核验的测量和对应的分析回答 |
-| 本机设计 | 目标、设备别名、平台和解释器等能力摘要 |
-| 远端规划 | 目标和一个 Mission 的已授权程序目录，包含昵称、参数范围和允许的输出名 |
-| 远端分析 | 问题、Run 和 Mission 标识、样本计数、按阶段区分的汇总分组，以及适用时的上次决策状态 |
-| 远端追问 | 分析所需的内容，另加用户确认过的上次问题和摘要摘录 |
+| Master discussion and planning | Current question, selected backend context, recent mission history and a bounded catalog of eligible work and device capabilities |
+| Trusted workspace | Selected relative directory entries and text excerpts returned by the read broker. Each follow-up round can trigger an additional model call |
+| Script design | Requested device count, selected device information, available runtimes, output contract and relevant conversation context |
+| Analysis | Question, structured results and selected measurements. Check the review before including a prior question and summary |
+| Delegated pipeline analyst | Its question and structured evidence from direct dependencies. The runtime limits this brief to 48 KiB and excludes raw scripts, arbitrary files, logs and the master's transcript |
 
-本机 CLI 也可能把输入发送给服务商。参数值、硬件名称和摘要可能暴露私有信息。发起前请核对这些字段。默认不会自动寻找远端 Agent。分别为规划和分析授权，见[双机示例](../crates/pilot/README.md#hand-off-to-another-device)。
+Project reads are disabled unless the operator trusts the directory or explicitly supplies `chat ask --workspace PATH`. The broker allows at most two rounds with four requests each. A turn may therefore involve three model calls. A read is limited to 8 KiB of UTF-8 text from a file of at most 1 MiB. See [project trust](permissions.md#project-trust-and-models). A provider may retain material it received according to its own settings.
 
-## 成本与验证
+## Parallel analysis and delegation
 
-`/usage` 读取本地用量。尝试次数、已报告 Token 和服务商额度窗口分别记录，未知费用保留为未知。[额度与切换](quota.md)说明了共享池、重置时间和未确认的远端收据。v1 不扫描历史对话。
+One master owns a conversation. A pipeline can fan out independent analysis stages, including several on the same machine. In `/agents allow AGENT [CALLS]` review the mission, provider and budget before granting local analysis. Inspect and revoke with `/agents list` and `/agents revoke AGENT`. An independent local analyst can receive a self-contained question. Remote analysis requires a preceding stage and its own scoped grant.
 
-[固定回复验收](acceptance.md#已安装-cli-的离线验收)用本机 CLI 进程验证结构化输出和额度拒绝后的切换。[远端测试](../crates/cli/tests/agent.rs)核对规划与分析的独立授权、回执和执行次数。两类测试都可以在不使用付费模型的情况下完成。
+On the worker, the following example authorizes one analysis call for a specific controller and mission.
 
-## 后续设计
+```sh
+sundancer agent allow --peer "$CONTROLLER" --mission ci --agent claude --scope analysis --calls 1 --ttl 900
+sundancer agent list
+```
 
-后续可以按阶段评估是否恢复原生 CLI 会话，或仅传递经过用户核对的摘要。恢复会话仍可能消耗 Token。当前用 `/history` 回看本机记录，用 `/followup` 选择要分享的上下文。
+Planning and analysis grants are distinct. An authorization is limited to 24 hours and the declared call count. A failed launch can consume a call. Replacing a grant changes the approved record. Preserve original receipt IDs when a network call is unresolved. `sundancer agent result --from WORKER_ID --id CALL_ID` reads a recorded decision. See [limits and accounting](quota.md).
+
+## Adapter behavior
+
+Pilot starts an external CLI and parses structured events. New Codex decisions use read-only execution and a response schema. Claude Code uses structured output with tools disabled. Gemini CLI runs headlessly with a generated policy and extensions disabled. OpenCode runs in pure mode with project configuration disabled and a tool-denial policy. These are client controls. They do not sandbox the provider executable or its account.
+
+For a deterministic test use [backends.py](../dev/v1/backends.py). [cli.py](../dev/m6/cli.py) and [providers.py](../dev/v1/providers.py) exercise installed CLIs against local test services. They check adapter compatibility without measuring production model quality or subscription availability.

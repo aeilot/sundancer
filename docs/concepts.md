@@ -23,7 +23,7 @@ The owner can grant a program that runs against a snapshot without making the so
 
 Open [`/chat MISSION`](pipelines.md) to manage several devices from one conversation. A local master CLI can answer a question or propose steps from the active grant catalog. Review the proposal before launching it. Each approved plan runs under its own controller. Reopening the conversation reads the saved turns and their stage progress without requesting another inference.
 
-A pipeline chooses one eligible worker per step, based on the reviewed candidates, available resources, load and observed agent quotas. Dependencies wait for verified results. An explicitly granted analyst can read direct dependencies' summaries. Native steps receive their approved arguments. The controller records each assignment before dispatch and keeps a task attached to its original worker if an acknowledgement goes missing.
+A pipeline chooses one eligible worker per step, based on the reviewed candidates, available resources, load and observed agent quotas. Dependencies wait for verified results. An explicitly granted analyst can read direct dependencies' summaries. Script steps receive their approved arguments and any snapshot bound by the owner. A `needs` edge does not copy upstream files. The controller records each assignment before dispatch and keeps a task attached to its original worker if an acknowledgement goes missing.
 
 Use `sundancer activity --mission bench` to see recent pipelines, matrix runs and accessible worker tasks together. `sundancer pipeline fetch ID STAGE NAME --into DIR` verifies the exported file.
 
@@ -37,8 +37,8 @@ flowchart TB
     UI -.->|"Optional planning or analysis"| P["Authorized agent CLI"]
     C -->|"Local control channel"| L["Local worker"]
     C -->|"Direct QUIC"| R["Paired worker"]
-    L --> J1["Supervised native job"]
-    R --> J2["Supervised native job"]
+    L --> J1["Supervised execution"]
+    R --> J2["Supervised execution"]
     J1 --> A["Outputs and receipts"]
     J2 --> A
     A -->|"Collect and verify"| H["Report on the initiating machine"]
@@ -49,6 +49,7 @@ flowchart TB
 | Term | Example | Lifetime |
 | --- | --- | --- |
 | Workspace | `~/.sundancer` on the Mac | Private state for this device. Select a different one with `SUNDANCER_HOME`. |
+| Working directory | The folder selected with `/open` | A local source of context, separate from the workspace. File reads require [trust](pilot.md). |
 | Fleet | A Mac and a paired Linux workstation | Devices known to the owner. Each worker still decides what a peer may do. |
 | Mission | `score` | A named scope shared by related runs and grants. |
 | Workflow | `quick` | A versioned, reusable experiment definition. It holds references to grants and cannot renew them. |
@@ -62,7 +63,7 @@ flowchart TB
 ## Before a matrix starts
 
 1. **Pair.** Beacon authenticates a device and checks the owner's membership record. A device alias is only a label.
-2. **Review.** The sender proposes script bytes, arguments, outputs and limits. A recipient may decline or approve them with a local interpreter and pool. Local approval also matters when the controller runs its own samples.
+2. **Review.** The sender proposes script bytes, arguments, outputs and limits. A recipient may decline or approve them with an interpreter, pool and [execution environment](execution.md). Local approval also matters when the controller runs its own samples.
 3. **Plan.** Runtime expands the inputs and repeats, checks grants and reserves space for any retests. In the interactive flow you review the plan before launching it. An authorized CLI or MCP client can submit work directly within its grants.
 4. **Dispatch.** The controller saves an attempt ID before sending the request. Each worker records accepted work locally and checks the grant again before launch. Ignition supervises the resulting process.
 
@@ -73,7 +74,7 @@ A worker can refuse an attempt after accepting a request. For example, a grant m
 | Event | What can continue | What to do next |
 | --- | --- | --- |
 | Close an MCP client | Direct tasks already accepted on workers | Reopen the same home, then use `list_tasks` and `task_status`. |
-| Close the terminal | Background controller, workers and supervised jobs | Reopen the same workspace and use `/runs` and `/watch ID`. |
+| Close the terminal | Background controller, workers and supervised jobs | Reopen the same workspace. Use `/tracking` for direct tasks and approval waits, `/activity` for a summary and `/watch ID` for a run. |
 | Stop the controller | Active jobs and received offline queues on running workers | Use `/resume ID` on the original machine. Collection, retries and a new stage need a controller. |
 | Lose a network route | A worker can finish work it already holds | Restore connectivity and check `/doctor`. For a changed private address use `/route @NAME HOST:PORT`. |
 | Stop the worker service | Existing supervised processes may finish independently | Restart the worker with its original home. Queued jobs need a running worker. |

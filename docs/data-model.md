@@ -1,152 +1,101 @@
-# Data Model · 数据模型与持久化
+# Durable records and migration
 
-各设备维护自己的 SQLite 状态。下文按版本列出实际落盘结构，并将后续扩展单列为目标表。网络映射见[通信协议](protocol.md)。
+Paths are relative to the Sundancer home, independent of the project opened in the terminal. Each device owns its local databases. The schemas are implementation details. Use the CLI and [protocol](protocol.md) for operational reads and changes.
 
-## 标识和所有权
+## Identity and ownership
 
 ```mermaid
 erDiagram
-    WORKSPACE ||--o{ MISSION : contains
-    WORKSPACE ||--o{ WORKFLOW : saves
     MISSION ||--o{ RUN : groups
-    MISSION ||--o{ DIRECT_TASK : scopes
-    DIRECT_TASK ||--|| ATTEMPT : identifies
+    MISSION ||--o{ PIPELINE : scopes
+    PIPELINE ||--|{ STAGE : contains
+    STAGE ||--o{ ATTEMPT : dispatches
     WORKFLOW |o--o{ RUN : defines
-    RUN ||--|{ TASK : contains
+    RUN ||--|{ TASK : expands
     TASK ||--o{ ATTEMPT : retries
+    GRANT ||--o{ ATTEMPT : permits
     ATTEMPT ||--o| JOB : launches
     JOB ||--|{ JOB_EVENT : records
     ATTEMPT ||--o{ ARTIFACT : produces
-    MISSION ||--o{ GRANT : authorizes
-    NODE ||--o{ GRANT : receives
 ```
 
-图中是逻辑关系。一个 Mission 可以有多次 Run。直接启动的 Run 无需模板。保存为 Workflow 后，每次复跑都会在原 Mission 下创建新 Run，重新检查现有授权和剩余次数。恢复中断的 Run 则沿用原标识。操作示例见[继续还是复跑](mission.md#继续还是复跑)。
+* A direct task is an attempt with the stable ID `direct-TASK-1`. It needs no matrix run. The worker scopes it to the authenticated caller and mission.
+* A workflow replay creates a new run that checks current grants. Resuming keeps the original run and reconciles existing attempts. A matrix sample has one task and can have several attempts, with at most one accepted result. Retesting appends tasks and preserves the first pass.
+* A pipeline stage persists its selected target and attempt ID before dispatch. An agent stage has a provider receipt. An external process has a separate local job identity.
+* An artifact belongs to its producing attempt. A snapshot refers to inputs. Neither a filename nor an exit code identifies verified content.
 
-v1.1 中的 `DIRECT_TASK` 是执行端 `attempts` 表里的一类记录，没有新增数据表。其稳定 ID 采用 [`direct-TASK-1`](protocol.md#单任务映射)。同一调用方在同一 Worker 和 Mission 内重复提交相同任务时复用已有记录。任务无需 Run，工作端按授权和成员版本筛选可见记录。相对 v1.0，运行时账本仍为版本 10，矩阵库仍为版本 6。
+See [mission operations](mission.md#choose-the-operation) and [workflow recovery](workflow.md).
 
-每个矩阵样本对应稳定的 Task。启用选优复测时，第二阶段追加新的样本，首轮结果保留。一次 Task 可以有多次 Attempt。重连时按原 Attempt 对账，明确失败后重试才追加 Attempt。执行端用 Ignition 管理本机 Job，控制端核验收回的 Artifact。下文按数据库版本记录实际表结构。
+## Local jobs
 
-## M1 作业库
+Ignition maintains `state.db`. `jobs` indexes creation time and unfinished work. `job_events` uses `(job_id, revision)` and references its job. Initial registration and each state change update the row and append the corresponding event atomically.
 
-默认目录为 `~/.sundancer`，测试可用 `SUNDANCER_HOME` 指定独立目录。目录由当前用户独占，权限为 0700。数据库为 `state.db`，建表以 [Ignition SQL](../crates/ignition/src/schema.sql) 为准。当前版本为 2，首次打开旧库时在写事务中[升级 v1](../crates/ignition/src/migrate_v1.sql)，保留原有状态和事件。未知版本拒绝打开。时间戳为 Unix 毫秒，未知值为 NULL。每个独立目录构成一个本机去重范围。
+IDs use 1–64 ASCII letters, digits, underscores and hyphens. Replaying an ID and the same fingerprint returns its job. The fingerprint covers arguments, working directory, timeout and log segmentation policy. This table stores a fingerprint instead of the argument vector or environment. Changes in environment or script bytes require independent checks. An intentional rerun requires another ID.
 
-| 表 | 标识与索引 | 写入规则 |
+| Current state | Possible next states | Evidence |
 | --- | --- | --- |
-| jobs | id 主键，按创建时间列出，未完成记录单独索引 | 命令参数、当前目录、超时和日志分段策略的指纹用于识别冲突。只存指纹，不保存完整参数和环境变量。PID 用于诊断与运行时采样 |
-| job_events | (job_id, revision) 主键，外键指向 jobs | 初始登记和每次状态变化各一条。更新当前状态、递增版本和写入事件必须在同一 SQLite 事务内完成 |
+| `starting` | `running`, `failed`, `unknown` | Supervisor holds the job lock. Child startup is unconfirmed. |
+| `running` | `succeeded`, `failed`, `cancelled`, `timed_out`, `unknown` | Supervisor waits on the child. |
+| `succeeded`, `failed` | Terminal | Exit status, signal or launch failure. |
+| `cancelled`, `timed_out` | Terminal | The supervisor terminated and reaped the main process. A cancel request alone is insufficient. |
+| `unknown` | Review | The exclusive lock is available without a final record. A process could still exist. |
 
-输入标识限定为 1 至 64 个 ASCII 字母、数字、下划线或连字符。CLI 可以省略并自动生成，Worker 提交必须指定。相同 ID 和指纹返回已有作业，参数冲突拒绝。显式重跑使用新 ID。指纹不覆盖环境变量或脚本内容，不能替代 Strata 的输入版本校验。使用默认日志分段策略的提交保留 v1 指纹规则。
+A supervisor keeps `jobs/<key>/supervisor.lock`. Uppercase letters in a directory key have a `~` prefix for case-insensitive volumes. The `cancel` file stores intent. `wake.fifo` wakes the supervisor. Recheck state under the lock before acting. A stale PID is insufficient evidence. After exit, a busy SQLite writer makes the supervisor keep the lock, timestamp and exit evidence while retrying the final write. `job wait` waits for release. Losing the supervisor before that transaction can leave an unknown outcome.
 
-### 运行时观测与文件
+Each output stream normally retains its current 8 MiB segment and the previous `.log.1`. `logs.lock` coordinates rotation and readers. The terminal record reports dropped bytes and write failures. Store required outputs separately. Live metrics read CPU time, RSS and optional `progress.json` without appending heartbeat events. The final update can include `elapsed_ms`, `cpu_ms`, `peak_rss_bytes` and `progress_json`. [Script progress](../crates/ignition/README.md#reporting-progress) does not authorize retries.
 
-- `jobs/<key>/` 的目录键在每个大写字母前插入 `~`，以便在大小写不敏感的卷上区分不同 ID。`supervisor.lock` 由独立 Supervisor 持有。`cancel` 保留本机取消意图，`wake.fifo` 只负责唤醒。
-- `stdout.log` 和 `stderr.log` 各保留当前分段与上一个 `.log.1` 分段，默认每段 8 MiB。`logs.lock` 在轮转与打开读取快照时协调文件名变更。终态记录 `stdout_dropped_bytes` 和 `stderr_dropped_bytes`，分别表示两路因轮转删除的字节数。日志写入失败或管道未及时关闭时在 `detail` 中提示。
-- 运行中查询按需读取主进程的 CPU 时间、当前 RSS 与 `progress.json`，不追加心跳事件。结束时写入 `elapsed_ms`、`cpu_ms`、`peak_rss_bytes` 和 `progress_json`。这些可选字段和退出证据在同一次状态更新中提交。脚本自报进度不会改变状态或触发重试。格式与限制见[脚本进度说明](../crates/ignition/README.md#reporting-progress)。
-- 日志和自报进度可能含敏感数据，默认只保存在本机。程序应将需要完整保留的产物另存为文件。
+## Membership, grants and execution
 
-### 作业状态机
+`beacon.db` stores the local identity, signed roster, invitations and route hints. Manual invitations store a digest of the credential. Consumption and roster update commit together. The optional `pair_window` and `nearby` tables coordinate a short-lived approval tied to a live connection, window and roster revision. A route cannot authorize an operation.
 
-| 当前状态 | 允许的下一步 | 证据 |
-| --- | --- | --- |
-| starting | running、failed、unknown | Supervisor 已取得独占锁并登记。尚未确认子进程启动 |
-| running | succeeded、failed、cancelled、timed_out、unknown | 子进程已启动，Supervisor 负责等待退出 |
-| succeeded、failed | 无 | 退出码、终止信号或启动失败原因 |
-| cancelled、timed_out | 无 | Supervisor 执行终止并回收主进程。取消请求本身不等于已结束 |
-| unknown | M1 保留记录，等待人工核对 | 存在未终结的记录但已能取得 Supervisor 独占锁。进程可能仍存活 |
+The [worker ledger](../crates/runtime/src/ledger.rs) is `runtime/runtime.db`. A grant binds the peer, its join revision, mission, approved program, argument policy, resources, timeout and expiry. Revocation records a timestamp. The `attempts` key is `(peer, mission, attempt_id)`. It binds the task, grant, arguments and derived job. When the supervisor records an outcome, the worker can commit the artifact names, lengths, digests, collection flag and the transition from `launched` to `finished` together. A failed transaction leaves the artifact index and admission record unchanged. The admission phase tracks slot accounting. Always inspect the original job state for the actual outcome. A job in `unknown` can have a live child and cannot supply a confirmed file.
 
-文件锁由 Supervisor 持有。读取旧状态时需在取得锁后重新核对，不能仅凭过时 PID 发信号。启动命令与 SQLite 事务无法原子提交，崩溃后优先保留不确定性。失联与本机 unknown 分开表示。进程退出与业务验收也分开表示，退出码 0 不能证明结果文件正确。
-
-子进程退出后若 SQLite 返回 `SQLITE_BUSY`，Supervisor 保留作业锁、退出证据和原时间戳，等待写锁释放后只重试终态写入。此时查询可能暂时看到旧状态，`job wait` 会等到 Supervisor 释放作业锁。若写入永久失败或 Supervisor 在提交前被强杀，下一次核对保留 `unknown`。
-
-## M2 设备与授权库
-
-M2 在同一目录新增两个库，均为 0600 且拒绝符号链接。未知的更高版本拒绝打开。
-
-| 文件 | 表 | 写入规则 |
-| --- | --- | --- |
-| `beacon.db` | identity、invitations、routes | 节点私钥与 Fleet 所有者签名的完整名册。邀请只存凭据的 SHA-256，消费与名册更新同一事务。路由只是寻址提示，不作为身份证明 |
-| `runtime/runtime.db` | grants | 执行端用户写入。绑定对端 EndpointId、其加入名册时的版本、Mission、脚本副本摘要、逐位置参数规则、超时和期限。撤销只写时间，不删除记录 |
-| `runtime/runtime.db` | attempts | (对端, Mission, attempt_id) 主键，保存任务、grant、参数和派生的作业 ID。先持久化再启动作业，同键改换内容返回 CONFLICT |
-| `runtime/runtime.db` | artifacts | 作业结束后登记的结果文件名、长度和摘要，与 attempts 的 `collected` 标记同事务写入 |
-
-批准的脚本复制到 `runtime/scripts/<sha256>`，每个 Attempt 的工作目录和结果目录为 `runtime/attempts/<job>/out`。
-
-M3 把 `runtime.db` 升级到版本 2，在写事务中原地迁移，M2 的 Attempt 视为已启动。grants 增加 `snapshot`、`run` 和 `pool`；attempts 增加 `priority`、`queued_ms`、`phase`（queued、launched、finished、cancelled、denied、blocked）和物化时的 `inputs`。快照 grant 的 Attempt 在 `runtime/attempts/<job>/work` 物化私有视图。
-
-M4 把 `runtime.db` 升级到版本 3，新增 `voting(mission, peer, member_rev)`，记录只投票、不执行的同意。每个 Mission 组一个 `runtime/missions/<mission>.db`：`meta` 存投票、提交位置、应用位置、成员配置和快照；`log` 存 Raft 日志；`assignments` 是复制的已提交分派，按 Attempt 唯一；`dispatched` 只在本机记录对指定给本机的分派做了什么。应用命令与应用位置在同一事务内写入。`runtime/control.json` 保存本机控制通道的端口和令牌。
-
-M5 把 `runtime/runs.db` 升级到版本 2：`workflows(name, version, spec)` 保存矩阵规格的各个版本；`analyses(id, step, run, agent, session, status, output)` 记录分析、规划和草稿每次决策的每一步，包括交接。草稿使用 `d-` 开头的标识关联本地 `drafts/<id>/experiment.py` 或 `experiment.sh`，目录权限为 0700，文件权限为 0600。草稿不创建工作项或执行授权。`pilot/pilot.db` 中，`observations` 按 (pool, window) 只保留最新观测；`usage_records` 按原生记录标识去重；`baselines` 保存累计型来源每个会话上次的累计值。
-
-| 文件 | 表或目录 | 写入规则 |
-| --- | --- | --- |
-| `strata/` | `objects/<sha256>`、`snapshots/<id>.json`、`labels/<name>` | 对象只读且按内容去重。快照 ID 由排序后的条目决定，名称不能改指 |
-| `runtime/runs.db`（控制端） | runs、run_tasks、run_attempts | 矩阵规格与稳定 Task 一次写入。Attempt 先记为 `submitting` 再发送，(run, task, ordinal) 唯一 |
-
-## M6 控制器、授权与证据
-
-| 库和版本 | 新增表或字段 | 核心约束 |
-| --- | --- | --- |
-| `runtime/runtime.db` v4 | `attempt_events(job, seq, state, revision, progress, at_ms)` | 以作业为单位保留最近 32 条变化。新订阅仍核对当前成员及 grant |
-| v5 | `grants.outputs`、`grants.max_runs` | 旧授权的输出列表为空、次数无上限。新尝试与预算计数在同一写事务中检查，重放不加次数 |
-| v6 | `agent_grants`、`agent_calls` | 同一设备、Mission、CLI 只有一份未撤销的分析授权。调用 ID 全局唯一，持久化请求摘要、截止时间和脱敏结果，未确认的调用仍占用次数 |
-| v7 | `snapshot_shares` | 绑定成员加入版本、固定快照、期限和撤销时间，只允许读取清单及其中的固定对象 |
-| v8 | `agent_grants.scope` | 旧授权只保留 `analysis`。同一设备、Mission 和 CLI 可以同时持有 `plan` 和 `analysis` 授权，分别计次、替换和撤销 |
-| `runtime/runs.db` v3 | `run_context`、`run_observations`、`run_receipts` | 结果目录按 Run 唯一，保存执行参数、分派模式、批准的程序、暂停标志和后台控制器作业 ID。任务结束与有效收据同事务提交 |
-| v4 | `run_cursors(run, attempt, seq)` | 以 Run 和 Attempt 绑定来源，进度投影和游标一起提交，重复序号不回退 |
-| `pilot/pilot.db` | `agent_requests(id, scope, agent, pool, created_ms, status, reported)` | 先记录请求，再提交。`status` 为空表示尚无确认结果，`reported` 标识是否有用量报告。远端收据按 `delegated:<id>` 去重 |
-| `pilot/pilot.db` | `quota_refreshes(pool, next_ms)` | 同一额度池的显式刷新在 30 秒内复用观测，避免并发启动多个查询 |
-
-矩阵规格的 `each_target` 对旧记录默认为假。分摊模式下每个参数组合和重复号生成一项任务。比较模式的任务 ID 额外带 `d1-`、`d2-` 等前缀，目标顺序固定。一个任务可以有多次尝试，只有一份有效收据。控制端锁阻止同时推进同一 Run。直接分派和 Raft 分派不能在同一次运行中互换。
-
-`summary.json` 保留任务和尝试历史。`report.json` 和 `report.md` 从历史记录及重新校验的文件生成。已完成记录与本次可核验的样本数分别存放。文件丢失不会重写曾经完成的事实，也不能继续参加统计。吞吐量按设备、脚本摘要、参数、硬件、后端、单位和输入指纹分组。
-
-本机设备别名保存在 `runtime/names.json`。快照清单对外分享时移除本机外部路径，接收方显式绑定本地数据。已启用外部文件校验的条目保存 SHA-256。不同机器的本地快照 ID 可以不同，可移植清单 ID 用于比对逻辑输入。
-
-## v1 升级
-
-| 数据库 | 新增记录 | 兼容方式 |
-| --- | --- | --- |
-| `runtime/runtime.db` v9 | `attempts.queue_run`、`queue_slots` 与按提交方和 Mission 的索引 | 旧尝试两列为空，保持原资源池规则 |
-| `runtime/runtime.db` v10 | `review_inbox` 保存对方的请求、成员版本、期限和决定，`review_outbox` 保存发起人已确认的请求和各端加入版本 | 过期请求不再可选，下次入箱或发出时清理。授权和执行历史独立保留 |
-| `runtime/runs.db` v5 | `workspace_focus` 保存当前运行和本机 Agent 偏好，`notes` 保存私人笔记 | 对话按运行关联 `analyses`，不会导入原生 CLI 会话 |
-| `runtime/runs.db` v6 | `run_tasks.stage`、`selections` 和 `retest_references` 保存复测任务、入选参数或受阻原因，以及每端入选组的测量条件 | 旧任务默认为首轮。选优和第二轮参数一次提交。模板只保存规则 |
-| `runtime/missions/*.db` v1 | `assignments` 增加可空的队列运行 ID 和并发额度 | 原分派与已处理标记保留。旧快照缺省队列为空 |
-
-`settings.offline` 缺省为假，`spec.retest` 缺省为空。新报告的样本、分组和比值都标明 `stage`。选优不改变旧样本或原始文件。旧版本程序不能继续写已升级的状态。备份与升级顺序见[安装说明](distribution.md)。
-
-## 1.4 控制端数据
-
-- `runtime/conversations/index.db` 保存每个 Mission 的问题、回答、计划、用量引用和决定。请求键按 Mission 唯一，进程锁避免同一主对话同时生成两个回答。中断的调用保留记录，重试原键不重新推理。
-- `terminal_focus` 位于主对话数据库，仅保存该工作空间最近选择的 Mission。恢复时读取本机记录，不自动发起模型请求或重新执行待审计划。
-- `runtime/pipelines/index.db` 保存不可替换的计划、阶段检查点、候选、每次分派的设备与 ID、收据、控制进程和取消标志。检查点写入不会重置取消请求。已校验的文件按尝试 ID 保存在独立目录，导出时再次核验。
-- 设备成员库仅在开启附近配对时增建 `pair_window` 与 `nearby` 表。请求仅供本机界面和 Worker 协调。批准值为 0 时等待，1 时允许原连接确认，−1 时只向原连接报告拒绝。窗口、名册版本或短期心跳失效后不能完成新成员登记。
-- `terminal-theme` 是当前设备工作空间下的可选文本文件。只有保存主题时才写入，文件只包含主题短名。终端启动时忽略未知值和软链接。
-- `terminal-language` 保存 `auto`、`zh` 或 `en`。启动时 `SUNDANCER_LANG` 优先。`terminal-alerts.json` 保存本机通知的已读标记。初次启动时已有的已结束流水线和实验标记为已读。直接远程任务的提醒只保留在本次终端会话内。
-- [单次脚本申请](tui.md#申请一次脚本运行)的本机投递记录带有 `mission_chat` 标志，旧记录默认关闭。返回批准后，用申请 ID 写入一份待确认的单阶段计划。重复检查同一申请不会创建新计划。原始脚本和本地路径不写入这条对话记录。
-- `node-lifecycle.lock` 串行化同一工作空间的后台启动和重启。`listener.lock` 由正在监听的工作节点持有。两者均依靠进程持锁，文件存在本身不能说明服务正在运行。
-- `/activity` 现场合并本机计划、矩阵和远端可见的单任务。按 Mission、设备和任务 ID 匹配计划内的尝试，归入所属计划。单任务列表按当前授权过滤。远端撤权不会清除控制端已经收集的文件和历史。
-
-## Runtime 目标表
-
-以下是后续设计，不能将表名作为已发布的 SQLite 接口。
-
-| 关系 | 关键字段与约束 |
+| Schema | Additions and migration rules |
 | --- | --- |
-| fleets、nodes、members | fleet_id、node_id 联合唯一，节点身份与地址分开更新，保存成员版本、撤销状态 |
-| workspaces、workflows | workspace_id 与可选资源映射，(workflow_id, revision) 对应不可变流程定义 |
-| missions、plans | mission_id、workspace_id、root_task_id、plan_rev、可选工作流版本、预算、验收条件、状态。按工作区和状态索引 |
-| grants | grant_id、mission_id、node_id、动作、资源、输入版本、预算和有效期。复跑重新匹配权限 |
-| tasks、dependencies | task_id、mission_id、parent_id、矩阵键、优先级、状态。依赖边唯一且无自环，按 Mission 和就绪优先级索引 |
-| attempts | attempt_id、task_id、ordinal、node_id、assignment_index、grant_id、spec_id、可选 job_id。唯一 (task_id, ordinal) 与 (node_id, job_id) |
-| artifacts、snapshots | 产物归属 Attempt，记录内容标识、长度、位置与验证状态。快照以版本引用文件，回收前核对所有引用 |
-| sessions、usage | 按适配器、会话与原生事件标识去重。累计量只记增量。外部用量无法归属时允许 Attempt 为空 |
-| quota_windows | 共享额度池、服务商限制标识、窗口和观测时间。未知与零分开记录 |
-| events、cursors | (mission_id, source_id, seq) 唯一。每个消费者单独保存已提交游标 |
-| raft_state | 每个投票组独立维护任期、投票、日志、快照和应用位置。M4 存于 `runtime/missions/<mission>.db` |
+| 2–3 | Snapshot entry point, pool, priority, admission phase, input evidence and voting permission. Pre-queue attempts remain launched. |
+| 4–5 | `attempt_events` retains 32 changes per job. Output policy and optional `max_runs` apply to new attempts. Admission and budget consumption share a transaction. |
+| 6–8 | `agent_grants` and `agent_calls` persist delegated authority, request digests, deadlines and outcomes. `snapshot_shares` binds an immutable snapshot to a peer revision. Earlier agent grants retain analysis scope. |
+| 9–10 | Queue run and slot limits are nullable for older attempts. `review_inbox` and `review_outbox` retain offers, membership revisions, decisions and expiry separately from execution history. |
+| [11](../crates/runtime/src/ledger_v11.sql) | `grants.execution` records the owner's execution choice. Existing grants remain native. Rebuild model tables transactionally with an optional model, keeping previous grants, revocations, scopes and spent calls. |
 
-## v1 一致性与迁移
+The active agent-grant index permits one non-revoked grant per peer, mission, provider and scope. An unconfirmed submitted call still consumes a call. A local CLI's model selection cannot override a remote owner's policy.
 
-- 仅显式建组的 Mission 要求分派经过 [Raft 提交](state.md)。各执行端仍在本地核验授权、登记尝试和计数。作业日志与进度不写入共识日志。
-- 接单后以稳定 Attempt 标识关联本机作业，超时重发查询原记录。重复结果只能产生一份有效样本。发出取消请求后还要核对进程终态。
-- 本地数据库按组件记录模式版本，启动时拒绝不认识的更高版本。变更在事务内迁移，迁移失败不能清空用户记录。业务事件的清理不得破坏 Raft 恢复所需的数据。
+Approved source copies live under `runtime/scripts/<sha256>`. The worker uses `runtime/attempts/<job>/work` and `out` for local materialization and results. [Strata](vfs.md) keeps `strata/objects/<sha256>`, `snapshots/<id>.json` and `labels/<name>`. The portable manifest omits external locations. A receiver binds those inputs locally.
+
+## Matrix controller
+
+`runtime/runs.db` contains `runs`, `run_tasks` and `run_attempts`. The key `(run, task, ordinal)` identifies a new attempt. Persist `submitting` before sending. Comparative task IDs include a device prefix such as `d1-`. The controller lease prevents two drivers from advancing one run. The replication mode cannot change during recovery.
+
+| Schema | Durable state |
+| --- | --- |
+| 3 | `run_context`, `run_observations` and `run_receipts` bind the result directory, settings, approvals, pause flag, controller job and verified evidence. |
+| 4 | `run_cursors` commits the last sequence and observed progress together per run and attempt. |
+| 5 | `workspace_focus` and `notes` track local choices. `analyses` associates questions and decisions with a run. |
+| 6 | `run_tasks.stage`, `selections` and `retest_references` preserve the first pass and add the selected retest work in one transaction. Workflows keep the rule. |
+| [7](../crates/runtime/src/runs_v7.sql) | `run_collections` binds one manifest fingerprint to a successful attempt. Reopen a legacy refusal only with exit code zero, a blocked task and the recorded collection error. Other refusals remain closed. |
+
+A collection error can leave `collection_failed` with recovery `collect_existing`. A resumed download checks the original worker, attempt and manifest. A different manifest requires review. `summary.json` retains history. `report.json` and `report.md` distinguish completed samples from bytes that verify now. Losing a file prevents its inclusion in current statistics without rewriting history.
+
+## Pipelines, conversations and tracking
+
+| Location | Contents |
+| --- | --- |
+| [`runtime/pipelines/index.db`](../crates/runtime/src/pipeline/store.rs) | Immutable specs, checkpoints, stage candidates, attempts, receipts, controller job and cancellation. A checkpoint cannot clear cancellation. Verified files live in per-attempt directories and are checked again on export. |
+| [`runtime/conversations/index.db`](../crates/runtime/src/conversation/store.rs) | Mission turns, request keys, proposed plans, usage references, decisions, `terminal_focus` and persistent workspace trust identities. Process locking serializes answers. Reopening an interrupted key cannot repeat inference. |
+| [`runtime/following.db`](../crates/runtime/src/activity/follow.rs) | Bounded local tracking of 16 direct tasks and eight approval requests. Restore the original device and membership revision. This database confers no authority. |
+| `runtime/missions/<mission>.db` | Per-group votes, log, assignments, snapshots and applied positions. Old queue fields default to absent. Only explicit voter groups require majority dispatch. |
+| `pilot/pilot.db` | Provider requests, status, usage and quota refresh records. A missing report is unknown. Deduplicate delegated IDs and coalesce explicit refreshes for the same pool. |
+
+`runtime/names.json` stores local aliases. `terminal-agent`, `terminal-theme` and `terminal-language` store user preferences. `terminal-alerts.json` tracks acknowledgements. The first session treats older completed pipelines and experiments as read. A single-script proposal can carry `mission_chat` in its local delivery record. The original request ID identifies the proposed plan. Checking again cannot launch it.
+
+`node-lifecycle.lock` serializes startup and restart. The listener holds `listener.lock`. The mere presence of either file does not establish liveness. `runtime/control.json` contains a local secret. Do not distribute it.
+
+## Upgrade invariants
+
+Apply schema changes transactionally. Reject unknown newer schemas. Never discard an existing database to complete an upgrade. A worker that cannot interpret the guest execution field must refuse the schema. Preserve consumed grant uses, revoked grants, accepted attempts, replay keys, pending transfers and replicated recovery state. Revoking access cannot retract files the controller already holds.
+
+During a managed upgrade, a restart checks queued and launched work and pending model calls under a database writer lock. It can inspect ledger versions 10 and 11 without migrating them. On refusal, a 1.3 or 1.4 worker can continue using its version 10 ledger. The replacement process holds the listener lease while applying migrations before it reports readiness. Other writers cannot migrate an earlier ledger while its listener is active.
+
+The terminal reads an older request inbox and version 6 run history in query-only mode for background display. A passive refresh and a cancelled restart leave these versions intact. Finish controllers, close older clients and take a consistent backup before any upgrade. See the [live restart drill](../dev/v1/restart.py).
+
+The [upgrade test](../dev/v1/upgrade.py) checks installed archives against existing data and [daily CI](../dev/v1/daily.py) exercises a current controller with a previous-release worker in separate homes. For a bounded read-only summary use [diagnostics](troubleshooting.md). Back up the entire stopped workspace before any manual repair.

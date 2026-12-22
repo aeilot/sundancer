@@ -1,36 +1,29 @@
-# 快照、外部数据与复跑
+# Snapshots and data placement
 
-[Strata](../crates/strata/README.md) 保存小文件的内容，并允许把大型数据留在使用它的设备上。每次执行尝试都有独立的工作目录。v1 不挂载系统级文件系统，也不需要 FUSE。
+[Sundancer Strata](../crates/strata/README.md) records the inputs available to an attempt. A snapshot describes files. It cannot restore a running process, an open file descriptor or a model session. It requires no FUSE mount. The [runtime](../crates/runtime/src/sharing.rs) controls access over the network.
 
-v1.1 支持[从 Agent 直接读取共享文件](mcp.zh-CN.md#使用第二台设备)。在来源端显式签发 `snapshot share`，接收端用 `list_files` 获取逻辑路径，再用 `read_file` 读取并校验一个对象。每个对象最多内联返回 128 KiB，读取不会把整个快照导入本机。外部引用不出现在这两个工具中。单任务结果则由 `read_result` 根据任务收据和程序授权返回。
+## Choose what to copy
 
-## 选择要固定的内容
-
-| 输入 | 创建快照时 | 启动新尝试前 |
+| Input | At creation | At each new attempt |
 | --- | --- | --- |
-| `--file` 指定的脚本或配置 | 保存文件内容和可执行标记。相同内容按摘要去重 | 从已保存的内容建立独立副本，原文件后续修改不影响快照 |
-| `--external` 指定的本机数据 | 记录逻辑名、本机位置和可选的声明版本。默认不复制或扫描数据正文 | 核对可用性。只有声明版本的文件仍显示为未验证 |
-| 同时启用 `--verify-external` 的外部普通文件 | 完整读取文件并固定摘要 | 再次读取和校验。缺失或内容不符时停止启动 |
+| `--file logical=path` | Store bytes by SHA-256 and record the executable flag. Reuse duplicate objects. | Materialize a private writable copy. Changes to the original file have no effect. |
+| `--external logical=path` | Record a worker-local binding and an optional declared `--data-version`. Skip reading the whole dataset. | Check availability. The data remains unverified even if it has a version label. |
+| External regular file with `--verify-external` | Read the entire file and pin its digest. | Re-read the file. Stop if missing or different from the pinned bytes. |
 
-快照记录输入版本，不保存运行中的进程或模型会话。采集多个文件时，应避免其他进程同时写入。外部绑定在本机通过符号链接访问。它不会使文件只读，也不能阻止脚本在校验后修改原文件。
+Keep producers idle while capturing multiple inputs. External entries are symbolic links to the original data on the worker. A native script can change their targets after verification. Use managed copies for small mutable files. Use a separately protected data store for large inputs that must remain immutable.
 
-## 从一次快照到两台设备
+## Reproduce an input on another worker
 
-1. 在来源设备按[创建示例](../crates/strata/README.md#create-a-snapshot)保存名为 `baseline` 的快照。用 `sundancer snapshot show baseline` 核对内容。已有名称不能指向不同的内容。
-2. 分享前先确认接收设备身份。使用 `sundancer snapshot share` 指定接收端与有效期。对端按[共享步骤](../crates/strata/README.md#share-with-another-device)用 `sundancer snapshot pull` 取回清单和缺失的对象，并为外部输入指定本机路径。
-3. 对比两端的可移植 `manifest` 标识。外部路径不随清单传输，重新绑定后的本地快照 ID 可能不同。需要精确复验时在执行端运行 `sundancer snapshot verify baseline --exact`。未固定摘要的外部输入不能通过此检查。
-4. 在执行端审阅脚本、解释器和参数，另行签发[执行授权](../crates/runtime/README.md#matrices-and-queues)。示例的入口是 `bench.sh`。同一任务重试会建立新的可写目录。
+1. Follow the [creation example](../crates/strata/README.md#create-a-snapshot) and inspect `sundancer snapshot show baseline`. A name cannot be rebound to different content.
+2. Check the recipient's identity and issue a [time-limited share](../crates/strata/README.md#share-with-another-device). A share is scoped to that peer and membership revision for 1 to 86,400 seconds.
+3. On the receiver, use `snapshot pull` with the full source device ID, the share ID and local paths for any external data. The receiver fetches the portable manifest and up to four missing objects concurrently. It reuses verified objects and resumes partial downloads. External paths and external bytes stay on the source.
+4. Compare the portable `manifest` identifiers. Different local bindings can produce different local snapshot IDs. Run `sundancer snapshot verify baseline --exact` on the execution host to require digests for every input. Use that host's local ID when [pinning a pipeline stage](pipelines.md).
+5. Review the interpreter, entry point, inputs and output list. Sign off on the execution grant separately. The [daily CI procedure](daily.md#run-the-same-tests-on-two-machines) demonstrates matching source on two machines. Each attempt starts from a fresh materialization.
 
-撤销共享可以阻止后续读取。对端已取得的文件仍在当地。撤销执行授权、停止进程和删除已分发的副本需要分别处理。详情见[权限边界](permissions.md#native-执行边界)。
+A snapshot accepts up to 10,000 entries and 1 GiB of copied data. The serialized portable share manifest is limited to 192 KiB. Logical names use ASCII letters, digits, `_`, `-`, `.` and `/`. Hidden components, case collisions, duplicate names and file/directory conflicts fail validation. See [manifest validation](../crates/strata/src/manifest.rs) and [transfer tests](../crates/cli/tests/snapshots.rs).
 
-## 验证与限制
+## Read a single shared object
 
-- [文件清单测试](../crates/strata/src/manifest.rs)覆盖路径、冲突与内容标识。[双端测试](../crates/cli/tests/snapshots.rs)覆盖共享、对象复用和外部输入检查。
-- 普通副本与文件系统支持的写时复制都需要保证不同尝试能独立修改托管文件。外部数据则指向执行端的原文件。不要将敏感目录或不可修改的数据交给不受信任的脚本。
-- 本机快照、授权与运行结果是独立记录。复跑会重新检查授权和输入，见[工作流](workflow.md#复用输入版本)。
+An [MCP client](mcp.md#use-a-second-machine) can call `list_files` and `read_file` with a share. Inline reads are limited to 128 KiB per copied object. They verify the object without importing the snapshot. External bindings are excluded. Use `read_result` and the original receipt for a direct task's output.
 
-## 逻辑文件树的后续设计
-
-后续可在已有快照之上提供跨设备目录浏览、远端搜索与分支合并。例如从同一份 `baseline` 派生四个优化方向，分别记录各自改动和删除的文件，选中方案后再处理同路径冲突。此类操作需要单独授权，并在唯一来源离线时明确标出不可用的输入。
-
-如果增加自动缓存清理，还需保留快照和运行引用的唯一托管副本。当前版本的共享与复跑流程不依赖这些扩展。
+Revoking a share stops further authorized reads. It cannot erase copies previously received. Revoking a program, cancelling work and managing local copies are separate operations. A pipeline dependency does not implicitly forward outputs to the next worker. See [permissions](permissions.md) and [recovery](workflow.md).

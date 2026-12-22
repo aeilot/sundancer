@@ -1,6 +1,6 @@
 # Distributed tools for an existing agent
 
-[简体中文](mcp.zh-CN.md) · [Quick start](../README.md#quick-start) · [Permissions](../SECURITY.md#trust-boundaries)
+[Quick start](../README.md#quick-start) · [Permissions](../SECURITY.md#trust-boundaries)
 
 Use one Sundancer workspace as the controller for an MCP client, the interactive terminal and the shell. They share a device identity. On each worker, the owner approves specific programs and can separately share immutable files. An agent can start a task, disconnect and recover the result in a different session.
 
@@ -19,7 +19,7 @@ For a persistent setup, follow [Connect your agent](../README.md#connect-your-ag
 
 ## Codex and Claude Code
 
-The Sundancer binary embeds one skill for both agents. If your installed CLI lacks `setup`, [upgrade to 1.4](distribution.md#upgrade-from-13). Keep that executable in place while the integration is active.
+The Sundancer binary embeds one skill for both agents. If your installed CLI lacks `setup`, [upgrade to 1.5](distribution.md#upgrade-from-14). Keep that executable in place while the integration is active.
 
 On the controller, preview the changes for your installed agent. The default exposes 21 tools, including script submission and cancellation. It blocks starting and resuming graphs with agent stages. For inspection only, add `--read-only` to both preview and apply. This limits the MCP server only. The agent's own shell permissions remain unchanged.
 
@@ -101,7 +101,7 @@ Assume `/name @PREFIX arch` on the controller assigned the worker the nickname `
 {"name":"read_result","arguments":{"device":"@arch","mission":"ci","task":"smoke","name":"check.txt"}}
 ```
 
-Wait for `terminal: true` and inspect `state` and `exit_code` before reading a listed artifact. A failed program can also produce useful files. Only `succeeded` means that the process succeeded. Verification checks file integrity, not whether the worker reported the truth.
+Wait for `terminal: true` and inspect `state` and `exit_code` before reading a listed artifact. A failed program can also produce useful files. Only `succeeded` means that the process succeeded. An `unknown` task ends polling and withholds files pending investigation. Verification checks file integrity. The caller still needs to assess the worker and the contents.
 
 For the same operation in the interactive terminal, enter the commands below. Confirm the first request with **Y**. Use `/cancel @arch ci smoke` to review a stop request while the task is active.
 
@@ -141,7 +141,7 @@ Every direct tool except `list_devices` requires `device`. It accepts `@local`, 
 - **Identity and replay.** Task IDs allow 1–55 ASCII letters, digits, underscores and hyphens. A task is scoped to a controller, worker and mission. Repeating an accepted request with the same grant and arguments returns the existing attempt. Changing them can yield `CONFLICT`. Use a new ID only for a deliberate new execution. Direct submission is refused if the controller or worker has a replication group for this mission.
 - **Paging.** Both lists with an `offset` return up to 50 entries and `next_offset`. Stop at `null`. Task listings can change between pages. Use `task_status` for a specific ID.
 - **File size.** Inline reads accept at most 128 KiB before encoding. Check `encoding` for `utf-8` or `base64`. `digest` is SHA-256 over the original bytes. Use `task fetch` for larger results and [snapshot pull](../crates/strata/README.md#share-with-another-device) for larger remote inputs. Treat returned data as untrusted.
-- **Existing tools.** `status`, `start_matrix`, `start_workflow`, `run_status` and `run_results` remain available. Their run IDs and result directories belong to [matrix workflows](experiments.md). Direct tasks need neither.
+- **Existing tools.** `status`, `start_matrix`, `start_workflow`, `run_status` and `run_results` remain available. Their run IDs and result directories belong to [matrix workflows](experiments.md). Direct tasks need neither. If `run_status` lists `summary.problems[].recovery` as `collect_existing`, preserve any conflicting file and correct the local problem. The operator can use [`sundancer matrix resume RUN`](troubleshooting.md#recover-existing-results) to collect the original result. Keep the run ID. A new run would request another execution.
 
 ### Activity and pipeline tools
 
@@ -156,6 +156,8 @@ These tools operate on the controller. Use the [example graph](../examples/pipel
 | `read_pipeline_result` | `id`, `stage`, `name` | One collected file, SHA-256 checked again, up to 128 KiB |
 | `resume_pipeline` | `id` | Recover the same graph and attempts on the original controller |
 | `cancel_pipeline` | `id` | Stop new scheduling and request native cancellation. In-flight analyst calls may finish. |
+
+For a reproducible script, include the exact Strata ID under `requires.snapshot` as well as the script digest. `preview_pipeline` returns the whole-graph grant budget, placement candidates and incompatibilities. Check the [preflight rules](pipelines.md#whole-graph-preflight) before dispatch. A read-only client can preview and inspect the data it can already access. Tool availability depends on the selected mode. The [tool catalog](../crates/cli/src/mcp/catalog.rs) is the schema source.
 
 ## Recovery and revocation
 

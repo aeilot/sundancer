@@ -14,19 +14,16 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Ask one agent to run an approved check on your Mac and Linux workstation. Sundancer dispatches the tasks, verifies returned files against the workers' SHA-256 receipts and keeps each result available after you close the terminal.
+Ask one agent to test the same revision on macOS and Linux, send an embedding search to a GPU workstation, or run several independent checks on a single computer. Sundancer keeps each task's identity, worker approval and verified results together so you can close the terminal and come back later.
 
-**[New in 1.4](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)** · Open [one mission conversation](docs/pipelines.md) with `/chat bench`. Ask for work across multiple devices, review the plan and come back to the same conversation for results. Use [the example pipeline](examples/pipeline.json) for a repeatable three-stage check without a model.
+**[Sundancer 1.5](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)** adds a conversation-first terminal, model selection, whole-pipeline grant checks and recovery for interrupted result collection. Each worker chooses how approved code runs. A single Rust binary provides the TUI, CLI, Model Context Protocol (MCP) server and worker.
 
-Sundancer connects an existing Model Context Protocol (MCP) client to the same tasks you can inspect from the terminal or CLI. Each machine runs one Rust binary. Workers communicate directly over a private network and decide which programs, arguments and files to share.
-
-| What you need | How Sundancer handles it |
+| Start with a real task | What to check |
 | --- | --- |
-| Find a machine for a job | `list_devices` shows paired identities. `list_programs` checks a worker's platform, approved programs and remaining budget. |
-| Run a background task | `start_task` accepts a grant and positional arguments. A replay with the same task ID and inputs returns the original attempt. |
-| Reconnect after closing the client | `list_tasks` and `task_status` recover progress, exit state and outputs. `cancel_task` requests a stop. |
-| Inspect a file | `list_files` and `read_file` use an explicit snapshot share. `read_result` retrieves a verified task output. |
-| Compare many inputs | [Parameter sweeps and saved workflows](docs/experiments.md) handle repetition, retries, offline queues and reports. |
+| [Test the same revision on two systems](docs/daily.md#run-the-same-tests-on-two-machines) | Pin a source snapshot, run approved test suites in parallel and verify both CI reports. |
+| [Query an existing embedding index](docs/daily.md#query-an-existing-embedding-index) | Keep the data on the workstation, require Metal or CUDA and return a small top-k result. |
+| [Work with several agents](docs/pilot.md#parallel-analysis-and-delegation) | Delegate bounded analysis to local or remote agents. Review the evidence and call limits first. |
+| [Leave a job running](docs/workflow.md#resume-or-run-again) | Follow the original attempt across disconnects and collect a verified file without rerunning successful code. |
 
 ## Quick start
 
@@ -37,7 +34,7 @@ Install Sundancer on each machine. Choose one method per device.
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.4.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.5.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
 
@@ -48,7 +45,7 @@ Use [`/setup`](docs/quick-start.md#set-up-local-agents) to check Codex and Claud
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.4.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.5.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -85,31 +82,34 @@ You can follow the same task without a model. In the terminal UI, enter `/task @
 
 ## Add a second machine
 
-Open [`/pair`](docs/quick-start.md#pair-once) on both devices. On Linux, select the Mac, press **Enter**, compare both full IDs and press **Y**. On the Mac press **R** to review and **Y** to approve. For a private invitation press **C** on the Mac. This also works on 1.3 and on networks without multicast.
+Open [`/pair`](docs/tui.md#pair-devices) on both devices. On Linux select the Mac, press **Enter**, compare both full IDs and press **Y**. On the Mac press **R** to review and **Y** to approve. For manual pairing press **M** and use **C** to copy the private invitation. Never post an invitation in a chat or issue.
 
-After pairing, press **Enter** to check the worker and **N** to name it `arch`. Open `/device @arch` for hardware, load, available programs and recent tasks. If the old worker is still running after an upgrade, [restart it](docs/troubleshooting.md#restart-a-worker-after-an-upgrade) with `sundancer restart` on that machine. The worker can [approve a program and share selected files](docs/mcp.md#use-a-second-machine) independently. Use `/tasks @arch` to see direct tasks submitted from this controller.
+Press **Enter** to inspect the worker and **N** to name it `arch`. Check `/device @arch` for hardware, load, grants and recent work. If an older worker is still running after an upgrade, run [`sundancer restart`](docs/tui.md#restart-a-worker) on that machine.
 
-## Coordinate tasks
+## Run work from a conversation
 
-Use `/request @arch` to share one script for review. The worker approves it in `/review`, then you confirm the exact plan on the controller. With grants in place, try [the two-worker walkthrough](docs/pipelines.md#ask-one-master). Each proposed plan shows its devices, budgets and dependencies before you start it. See `/activity` for pipelines, direct tasks and matrix runs, or `/pipeline ID` for individual branches. Workers can also provide a [separately authorized analysis](docs/pipelines.md#authorize-a-separate-analyst). A model's reply cannot create new grants.
+1. Open `/chat ci`. Discuss a goal in **Chat**. **Shift+Tab** selects **Plan** when you want a proposal. Use `@local @arch` for a specific pair or `@all` for this device and all paired peers. Verify the actual targets.
+2. Select a default with `/model` or mention an agent for one turn. **Enter** uses its current model and **Right** opens the model list. [Codex, Claude Code, Gemini CLI and OpenCode](docs/pilot.md) can act as local masters. Use `/open PATH` and review [`/trust`](docs/permissions.md#project-trust-and-models) before allowing the master to inspect project text.
+3. Use `/request @arch` to submit a script for review. The worker checks it in `/review`. Reopen `/plan` and confirm the precise work on the controller. A [pipeline](docs/pipelines.md#whole-graph-preflight) checks grant demand across dependent stages. `needs` orders stages without copying upstream files.
+4. Check `/activity`, `/alerts` and `/results`. `/tracking` follows original tasks and outstanding approvals across restarts. If local collection failed, [recover the same attempt](docs/workflow.md#collection-recovery). `/diagnostics` summarizes local storage and recovery state.
 
-The terminal reopens your last mission. Use `/alerts` for pending decisions and results across missions, `/results` to inspect verified files, and `/language` to switch between English and 简体中文. See [terminal controls](docs/quick-start.md#work-in-one-conversation).
+![A terminal discussion with results and device status](docs/mission-1.5.svg)
 
-## Experiments and optional model calls
+*The [terminal test](dev/v1/chat.py) runs real checks with a fixed provider response. Use `/language` for six interface languages and `/theme` for 13 themes.*
 
-For a built-in CPU experiment, enter `/node` and `/start @local`. Read the script, approve it and confirm the six-sample plan. Use `/report` to check for **6 / 6 verified**. [Compare two devices](docs/quick-start.md#try-the-built-in-experiment) or [repeat the best inputs](docs/experiments.md) when you need more samples.
+The worker owner can choose [native execution, a fresh Docker container, a trusted running container or an experimental BoxLite microVM](docs/execution.md) for compatible programs. Native code has the worker account's permissions. An unavailable guest environment stops the attempt. Scheduling, waiting and verification require no model calls. External clients control their own model use.
 
-![Two workers finish 56 samples each, including the retest stage](docs/v1-terminal.svg)
+## Repeat and verify
 
-*In this [recovery test](dev/v1/portable.py), a Mac and a Linux container completed 100 samples while the controller was stopped. On restart the controller selected two inputs for 12 more measurements.*
+The built-in `/start @local` exercise produces **6 / 6 verified** in `/report` after source review, authorization and a separate start decision. [Parameter sweeps](docs/experiments.md) add offline queues, retests and saved workflows.
 
-Sundancer makes no model calls to schedule, wait for or verify work. Your MCP client controls its own model usage. Separately, [Pilot](crates/pilot/README.md) can ask an installed Codex or Claude Code CLI to draft a script, plan an experiment or analyze results with your approval.
+In the [controller recovery drill](docs/acceptance.md#cross-system-laboratory), a Mac and a Linux container completed 100 samples with the controller stopped. On restart the controller selected two inputs for 12 more measurements. Check the [test boundaries](docs/acceptance.md#15-development-verification) and [benchmark method](docs/benchmarks.md) before extrapolating to your own hardware.
 
-[Read an answer alongside device and task status](docs/quick-start.md#read-a-conversation). Use `/chats` to switch mission conversations in 1.4 and `/runs` for experiment history. Preview [13 terminal themes](docs/themes.png) with `/theme`. Press **Enter** for this session or **S** to remember your choice.
+To evaluate [daily reliability](docs/roadmap.md), keep a [field journal](docs/daily.md#field-procedure) of verified results and the times you had to reconnect, reauthorize or run work again.
 
 ## Project resources
 
-- [Guides and reference](docs/README.md) · [Architecture](docs/concepts.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Guides and reference](docs/README.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Install and upgrade](docs/distribution.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md)
 - [Contributing and tests](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Private vulnerability reports](SECURITY.md)
 

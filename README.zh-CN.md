@@ -3,30 +3,27 @@
 </p>
 
 <p align="center">
-  <strong>Distributed Agent Harness · 让一个 Agent 调用你自己的多台设备。</strong>
+  <strong>Distributed Agent Harness · 用一个对话管理自己的设备和任务。</strong>
 </p>
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
-  <a href="docs/mcp.zh-CN.md">MCP 工具</a> ·
-  <a href="docs/README.md#中文文档">中文文档</a> ·
+  <a href="docs/mcp.md">MCP 工具</a> ·
+  <a href="docs/README.md">技术文档（英文）</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a> ·
   <a href="README.md">English</a>
 </p>
 
-告诉一个 Agent，在 Mac 和 Linux 工作站上分别运行一次已授权的检查。Sundancer 负责分派任务、按执行端记录的 SHA-256 摘要校验文件。关闭终端后，仍能找回每份结果。
+让一个 Agent 同时在 Mac 和 Linux 上测试同一份代码，把向量检索交给 GPU 工作站，或在一台电脑上并行跑多项检查。Sundancer 会记录每个任务的设备、授权和核验结果。关掉终端，回来后仍能找到原来的运行。
 
-**[1.4 新功能](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)** · 用 `/chat bench` 打开[一个 Mission 的主对话](docs/pipelines.zh-CN.md)，在同一段对话里说出跨设备目标、审阅计划、查看分支结果和追问。也可以直接运行[三阶段示例](examples/pipeline.json)，全程不调用模型。
+**[Sundancer 1.5](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)** 支持先对话、再提案，自选 Agent 和模型，启动前检查整个计划的授权预算，收取文件失败后从原任务补收。每个执行端自己决定运行环境。终端界面、CLI、MCP 服务和 Worker 共用一个 Rust 可执行文件。
 
-Sundancer 通过模型上下文协议（MCP）接入你正在使用的 Agent。你也可以从终端界面或命令行操作同一批任务。每台设备运行同一个 Rust 程序，通过私网直连。允许谁运行哪些程序、传入哪些参数、读取哪些文件，都由执行端单独决定。
-
-| 想做的事 | 使用的工具 |
+| 使用场景 | 可以验证什么 |
 | --- | --- |
-| 选择执行设备 | `list_devices` 查看已配对的身份，`list_programs` 查询平台、已授权程序和剩余次数。 |
-| 后台运行一项任务 | `start_task` 接受授权 ID 和位置参数。用相同的任务 ID 和输入重试会返回原记录。 |
-| 关闭会话后继续查看 | `list_tasks` 和 `task_status` 找回进度、退出状态和输出清单。`cancel_task` 请求停止任务。 |
-| 查看文件 | `list_files` 和 `read_file` 读取明确分享的快照。`read_result` 取回校验过的任务输出。 |
-| 批量比较参数 | [实验矩阵和工作流](docs/workflow.md)支持重复采样、重试、离线队列和报告。 |
+| [Mac 和 Linux 跨平台测试](docs/daily.md#run-the-same-tests-on-two-machines) | 固定同一份代码快照，在两台设备上并行运行已批准的测试，核对两份 CI 报告。 |
+| [在 GPU 工作站上做向量检索](docs/daily.md#query-an-existing-embedding-index) | 数据留在工作站，指定 Metal 或 CUDA，只取回最相近的几条结果。 |
+| [多个 Agent 分工](docs/pilot.md#parallel-analysis-and-delegation) | 先核对可见数据和调用上限，再交给本机或远端的 Agent 分析。 |
+| [离开电脑后继续运行](docs/workflow.md#resume-or-run-again) | 重连后查看原任务。已成功的脚本遇到本地文件冲突时，可以补收产物。 |
 
 ## 快速开始
 
@@ -37,18 +34,18 @@ Sundancer 通过模型上下文协议（MCP）接入你正在使用的 Agent。�
 | [npm](https://www.npmjs.com/package/sundancer) | `npm install -g sundancer` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.4.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.5.0) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
 
-输入 [`/setup`](docs/tui.md#设置本机-agent) 检查本机 Codex 和 Claude Code 的安装与登录状态。安装和登录分开确认，完成后可以选择默认 Agent。启动时只查找可执行文件。
+输入 [`/setup`](docs/tui.md#set-up-local-agents) 检查本机 Codex 和 Claude Code 的安装与登录状态。安装和登录分开确认，完成后可以选择默认 Agent。启动时只查找可执行文件。
 
 ### 在一台机器上试用两个 Worker
 
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.4.0 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.5.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -57,7 +54,7 @@ python3 -B examples/agent.py "$(command -v sundancer)"
 
 ## 接入自己的 Agent
 
-Sundancer 内置了 [Codex 和 Claude Code 共用的 Skill 与 MCP 接入功能](docs/mcp.zh-CN.md#接入-codex-和-claude-code)。Skill 自带 CPU 和 GPU 基准测试。运行 `sundancer setup codex` 或 `sundancer setup claude` 预览用户级配置，核对后加上 `--apply` 安装。也可以在终端的 `/setup` 中选中已安装的 Agent，按 **I** 预览全部工具或按 **O** 预览只读模式，确认后按 **Y**。
+Sundancer 内置了 [Codex 和 Claude Code 共用的 Skill 与 MCP 接入功能](docs/mcp.md#codex-and-claude-code)。Skill 自带 CPU 和 GPU 基准测试。运行 `sundancer setup codex` 或 `sundancer setup claude` 预览用户级配置，核对后加上 `--apply` 安装。也可以在终端的 `/setup` 中选中已安装的 Agent，按 **I** 预览全部工具或按 **O** 预览只读模式，确认后按 **Y**。
 
 要让自己的 Agent 使用这项检查，先阅读 [check.sh](examples/check.sh) 和 [squares.sh](examples/squares.sh)。在仓库根目录固定这两个文件，再打开终端界面。
 
@@ -74,7 +71,7 @@ sundancer
 /mcp
 ```
 
-新开会话，在 Codex 里输入 `$sundancer`，在 Claude Code 里输入 `/sundancer`。也可以按 `/mcp` 显示的程序路径和工作空间[手动配置客户端](docs/mcp.zh-CN.md#连接客户端)。以下请求需要开启全部工具。
+新开会话，在 Codex 里输入 `$sundancer`，在 Claude Code 里输入 `/sundancer`。也可以按 `/mcp` 显示的程序路径和工作空间[手动配置客户端](docs/mcp.md#connect-a-client)。以下请求需要开启全部工具。
 
 > 查看 @local 上我能运行的程序。使用 ci 下的 syntax 授权，启动名为 smoke 的任务。结束后读取 check.txt，告诉我退出码和检查结果。
 
@@ -85,31 +82,34 @@ sundancer
 
 ## 加入第二台设备
 
-两端都打开 [`/pair`](docs/tui.md#首次连接设备)。在 Linux 上选择 Mac，按 **Enter**，核对双方完整 ID 后按 **Y**。在 Mac 上按 **R** 审阅，按 **Y** 批准。也可以在 Mac 上按 **C** 复制私密邀请，适用于 1.3 或组播不可用的网络。
+两端打开 [`/pair`](docs/tui.md#pair-devices)。在 Linux 上选择 Mac，按 **Enter**，核对双方完整 ID 后按 **Y**。在 Mac 上按 **R** 审阅，按 **Y** 批准。手动配对时按 **M**，再按 **C** 复制私密邀请。请勿把邀请发到聊天或公开问题中。
 
-配对完成后按 **Enter** 检查工作站，按 **N** 命名为 `arch`。以后用 `/device @arch` 查看硬件、负载、授权和最近任务。升级后若后台仍在运行旧版本，请在对应设备上用 `sundancer restart` [重启工作节点](docs/tui.md#重启工作节点)。在工作站上可以分别[授权程序和分享文件](docs/mcp.zh-CN.md#使用第二台设备)。控制端用 `/tasks @arch` 查看自己提交的单任务。
+配对后按 **Enter** 查看设备，按 **N** 命名为 `arch`。用 `/device @arch` 查看硬件、负载、授权和最近任务。如果升级后后台仍运行旧版 Worker，在那台机器上执行 [`sundancer restart`](docs/tui.md#restart-a-worker)。
 
-## 在同一段对话里分派任务
+## 在对话中安排任务
 
-用 `/request @arch` 提交脚本和单次运行申请。对方在 `/review` 审阅并批准后，你再在控制端核对计划、确认执行。完成授权后，可以试试[双机演练](docs/pipelines.zh-CN.md#只和一个-agent-对话)。每份计划会列出设备、预算和依赖。用 `/activity` 查看计划、单任务和矩阵，用 `/pipeline ID` 查看各分支。也可以[单独授权分析 Agent](docs/pipelines.zh-CN.md#交给另一台设备上的-agent-分析)读取已核验的测量结果。模型回答不能创建授权。
+1. 用 `/chat ci` 进入主对话。先在 **Chat** 里讨论，想看执行方案时按 **Shift+Tab** 切到 **Plan**。用 `@local @arch` 指定两台设备，或用 `@all` 选中本机和所有已配对设备。发送前核对实际接收方。
+2. 用 `/model` 选择默认模型，也可以在当前消息中用 `@` 临时指定 Agent。**Enter** 使用当前模型，**→** 展开该 Agent 的模型列表。本机可选 [Codex、Claude Code、Gemini CLI 和 OpenCode](docs/pilot.md)。用 `/open PATH` 打开项目，确认允许模型接收相应文件片段后，再开启 [`/trust`](docs/permissions.md#project-trust-and-models)。
+3. 用 `/request @arch` 提交脚本，工作站在 `/review` 中审阅授权。回到控制端，打开 `/plan` 核对并确认启动。[流水线](docs/pipelines.md#whole-graph-preflight)会提前检查所有阶段的授权需求。`needs` 只规定顺序，不自动传递文件。
+4. 在 `/activity`、`/alerts` 和 `/results` 查看进度与结果。`/tracking` 可以在重启后继续跟踪原任务和待审批请求。收取产物时出现本地冲突，可以[从原任务补收](docs/workflow.md#collection-recovery)。用 `/diagnostics` 查看本地磁盘占用和恢复状态。
 
-重新打开终端会回到上次的项目对话。用 `/alerts` 查看各项目待审批的申请和结果，`/results` 预览已校验的文件，`/language zh` 切换到简体中文。详见[终端操作指南](docs/tui.md)。
+![主对话、任务结果与设备状态](docs/mission-1.5.svg)
 
-## 批量实验与按需推理
+*[终端测试](dev/v1/chat.py)运行真实脚本，使用固定模型回复。`/language` 可切换六种界面语言，`/theme` 提供 13 套主题。*
 
-输入 `/node` 和 `/start @local` 即可试用内置 CPU 实验。读完脚本、批准授权，再确认 6 个样本的计划。完成后输入 `/report`，预期显示 **6 / 6 verified**。还可以[比较两台设备](docs/v1.md#先跑一次)，或[选出表现最好的参数再次测量](docs/workflow.md#从实测结果选优复测)。
+执行端可以为适用的脚本选择[原生运行、新建 Docker 容器、已有可信容器或实验性的 BoxLite 微虚拟机](docs/execution.md)。原生脚本拥有执行账户的权限。指定的容器或虚拟机不可用时，任务会停止。调度、等待和校验无需调用模型，外部 Agent 的模型用量由相应客户端管理。
 
-![两个执行端各完成 56 个样本，包含第二阶段复测](docs/v1-terminal.svg)
+## 复跑与核验
 
-*在这次[恢复测试](dev/v1/portable.py)中，Mac 与 Linux 容器在控制器停止期间完成了 100 个样本。控制器重启后选出两组输入，追加了 12 个样本。*
+用 `/start @local` 试跑内置 CPU 示例。读完源码、批准授权并单独确认启动后，在 `/report` 检查 **6 / 6 verified**。[参数扫描](docs/experiments.md)还支持离线队列、复测和保存工作流。
 
-调度、等待和结果校验都不会调用模型。MCP 客户端自行管理它的模型用量。你还可以让 [Pilot](docs/pilot.md) 在确认后调用已安装的 Codex 或 Claude Code CLI 起草脚本、规划实验或分析结果。
+在[中断恢复测试](docs/acceptance.md#cross-system-laboratory)中，Mac 和 Linux 容器在控制器停止后完成了 100 个样本。恢复控制器后，系统选出两组输入，再完成 12 次测量。可查看[验收范围](docs/acceptance.md#15-development-verification)和[基准方法](docs/benchmarks.md)，结合自己的硬件判断。
 
-[主屏保留 Agent 回答，侧栏跟踪设备与任务](docs/tui.md#对话与任务)。用 `/chats` 切换主对话，`/runs` 找回实验记录。输入 `/theme` 预览 [13 套终端主题](docs/tui.md#主题与可读性)，按 **Enter** 临时应用，按 **S** 保存默认主题。
+可以用[实机记录](docs/daily.md#field-procedure)追踪已校验的结果，以及手动重连、重新授权和重跑的次数。[1.5 可靠性策略](docs/roadmap.md)说明了如何用这些记录判断改进是否有效。
 
 ## 项目资源
 
-- [文档索引](docs/README.md#中文文档) · [架构](docs/architecture.md) · [故障排查](docs/troubleshooting.md)
+- [文档索引](docs/README.md) · [架构](docs/architecture.md) · [故障排查](docs/troubleshooting.md)
 - [安装和升级](docs/distribution.md) · [变更记录](CHANGELOG.md) · [获取帮助](SUPPORT.md)
 - [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密报告漏洞](SECURITY.md)
 

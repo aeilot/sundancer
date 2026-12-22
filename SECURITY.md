@@ -28,6 +28,8 @@ Use the private advisory thread to coordinate reproduction, mitigation, a fix an
 | Snapshot reads | A share is bound to a controller and membership revision. It exposes the snapshot's copied files. The MCP file tools exclude external bindings. Revocation cannot recall a received copy. |
 | Script review | An incoming proposal is inert text. The worker chooses the interpreter and resource pool. A grant authorizes its named caller within the approved scope until expiry, revocation or budget exhaustion. |
 | Native execution | Scripts run with the worker account's filesystem and network access. Output filters restrict the files Sundancer returns. They do not isolate a process. |
+| Guest execution | A worker can restrict a grant to a Docker image, a specific running container or an experimental BoxLite microVM. Trust the local engine and guest image. A running container retains its mounts and network. A missing dependency or changed approved target must never trigger automatic native execution. |
+| Project directory | The selected master can request bounded text reads after local trust. Excerpts may be sent to its provider. A directory decision confers no write access through the reader and cannot authorize a remote task. |
 | Result collection | Receipts and digests let the controller check the bytes it received. A compromised worker can still return dishonest measurements. |
 | Mission chat | The chosen local CLI may send the question, recent mission exchanges, device and program metadata and task summaries to its provider. Check the plan, including every analysis question and recipient, before approval. The MCP catalog has no tool to read this transcript or approve a chat proposal. |
 | Agent access | Workers authorize planning and analysis separately. Pipeline analysts receive the reviewed question and direct dependencies' metadata, measurements and prior analysis answers. Treat model replies as untrusted data. |
@@ -36,6 +38,8 @@ Use the private advisory thread to coordinate reproduction, mitigation, a fix an
 A script escaping its approved argument range, a stale identity inheriting a grant, or a remote peer receiving an unrelated file all warrant private reports. A trusted script reading a file that its OS account can access is inherent to native execution.
 
 ## Operating safely
+
+Review [execution environments](docs/execution.md) and [project trust](docs/permissions.md#project-trust-and-models) before selecting a worker or provider. Use `/trust off` to stop new project reads. This cannot recall excerpts already sent. Review the contents of any diagnostic summary before sharing even a subset of it.
 
 Use a private network and a dedicated, least-privileged worker account. Verify device IDs over a channel you trust. Read scripts, including generated scripts, before approval. Keep invitations, the contents of `SUNDANCER_HOME` and backups private. The local CLI, worker protocol and MCP server are trusted interfaces. Grant access to them as carefully as you would grant access to the account.
 

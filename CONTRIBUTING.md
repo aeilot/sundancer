@@ -14,7 +14,7 @@ A small reproduction, an improvement to a confusing command or a test of a failu
 | Local jobs, supervisors, progress and logs | [Ignition](crates/ignition/README.md) |
 | Grants, sweeps, queues, consensus, reports and recovery | [Runtime](crates/runtime/README.md) |
 | Snapshots, file identity and local data bindings | [Strata](crates/strata/README.md) |
-| Codex, Claude Code, usage and handoff | [Pilot](crates/pilot/README.md) and [sanitized fixtures](crates/pilot/fixtures/README.md) |
+| Agent adapters, usage and handoff | [Pilot](crates/pilot/README.md) and [sanitized fixtures](crates/pilot/fixtures/README.md) |
 
 See [how a run travels through the system](docs/concepts.md) for the boundaries between these components.
 
@@ -58,6 +58,10 @@ python3 -B dev/m6/terminal.py
 python3 -B dev/v1/terminal.py
 python3 -B dev/v1/pipeline.py
 python3 -B dev/v1/chat.py
+python3 -B dev/v1/recovery.py
+python3 -B dev/v1/daily.py
+python3 -B dev/v1/workspace.py
+python3 -B dev/v1/discussion.py
 ```
 
 The terminal tests drive real processes through pseudo-terminals. Model responses come from fixtures. The MCP example uses two real loopback workers and no model. For a native controller and Linux worker, build the static Linux binary from the [development lab](crates/runtime/README.md#development-lab) and run `python3 -B dev/v1/mcp.py`. This optional Compose lab replays the [documented requests](docs/mcp.md#follow-one-task) and checks that CLI replay starts no second job. Record which checks used a fixture, container or physical machine.
@@ -74,7 +78,7 @@ The [pipeline](dev/v1/pipeline.py) and [mission chat](dev/v1/chat.py) checks use
 
 ## Open a pull request
 
-Explain the user-visible behavior, link any related issue and give a reviewer the shortest verification path. For terminal changes include a redacted screenshot or a reproducible terminal test. For changed behavior update the [documentation index](docs/README.md) if needed and add a concise entry under [Unreleased](CHANGELOG.md#unreleased).
+Explain the user-visible behavior, link any related issue and give a reviewer the shortest verification path. For terminal changes include a redacted screenshot or a reproducible terminal test. For changed behavior update the [documentation index](docs/README.md) if needed and add a concise entry under `Unreleased` in the [changelog](CHANGELOG.md). Create the section if the last release closed it.
 
 Keep commands in both READMEs in sync. Use relative links between files. Put design proposals in a clearly labeled section separate from currently supported behavior. Describe new dependencies, migration risks and permission changes explicitly.
 

@@ -1,8 +1,8 @@
 # One conversation across your devices
 
-[简体中文](pipelines.zh-CN.md) · [Terminal setup](quick-start.md) · [MCP tools](mcp.md#tool-reference) · [Example plan](../examples/pipeline.json)
+[Terminal setup](quick-start.md) · [MCP tools](mcp.md#tool-reference) · [Example plan](../examples/pipeline.json)
 
-[Install Sundancer 1.4](distribution.md) on both devices. Run the examples from the repository root or the extracted archive directory. A **mission** groups related work, a **pipeline** is one approved graph of tasks, and a **stage** is one native task or one analysis. A mission can contain many pipelines.
+[Install Sundancer 1.5](distribution.md) on both devices. Run the examples from the repository root or the extracted archive directory. A **mission** groups related work, a **pipeline** is one approved graph of tasks, and a **stage** is one native task or one analysis. A mission can contain many pipelines.
 
 ## Prepare two workers
 
@@ -19,11 +19,15 @@ Use `/grants` on the controller to check both programs. Native scripts run with 
 
 ## Ask one master
 
-Choose a local Codex or Claude Code CLI in `/agents`, then enter `/chat bench`. Auto selects one installed, non-exhausted CLI for the turn. Try asking the following in the terminal.
+Choose one local master using `/agents`. Use `/model` for its model, or mention a local provider and model for one message. Open `/chat bench`. **Chat** mode lets you discuss the operation without generating an executable plan. Review every destination and the data sent to the provider. A turn can consume subscription quota.
+
+After discussing the goal, switch to **Plan** with **Shift+Tab** and ask the following.
 
 > Run cpu with argument 1 once on @local and once on @arch. Collect benchmark.json on each. Wait for both results.
 
-Confirm the **model request** to send the question, device and grant summaries and recent context for this mission. A turn may cost money. Then review the **execution plan**. Check the exact workers, digests, arguments, dependency order, maximum attempts and any model calls. Press **Y** to start, or **Esc** to keep the proposal without running it. `/plan` reopens the latest pending proposal. `/dismiss` declines it after confirmation. Append a turn ID to pick an older proposal.
+Check the proposal in the conversation. Open `/plan` and inspect the exact workers, script and input digests, arguments, dependencies, maximum attempts and model calls. Press **Y** to start or **Esc** to keep the proposal for later. `/dismiss` declines it after confirmation. Append a turn ID to select an older proposal. If a new script is needed, read its source and wait for worker approvals before confirming execution.
+
+Use `@all` for this device and all paired peers. Verify the actual recipients before sharing. For identical work on each device ask for a comparison. For a partitioned design, ask for one explicit partition per worker and inspect each assignment. The [daily examples](daily.md) show how to use a common snapshot across stages without a model.
 
 The main screen keeps the questions, replies, per-stage states, measurements, verified file names and analyst summaries together. After the tasks finish, ask “Which device was faster, and by how much?” A follow-up is another reviewed master call. Use `/status` for progress without inference, `/activity bench` for recent work, or `/pipeline ID` for placement reasons and the full analyst answer. `/chat off` returns to the previous run view. The terminal remembers your selected mission across restarts. Use `/chats` to switch, `/alerts` for recent results and pending reviews, and `/results` to inspect collected files. The picker shows turn and pending-plan counts without message text.
 
@@ -95,12 +99,25 @@ The shell requires `--allow-agents` on `pipeline start` and `pipeline resume` fo
 | `stages`, `parallelism` | 1–32 unique stages, dependency depth at most 12. Parallelism is 1–8, default 2. A JSON file is at most 256 KiB. |
 | `needs`, `targets` | All dependencies must succeed. The scheduler picks **one** of 1–8 explicitly granted alternatives. Use separate stages to run on each device. Scripts do not inherit earlier files or text. |
 | `args`, `digest`, `expect` | Up to 32 ordered strings, an optional required script SHA-256 and up to 16 flat result names. Collection is limited to 64 MiB per stage. Use explicit output grants with chat. |
-| `requires` | Optional `os`, `arch`, `min_cpus`, `min_memory_mib`, `gpu`, `runtime` and `max_load_per_cpu`. GPU values are `any`, `apple`, `nvidia`, `amd` or `intel`. Runtime values are `sh`, `python`, `node`, `cargo` or `rustc`. Hardware hints are passive. Test a backend before relying on it. |
+| `requires` | Optional `snapshot`, `os`, `arch`, `min_cpus`, `min_memory_mib`, `gpu`, `runtime` and `max_load_per_cpu`. GPU values are `any`, `apple`, `nvidia`, `amd` or `intel`. Runtime values are `sh`, `bash`, `python`, `node`, `ruby`, `cargo` or `rustc`. Hardware hints are passive. Test a backend before relying on it. |
 | `max_attempts` | 1–3 per stage, default 1, at most 64 overall. A confirmed native failure or timeout, or a confirmed model quota refusal, may consume a retry. Each attempt may consume budget. |
 
-Workers recheck grants and admission. Ready stages with fewer eligible targets choose first. For ties the controller prioritizes stages that unlock downstream work. It can rearrange tentative choices across the whole ready set to fit more stages within grant limits, even when only one slot is free. The controller favors an untried eligible target, then known available agent quota and lower reported usage for analysis, then lower load and queue pressure per CPU. A tie preserves candidate order. Offline targets can be bypassed before dispatch. With only temporarily blocked candidates a stage waits. An acknowledged or uncertain submission stays pinned to the same worker and ID. An uncertain model call is reconciled by receipt only. Investigate `needs_review` before requesting new work.
+## Whole-graph preflight
 
-If a ready stage has a choice of grants with limited runs, the controller also checks later stages against the same observations. It can leave a scarce grant for a dependent stage without starting that stage, committing its budget or probing more devices. A script event or an analyst notification triggers a receipt check. Only a verified result releases the next dependency.
+The scheduler checks one first attempt per unfinished stage, including stages whose dependencies have yet to run. The retry ceiling is a separate upper bound. Each authorized alternative has a remaining budget and may serve several stages. The controller can rearrange tentative choices to preserve a complete assignment. Only dependency-ready stages can consume this round's parallel slots.
+
+| `budget.status` | Interpretation | Next action |
+| --- | --- | --- |
+| `sufficient` | A first-attempt assignment exists at observation time | Review the preferred placements and scope |
+| `insufficient` | A known deficit remains even allowing for transient alternatives | Inspect `shortfall` and `unassigned`. Obtain authority from an owner or change targets before starting |
+| `incompatible` | No compatible choice exists for a pinned script or snapshot | Inspect `incompatible`, the required inputs and the candidate reasons. A new start is rejected |
+| `unconfirmed` | Some first attempts have no confirmed target | Check reachability, resource requirements and authorizations. A temporarily unavailable stage may wait. An incompatible unpinned stage can fail independently |
+
+`required` counts stages considered. `matched` counts those with a currently eligible selection. A preview neither reserves nor spends a remote grant. The runtime checks again before launch. Workers enforce their own limits on acceptance. Changes from other controllers, revocation, quota events and new load can change the result. See the [scheduler reference](scheduler.md).
+
+Pin `requires.snapshot` to the immutable `s-` ID from `snapshot verify` on each worker. A label such as `baseline` is mutable and rejected in the plan. The controller compares the grant and the terminal receipt. This constraint never transfers a file. An external binding can depend on a worker's local data. For identical inputs, use only copied files in an [exact snapshot](vfs.md).
+
+## Check and recover a run
 
 - `sundancer pipeline list --mission bench` lists collected files. `pipeline read` rechecks SHA-256 and returns up to 128 KiB inline. `pipeline fetch` verifies the copy and refuses to replace an existing file. A matching digest authenticates the bytes against the recorded receipt. The result's scientific interpretation still needs review.
 - Closing the terminal leaves a detached controller. After a controller interruption use `sundancer pipeline resume ID` in the original workspace. The controller must run to collect results and release later stages.

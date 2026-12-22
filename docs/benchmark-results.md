@@ -1,97 +1,149 @@
-# Sundancer 调度和编排实测
+# Scheduling and orchestration measurements
 
-2026 年 12 月 22 日在同一台 10 核 arm64 Mac 上对比 `e99dabd` 和 `9414d42`。两版各完成 880 份经核验的结果，七项等权的 **ROI 从 100 提高到 221.6**。吞吐量比值的几何平均为 4.07，单位成本产出比值的几何平均为 1.21。最明显的收益来自流水线减少轮询等待，以及矩阵将更多任务分给较快的设备。
+## 1.5 release candidate on macOS
 
-## 七项对照
+On December 22, 2026, the published 1.4.0 binary and a [local 1.5.0 build](https://github.com/aeilot/sundancer/commit/7432e9cfbc3888d6d5e8311092afb590e97a369d) ran on the same ten-core Apple M4. Both returned **880 verified results from 880 attempts**, excluding warm-ups. In each case the harness measured 20 trials per build in four blocks of five, alternating the build that ran first. The workers used loopback, the scripts ran locally and agent responses came from fixtures. Compilation and other developer tests ran on the shared host during parts of this measurement. The results describe this build and environment. They cannot isolate the cost of each individual change. The [release checks](acceptance.md) cover packaged binaries separately.
 
-两版使用相同的[基准与计价方法](benchmarks.md)。每个场景每版 20 次，分四组交替新旧顺序。每组另有一次预热。每行的耗时、P95 和成本均按原版 → 优化版列出，耗时单位为毫秒。产出列为每次验证通过的脚本结果数。单项 ROI 括号内是按整次试验重采样的 95% 区间。
+Read each pair from 1.4.0 to 1.5.0. Cost uses [illustrative resource prices](benchmarks.md), with one fixed charge per attempt plus worker time and reported token counts. The throughput column divides the candidate rate by the reference rate. The index combines throughput and output per cost unit, with 100 for the reference. Each interval resamples whole trials for that case.
 
-| 场景 | 产出 | 耗时中位数 | P95 | 成本中位数 | 吞吐提升倍数 | ROI |
+| Workload | Median ms | P95 ms | Median cost | Throughput | ROI with 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| System and MCP | 335.5 → 301.8 | 345.6 → 379.1 | 0.0300 → 0.0300 | 1.11× | 105.4 (93.2–107.9) |
+| Conversation with fixed replies | 2221.4 → 1553.9 | 2389.8 → 1644.0 | 6.5890 → 6.5970 | 1.43× | 119.5 (117.4–122.3) |
+| Independent stages first | 2385.0 → 128.5 | 2516.0 → 163.0 | 0.1210 → 0.1115 | 18.56× | 448.8 (397.0–494.3) |
+| Dependency chain first | 1649.0 → 129.0 | 1666.0 → 171.0 | 0.1190 → 0.1105 | 12.78× | 371.0 (324.9–401.2) |
+| Two workers online | 2809.9 → 926.2 | 2828.1 → 982.6 | 2.1935 → 1.5895 | 3.03× | 204.6 (203.0–214.7) |
+| Two workers planned offline | 2425.8 → 969.6 | 2441.3 → 1018.1 | 2.2070 → 1.3015 | 2.50× | 206.0 (202.7–208.5) |
+| Two local slots | 2283.8 → 261.6 | 2318.5 → 286.2 | 0.3865 → 0.3890 | 8.73× | 294.5 (287.1–307.4) |
+
+| All measured trials | 1.4.0 | 1.5.0 |
+| --- | ---: | ---: |
+| Trials | 140 | 140 |
+| Verified outputs | 880 | 880 |
+| Attempts | 880 | 880 |
+| Simulated calls | 60 | 60 |
+| Reported fixture tokens | 90,000 | 90,000 |
+| Timed seconds | 282.00 | 86.40 |
+| Worker seconds | 133.764 | 102.106 |
+| Modeled cost | 232.564 | 200.906 |
+| Outputs per second | 3.12 | 10.18 |
+| Outputs per cost unit | 3.78 | 4.38 |
+
+For this workload mix, 140 measured trials took 282.00 seconds on 1.4.0 and 86.40 seconds on 1.5.0. That gives **3.26× the verified output per second** over the full batch. Both totals include slow trials and exclude setup and warm-ups. Worker times can overlap.
+
+The system and MCP case had a lower median but a higher P95, from 345.6 to 379.1 ms. Its interval includes the reference score. Repeat the test on an idle host before relying on a latency reduction for that case.
+
+The geometric mean throughput ratio was **4.25×** and the output-per-cost ratio was **1.15×**. The equally weighted index was 221.4. The four blocks scored 229.1, 229.6, 209.9, 207.1. Omitting any one block produced an index between 210.9 and 227.7. The strict per-case check below **rejects this run**. Median cost rose by 0.12% for `chat` and 0.65% for `local`. Every median throughput improved.
+
+The conversation workload returned two measurements per trial with three simulated model calls and 4,500 tokens. The median amount of work across the two scripts changed from 84 to 80 MiB per trial. Median throughput across the full conversation changed from 37.1 to 52.1 MiB/s. The median work per modeled cost unit changed from 12.7 to 12.2 MiB. These counters use actual loop iterations. They do not estimate model quality, network latency between computers or the cost of a subscription.
+
+### Recheck the data
+
+The [paired samples](measurements/1.5.0-macos-arm64.json) include both binary digests, the prices, measured trials and excluded warm-ups. Recompute the results from a checkout without starting a worker. The second command exits unsuccessfully if any workload costs more or has lower throughput.
+
+```sh
+python3 -B dev/v1/bench_replay.py docs/measurements/1.5.0-macos-arm64.json
+python3 -B dev/v1/bench_replay.py docs/measurements/1.5.0-macos-arm64.json --max-cost-ratio 1 --min-speedup 1
+```
+
+The documentation check rebuilds the table from individual trials and compares it with this page. Replaying these rows cannot revalidate files from the original run. For fresh evidence use the [paired procedure](benchmarks.md#compare-two-builds).
+
+Two earlier local pilot runs at different development revisions scored 206.5 and 225.1. The first exceeded the reference median cost for the system and independent-stages-first workloads. The second overlapped other local activity. Both predate the CPU work counters. A later run under concurrent development activity scored 223.1. Replaying that run exposed a false regression from averaging binary floating point prices. The middle observations for the two builds had the same median worker time of 2,063 ms and the same cost of 6.583. The scoring code now keeps decimal prices through the median. These pilot trials are excluded from the table above.
+
+## Historical development runs
+
+The first comparison ran on December 22, 2026 on one 10-core arm64 Mac. Each build, `e99dabd` and `9414d42`, delivered 880 verified outputs. Across seven equally weighted workloads, the **ROI index rose from 100 to 221.6**. The geometric mean throughput ratio was 4.07 and the geometric mean output-per-cost ratio was 1.21. Reduced polling and shifting work toward faster workers accounted for much of the observed improvement.
+
+## Seven workloads
+
+Both builds used the same [workloads and prices](benchmarks.md). Each case had 20 measured trials per version in four blocks with alternating execution order and an additional warm-up in each block. Times are milliseconds, read as baseline → candidate. Output counts are per trial. Parentheses give 95% intervals from resampling whole trials.
+
+| Workload | Outputs | Median | P95 | Median cost | Throughput ratio | ROI |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 系统和 MCP | 2 | 359 → 307 | 532 → 424 | 0.0310 → 0.0300 | 1.17× | 109.8 (100.9–119.7) |
-| 对话和编排 | 2 | 2263 → 1515 | 2626 → 1628 | 6.5805 → 6.5890 | 1.49× | 122.2 (119.7–123.7) |
-| 独立任务先声明 | 8 | 2369 → 152 | 2488 → 199 | 0.1180 → 0.1075 | 15.58× | 413.6 (390.1–436.7) |
-| 依赖链先声明 | 8 | 1612 → 162 | 1647 → 231 | 0.1155 → 0.1060 | 9.98× | 329.8 (305.5–356.8) |
-| 在线双机矩阵 | 8 | 2774 → 951 | 2805 → 967 | 2.1710 → 1.2615 | 2.92× | 224.0 (221.0–225.9) |
-| 离线双机矩阵 | 8 | 2410 → 937 | 2438 → 966 | 2.1745 → 1.2660 | 2.57× | 210.2 (208.7–211.7) |
-| 本机双槽矩阵 | 8 | 2265 → 251 | 2345 → 286 | 0.3665 → 0.3575 | 9.03× | 304.2 (297.0–311.2) |
+| System and MCP | 2 | 359 → 307 | 532 → 424 | 0.0310 → 0.0300 | 1.17× | 109.8 (100.9–119.7) |
+| Conversation and orchestration | 2 | 2263 → 1515 | 2626 → 1628 | 6.5805 → 6.5890 | 1.49× | 122.2 (119.7–123.7) |
+| Independent stages declared first | 8 | 2369 → 152 | 2488 → 199 | 0.1180 → 0.1075 | 15.58× | 413.6 (390.1–436.7) |
+| Dependency chain declared first | 8 | 1612 → 162 | 1647 → 231 | 0.1155 → 0.1060 | 9.98× | 329.8 (305.5–356.8) |
+| Online two-worker matrix | 8 | 2774 → 951 | 2805 → 967 | 2.1710 → 1.2615 | 2.92× | 224.0 (221.0–225.9) |
+| Offline two-worker matrix | 8 | 2410 → 937 | 2438 → 966 | 2.1745 → 1.2660 | 2.57× | 210.2 (208.7–211.7) |
+| Two local slots | 8 | 2265 → 251 | 2345 → 286 | 0.3665 → 0.3575 | 9.03× | 304.2 (297.0–311.2) |
 
-将四组各自单独计分，依次是 224.4、227.3、209.2 和 217.5。总分按全部样本重新计算。对话固定三次模拟模型调用和 4,500 个 token，执行脚本累计耗时中位数多了 8.5 ms，计价成本增加 0.13%。如果要求每项中位成本都不能上升，这次结果无法通过 `--max-cost-ratio 1`。
+Scored independently, the four blocks produced 224.4, 227.3, 209.2 and 217.5. The overall index uses all samples. The conversation workload fixed three simulated model calls and 4,500 tokens. Median cumulative script time increased by 8.5 ms, raising modeled cost by 0.13%. A requirement that every median cost stay flat or decrease (`--max-cost-ratio 1`) would reject this result.
 
-### 单独复测跨节点流水线
+### Remote pipeline on loopback
 
-把八个阶段都放到第二个回环节点，每项每版再测 20 次，每版共 320 份有效结果。独立任务先声明时，耗时中位数从 2632 ms 降到 150 ms，P95 从 2668 ms 降到 158 ms。依赖链先声明时，中位数从 1745.5 ms 降到 146.5 ms，P95 从 1772 ms 降到 156 ms。两项合计 ROI 为 391.9，单列在七项指数之外。此处两版同时存在调度、进度通知和连接管理差异，无法把全部收益归因于连接复用。
+All eight stages ran on a second loopback node. Twenty trials per case per version yielded 320 additional verified outputs per version. With independent stages declared first, the median fell from 2632 ms to 150 ms and P95 from 2668 ms to 158 ms. With the dependency chain declared first, the median fell from 1745.5 ms to 146.5 ms and P95 from 1772 ms to 156 ms. The combined ROI of 391.9 is reported separately from the seven workloads. Both versions differ in scheduling, progress notifications and connection management, so this comparison cannot isolate connection reuse.
 
-## 上界的适用范围
+## Interpreting the model bounds
 
-在固定时长、授权数和槽位等假设下，按[基准的逐项定义](benchmarks.md#理论上界与实测差距)，优化后的调度器通过了 2,505,957 次目标值对照。这里将同一输入的不同计价目标分别计数。最大规模的依赖图测试先构造一个可行排程，并用工作量和末端依赖证明它的轮数最少。
+The scheduler passed 2,505,957 [objective checks](benchmarks.md#model-bounds) under fixed durations, grants and slots. Each pricing objective on the same input counts separately. The largest graph test constructs a feasible schedule and proves the minimum round count from the work and the serial tail.
 
-另一次专项测试构造了 65 万张汇合后再串行执行两步的图。旧搜索有 55 张图多用了一轮。在每一步检查剩余任务是否能赶上各自的最迟轮次后，全部达到已知最少轮数，搜索预算仍为 4,096 个候选子集。该专项与前面的测试有重叠。这些结果不保证所有输入都能在预算内找到最优解。
+A separate set of 650,000 graphs joined branches before two serial steps. The earlier search took one extra round on 55 inputs. After rejecting choices that would miss a remaining stage's latest feasible round, all graphs in this set reached the known minimum with the same budget of 4,096 subsets. This set overlaps earlier cases. Bounded search can still miss an optimum on other inputs.
 
-双机任务分别休眠 100 ms 和 400 ms。默认策略把原来的 4 比 4 调整到 7 比 1，在线和离线分别达到理想吞吐的 73.6% 和 74.7%。按实测脚本耗时和实际分配计算，服务时间占比分别为 80.8% 和 83.1%。本机每个脚本只休眠 25 ms，两个槽位的理想总耗时为 100 ms，实测吞吐为理想值的 39.8%。计时含启动、进程监管、授权、持久化和结果回收。
+Two workers slept for 100 ms and 400 ms per job. Moving from a 4:4 to a 7:1 split achieved 73.6% of ideal throughput online and 74.7% offline. Based on measured service times and actual placement, service shares were 80.8% and 83.1%. The two-slot local run used 25 ms sleeps with a 100 ms ideal makespan. Observed throughput reached 39.8% of that ideal. Measurements include startup, supervision, authorization, persistence and collection.
 
-## 速度优先和 ROI 优先
+## Speed and cost objectives
 
-把双机脚本时长放大到 1 秒和 4 秒，固定使用 `9414d42`，每种策略计分 5 次。每行均核验八份产出。理想吞吐和理想 ROI 分别以穷举所有任务分配得到的最好值为分母，忽略控制开销。这里的百分比与上表的版本对照指数分母不同。
+For `9414d42`, increase worker durations to 1 s and 4 s. Score each policy five times with eight verified outputs per trial. Ideal throughput and ideal ROI use their respective optima over all placements with coordination overhead removed. These percentages use different denominators from the version comparison above.
 
-| 运行方式 | 策略 | 快机 / 慢机 | 耗时中位数 | 成本中位数 | 理想吞吐达成率 | 理想 ROI 达成率 |
+| Mode | Policy | Fast / slow | Median | Median cost | Ideal throughput attained | Ideal ROI attained |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 在线 | 默认 | 7 / 1 | 7.304 s | 11.188 | 95.8% | 88.9% |
-| 在线 | `--roi` | 8 / 0 | 8.381 s | 8.171 | 83.5% | 97.2% |
-| 离线 | 默认 | 7 / 1 | 7.276 s | 11.188 | 96.2% | 89.1% |
-| 离线 | `--roi` | 8 / 0 | 8.288 s | 8.174 | 84.5% | 97.7% |
+| Online | Default | 7 / 1 | 7.304 s | 11.188 | 95.8% | 88.9% |
+| Online | `--roi` | 8 / 0 | 8.381 s | 8.171 | 83.5% | 97.2% |
+| Offline | Default | 7 / 1 | 7.276 s | 11.188 | 96.2% | 89.1% |
+| Offline | `--roi` | 8 / 0 | 8.288 s | 8.174 | 84.5% | 97.7% |
 
-在这两台设备和示例单价下，`--roi` 节省约 27% 的成本，完工时间增加约一秒。理想最快分配耗时 7 秒、成本 11.08。理想 ROI 分配耗时 8 秒、成本 8.08，时间和成本的乘积更小。设备速度、单价或并行上限变化后需要重新计算。在线和离线共用同组节点的预热历史，首次没有可比收据时不能假定调度器已知设备速度。
+At these speeds and prices, `--roi` reduced cost by about 27% and added about one second. The ideal fastest placement takes 7 s at a cost of 11.08. The ideal ROI placement takes 8 s at a cost of 8.08 and has a smaller time–cost product. Changing speeds, prices or parallelism requires a new calculation. Online and offline runs shared warm-up history. A first run without comparable receipts lacks this information.
 
-## 分项优化实验
+## Isolated changes
 
-每次只修改一个环节并轮换运行顺序。下表按各自的对照版本归一到 100。各项优化共享部分等待时间，不能直接将提升倍数相乘。时间单位为毫秒。
+Each experiment changed one component and alternated execution order. Each reference scores 100. Optimizations overlap in the waits they remove, so multiplying the speedups would overstate the result. Times are milliseconds.
 
-| 实验 | 每版次数 | 中位数 | P95 | ROI 和 95% 区间 |
+| Change | Trials per build | Median | P95 | ROI and 95% interval |
 | --- | ---: | ---: | ---: | ---: |
-| 本机回收前补位，8 项双槽 | 60 | 262.2 → 240.6 | 285.6 → 254.4 | 104.4 (103.0–105.8) |
-| 本机回收前补位，16 项四槽 | 60 | 314.7 → 293.6 | 404.0 → 353.5 | 103.9 (102.6–105.7) |
-| 本机回收前补位，64 项八槽 | 20 | 898.2 → 824.1 | 1082.0 → 895.8 | 104.7 (103.6–107.5) |
-| 本机入队即确认，独立任务先声明 | 60 | 152 → 127 | 266 → 197 | 109.7 (105.9–117.5) |
-| 本机入队即确认，依赖链先声明 | 60 | 153 → 127 | 249 → 197 | 110.0 (106.7–117.6) |
-| 远端入队即确认，独立任务先声明 | 60 | 149 → 134.5 | 163 → 154 | 104.8 (103.6–106.1) |
-| 远端入队即确认，依赖链先声明 | 60 | 151 → 132 | 164 → 158 | 106.4 (103.5–107.3) |
-| 快照并发拉取，64 份输入的系统测试 | 20 | 682.9 → 613.7 | 708.1 → 667.0 | 106.3 (104.7–108.7) |
-| 快照并发拉取，单份输入的系统测试 | 20 | 304.4 → 297.2 | 310.9 → 305.4 | 101.2 (100.8–101.9) |
+| Refill slots before local collection, 8 tasks on 2 slots | 60 | 262.2 → 240.6 | 285.6 → 254.4 | 104.4 (103.0–105.8) |
+| Refill slots before local collection, 16 tasks on 4 slots | 60 | 314.7 → 293.6 | 404.0 → 353.5 | 103.9 (102.6–105.7) |
+| Refill slots before local collection, 64 tasks on 8 slots | 20 | 898.2 → 824.1 | 1082.0 → 895.8 | 104.7 (103.6–107.5) |
+| Local queue acknowledgement, independent stages first | 60 | 152 → 127 | 266 → 197 | 109.7 (105.9–117.5) |
+| Local queue acknowledgement, dependency chain first | 60 | 153 → 127 | 249 → 197 | 110.0 (106.7–117.6) |
+| Remote queue acknowledgement, independent stages first | 60 | 149 → 134.5 | 163 → 154 | 104.8 (103.6–106.1) |
+| Remote queue acknowledgement, dependency chain first | 60 | 151 → 132 | 164 → 158 | 106.4 (103.5–107.3) |
+| Concurrent snapshot pull, 64 inputs | 20 | 682.9 → 613.7 | 708.1 → 667.0 | 106.3 (104.7–108.7) |
+| Concurrent snapshot pull, one input | 20 | 304.4 → 297.2 | 310.9 → 305.4 | 101.2 (100.8–101.9) |
 
-远端入队的首轮 20 次对照得到 98.8 分，两个场景的区间都包含 100。表中是独立增加的 60 次。后一次 12 组的综合分都超过 100，两个场景的每批计价成本均从 0.105 增至 0.106。本机同期有明显的后台负载波动，12 组中有一组回退。
+The initial 20-trial remote queue comparison scored 98.8. Both intervals included 100. The table reports 60 additional independent trials. All 12 subsequent remote blocks scored above 100 in aggregate. In both cases per-batch cost rose from 0.105 to 0.106. Local background load varied materially during this period, with a regression in one of the 12 local blocks.
 
-快照保持 1 MiB 输入不变。64 份小文件和脚本的首次拉取从 345.2 ms 降至 279.5 ms，复用从 28.3 ms 降至 26.2 ms。单份输入和脚本的首次拉取从 33.8 ms 降至 29.0 ms。最多同时处理四个不同的对象，每个对象保留独立的授权核对、断点文件、刷盘和摘要检查。
+The input size stayed at 1 MiB. Pulling 64 files and the script for the first time went from 345.2 ms to 279.5 ms. Reuse went from 28.3 ms to 26.2 ms. With a single input and script, the first pull went from 33.8 ms to 29.0 ms. Up to four distinct objects transfer concurrently. Each retains its own authorization check, partial file, flush and digest check.
 
-同样以 8、16、64 项负载检查了并行同步本机产物、并行写三份报告和并行启动进程三个方案。这九个对照的 ROI 区间都包含 100，未采用这些改动。
+Three alternatives were also measured on 8, 16 and 64 tasks. The tests parallelized local file synchronization, the three report writes or process launch. All nine ROI intervals included 100. None of those changes was adopted.
 
-## 执行后端专项
+## Execution environments
 
-在隔离的 1.5 源码副本中测试 `887d3b6` 加本轮并发和调度改动。每批四个不同参数，两个槽位。Docker 和 BoxLite 都使用同一份本机 arm64 Alpine 3.23 镜像。后续批次每次都重新启动矩阵，复用容器只在每组开始前创建一次。BoxLite 每个任务都启动独立的虚拟机。四种后端各核验了 100 份计分产物，另各核验 8 份首批产物。
+The isolated 1.5 source tree used `887d3b6` with the concurrency and placement changes under test. Each batch used four distinct arguments on two slots. Docker and BoxLite used the same local arm64 Alpine 3.23 image. Every batch launched a new matrix. Each container reuse series created a disposable container once. BoxLite created a fresh VM per task. Each backend delivered 100 scored outputs plus eight verified outputs from the initial batches.
 
-| 后端 | 25 ms 首批 | 25 ms 中位数 / P95 | 25 ms 成本 | 1 秒中位数 | 1 秒成本 | 相对本机 ROI，短 / 长 |
+| Environment | 25 ms initial batch | 25 ms median / P95 | 25 ms cost | 1 s median | 1 s cost | ROI relative to native, short / long |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 本机 | 145 ms | 138 / 144 ms | 0.1860 | 2.161 s | 4.105 | 100 / 100 |
-| 每次新建容器 | 537 ms | 443 / 490 ms | 0.7915 | 2.672 s | 5.180 | 27.1 / 80.1 |
-| 复用临时容器 | 301 ms | 291 / 382 ms | 0.4780 | 2.349 s | 4.501 | 43.1 / 91.6 |
+| Native | 145 ms | 138 / 144 ms | 0.1860 | 2.161 s | 4.105 | 100 / 100 |
+| Fresh container | 537 ms | 443 / 490 ms | 0.7915 | 2.672 s | 5.180 | 27.1 / 80.1 |
+| Reused disposable container | 301 ms | 291 / 382 ms | 0.4780 | 2.349 s | 4.501 | 43.1 / 91.6 |
 | BoxLite | 3,008 ms | 1,971 / 2,032 ms | 3.8470 | 4.620 s | 9.071 | 5.8 / 46.0 |
 
-25 ms 组每个后端计分 20 批，1 秒组计分 5 批。复用容器额外创建时间分别为 115 和 129 ms。各后端的首批和授权创建时间均不计入中位数。ROI 在相同脚本时长下以本机为 100，没有给隔离能力定价。两种容器运行方式的资源限制不同。结果只用于估算不同任务时长下的开销，调度器不会根据这些数值切换已授权的执行环境。
+Each environment had 20 scored batches of 25 ms jobs and five batches of 1 s jobs. Creating the reusable container added 115 and 129 ms respectively. Grant creation and the first batch are excluded from medians. Native scores 100 at the same script duration. No value was assigned to isolation. Container modes had different resource limits. These numbers estimate overhead for this workload. The scheduler cannot use them to override an approved environment.
 
-初测复用容器时，原测试容器以 `sleep` 为 PID 1。第 13 个计分批次出现 `timeout: fork: Resource temporarily unavailable`，仅交付三份结果，整组作废。单独重放 40 个任务，两秒后容器中还有 40 个 `timeout` 僵尸进程。使用 `--init` 后一秒内全部回收。两次对照均保留 64 个进程的限制。表中数据来自重新执行的完整批次。
+In the initial reuse test, `sleep` was PID 1. Batch 13 returned `timeout: fork: Resource temporarily unavailable` and delivered only three outputs. The entire series was discarded. A separate replay of 40 jobs left 40 defunct `timeout` processes after two seconds. With `--init` all were reaped within one second. Both comparisons used the same limit of 64 processes. The table uses the complete rerun.
 
-按[执行后端基准](benchmarks.md#单独测执行后端)运行四个命令，再分别使用 `--delay-ms 1000 --repeats 5` 并指定新的输出文件即可复测两种任务长度。本次构建的 SHA-256 为 `bb2201a7651da21cafe24b7a14e83ce37acdcdfbb55e6c81169ec8408cd08b6d`。
+Run the four [execution benchmarks](benchmarks.md#execution-environments) and repeat each with `--delay-ms 1000 --repeats 5` and a separate output file. The SHA-256 of this development binary was `bb2201a7651da21cafe24b7a14e83ce37acdcdfbb55e6c81169ec8408cd08b6d`.
 
-## 复现环境
+## Reproduce the historical comparison
 
-使用 macOS 27.2.1，Rust release 构建。两版都显示 `sundancer 1.4.0`，应以提交和可执行文件摘要区分。构建平台、工具链和源目录都可能影响二进制摘要。
+The two main comparisons used Rust release builds on macOS 27.2.1. Both binaries identified themselves as `sundancer 1.4.0`. Distinguish them by commit and executable digest. Platform, toolchain and build paths can change these digests.
 
-| 版本 | 可执行文件 SHA-256 |
+| Commit | Executable SHA-256 |
 | --- | --- |
 | `e99dabd` | `3af2c93be563f090339b1c2f2bea6958cb6015c385a482d05a791114d747d369` |
 | `9414d42` | `b6bd1bb507c6c2400905a8af7898590800207bb31965d079c73db678e5af00e6` |
 
-分别构建两版并按下方路径保存可执行文件，使用 `9414d42` 的基准脚本运行。
+Build both revisions, save the executables at the paths below and use the scripts from `9414d42`.
 
 ```sh
 python3 -B dev/v1/bench.py --binary target/current --reference-binary target/reference \
@@ -102,4 +154,4 @@ python3 -B dev/v1/bench.py --binary target/current --reference-binary target/cur
   --suite matrix --matrix-scale 10 --optimize-roi --repeats 5 --block-size 3 --out target/long.json
 ```
 
-本机回环测试覆盖本地和跨进程执行。示例单价为每次尝试 0.01、每个 Worker 执行秒 1、各类 token 每千个 1。未计入控制器、网络和空闲资源费用。广域网、生产模型的输出质量和真实账单仍需在目标环境中另测。
+Loopback covers local and cross-process execution. Prices are 0.01 per attempt, 1 per worker-second and 1 per thousand tokens in each category. Controller, network and idle costs are excluded. Measure wide-area transport, model quality and provider bills separately in the intended environment.

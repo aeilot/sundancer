@@ -1,4 +1,4 @@
-"""Check the repository's local Markdown links and first-run examples offline."""
+"""Check documentation links, first-run examples and measured results offline."""
 from pathlib import Path
 import json
 import re
@@ -6,6 +6,10 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+# The archive guide uses absolute links so it also works outside a checkout.
+VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+DOC_PREFIX = f"/aeilot/sundancer/blob/v{VERSION}/"
+TREE = f"/aeilot/sundancer/tree/v{VERSION}"
 # Sundancer uses inline Markdown links, ATX headings and some HTML in READMEs.
 LINK = re.compile(r"""\]\(([^)\s]+)|(?:href|src)=["']([^"']+)["']""")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
@@ -20,15 +24,25 @@ def guides():
 
 def parse(path, problems):
     anchors, links = set(), []
-    fence = None
+    fence, language, body = None, "", []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         mark = FENCE.match(line)
         if fence:
             if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+                if language in ("json", "jsonl"):
+                    samples = body if language == "jsonl" else ["\n".join(body)]
+                    for offset, sample in enumerate(samples):
+                        try:
+                            json.loads(sample)
+                        except json.JSONDecodeError as exc:
+                            location = number - len(body) + offset + exc.lineno - 1
+                            problems.append(f"{path.relative_to(ROOT)}:{location}: invalid {language} example, {exc}")
                 fence = None
+            else:
+                body.append(line)
             continue
         if mark:
-            fence = mark[1]
+            fence, language, body = mark[1], line[mark.end():].strip(), []
             continue
         if heading := HEADING.match(line):
             slug = re.sub(r"[^\w\s-]", "", heading[1].lower()).replace(" ", "-")
@@ -64,21 +78,6 @@ def check_examples(problems):
               and home[2].startswith("/node\n/grant ci @local ") and home[2].endswith("/mcp\n")):
         problems.append("Keep the persistent MCP example in sync with dev/v1/terminal.py")
 
-    def mcp_examples(name):
-        text = (ROOT / name).read_text(encoding="utf-8")
-        samples = re.findall(r"^```(jsonl?|sh|text)\n(.*?)^```$", text, re.M | re.S)
-        for kind, body in samples:
-            if kind not in ("json", "jsonl"):
-                continue
-            for request in body.splitlines() if kind == "jsonl" else [body]:
-                try:
-                    json.loads(request)
-                except ValueError as error:
-                    problems.append(f"{name} invalid {kind} example, {error}")
-        return samples
-
-    if mcp_examples("docs/mcp.md") != mcp_examples("docs/mcp.zh-CN.md"):
-        problems.append("The English and Chinese MCP walkthroughs have different commands")
     # dev/m6/first_run.py runs these exact lines in two clean terminals.
     guide = blocks("docs/quick-start.md")
     source = "\n".join(guide).splitlines()
@@ -90,6 +89,61 @@ def check_examples(problems):
         problems.append("The sweep in docs/experiments.md is missing or differs from the archive guide")
 
 
+def measurement_table(report):
+    """Rebuild the release table from measured trials, ignoring stored summaries."""
+    sys.path.insert(0, str(ROOT / "dev/v1"))
+    try:
+        from bench import roi_interval, summarize
+        from bench_replay import replay
+    finally:
+        sys.path.pop(0)
+
+    cases = {"system": "System and MCP", "chat": "Conversation with fixed replies",
+             "leaves-first": "Independent stages first", "chain-first": "Dependency chain first",
+             "online": "Two workers online", "offline": "Two workers planned offline",
+             "local": "Two local slots"}
+    results = replay(report)
+    reference = report["reference"]
+    if (report["version"] != "sundancer 1.5.0" or reference["version"] != "sundancer 1.4.0"
+            or set(results["summary"]) != set(cases) or results["verified_per_arm"] != 880
+            or [block["n"] for block in results["blocks"]] != [5] * 4):
+        raise ValueError("Expected four paired blocks of the 1.4.0 and 1.5.0 comparison")
+    rows = ["| Workload | Median ms | P95 ms | Median cost | Throughput | ROI with 95% interval |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    for key, label in cases.items():
+        before = reference["samples"][key]
+        old = summarize(key, before, results["prices"], scale=report["matrix_scale"],
+                        tasks=report["matrix_tasks"], slots=report["matrix_slots"])
+        new = results["summary"][key]
+        lo, hi = roi_interval(report["samples"][key], before, results["prices"])
+        rows.append(f"| {label} | {old['median']['wall_ms']:.1f} → {new['median']['wall_ms']:.1f} | "
+                    f"{old['p95_ms']:.1f} → {new['p95_ms']:.1f} | {old['cost']:.4f} → {new['cost']:.4f} | "
+                    f"{new['speedup']:.2f}× | {new['roi']:.1f} ({lo:.1f}–{hi:.1f}) |")
+    rows.extend(["", "| All measured trials | 1.4.0 | 1.5.0 |", "| --- | ---: | ---: |"])
+    totals = results["totals"]
+    for field, name, fmt in (("trials", "Trials", "d"), ("verified", "Verified outputs", "d"),
+                             ("attempts", "Attempts", "d"), ("model_calls", "Simulated calls", "d"),
+                             ("total_tokens", "Reported fixture tokens", ",d"), ("wall_ms", "Timed seconds", ".2f"),
+                             ("worker_ms", "Worker seconds", ".3f"), ("cost", "Modeled cost", ".3f"),
+                             ("verified_per_s", "Outputs per second", ".2f"),
+                             ("verified_per_unit", "Outputs per cost unit", ".2f")):
+        values = [totals[arm][field] for arm in ("reference", "candidate")]
+        if field.endswith("_ms"):
+            values = [value / 1000 for value in values]
+        rows.append(f"| {name} | {values[0]:{fmt}} | {values[1]:{fmt}} |")
+    return "\n".join(rows)
+
+
+def check_measurements(problems):
+    path = ROOT / "docs/measurements/1.5.0-macos-arm64.json"
+    try:
+        table = measurement_table(json.loads(path.read_text(encoding="utf-8")))
+        if table not in (ROOT / "docs/benchmark-results.md").read_text(encoding="utf-8"):
+            problems.append("The 1.5 table in docs/benchmark-results.md differs from the recorded trials")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        problems.append(f"{path.relative_to(ROOT)}: cannot replay the release trials ({error})")
+
+
 def main():
     problems = []
     pages = {path: parse(path, problems) for path in sorted(guides())}
@@ -97,10 +151,20 @@ def main():
     for origin, (_, links) in pages.items():
         for line, raw in links:
             url = urlsplit(raw)
-            if url.scheme in {"http", "https", "mailto"}:
+            base = origin.parent
+            if url.netloc == "github.com" and (
+                url.path == TREE or url.path.startswith((DOC_PREFIX, TREE + "/"))
+            ):
+                # Check the matching tag's target and anchor in this checkout.
+                relative = url.path.removeprefix(DOC_PREFIX).removeprefix(TREE).lstrip("/")
+                base = ROOT
+                if (base / relative).is_dir():
+                    relative = str(Path(relative) / "README.md")
+                url = url._replace(scheme="", netloc="", path=relative)
+            elif url.scheme in {"http", "https", "mailto"}:
                 continue
             count += 1
-            target = (origin.parent / unquote(url.path)).resolve() if url.path else origin
+            target = (base / unquote(url.path)).resolve() if url.path else origin
             location = f"{origin.relative_to(ROOT)}:{line}"
             if url.netloc or url.scheme or url.path.startswith("/") or not target.is_relative_to(ROOT):
                 problems.append(f"{location}: use a repository-relative link for {raw}")
@@ -109,10 +173,11 @@ def main():
             elif url.fragment and target in pages and unquote(url.fragment) not in pages[target][0]:
                 problems.append(f"{location}: missing heading {raw}")
     check_examples(problems)
+    check_measurements(problems)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"Checked {count} local links in {len(pages)} Markdown files and matched the first-run examples.")
+    print(f"Checked {count} links in {len(pages)} Markdown files, JSON samples, first-run examples and the 1.5 measurement table.")
     return 0
 
 

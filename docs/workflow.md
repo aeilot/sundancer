@@ -1,86 +1,70 @@
-# Workflow 与分阶段执行
+# Matrix workflows and recovery
 
-Workflow 是可以复用的工作步骤。用户通过同一个对话保存、查找、修改和运行它，不需要学习配置语法、编写 YAML 或编辑任务图。一次性的 [Mission](mission.md) 无需先创建 Workflow。
+A workflow saves a reproducible matrix definition on the controller. It keeps the original mission, parameters, target order, grants, repeats, attempt limits, execution mode, required output names and optional retest rule. Saving a workflow grants no new authority. Use a [pipeline](pipelines.md) for dependency-ordered tasks and a [direct task](mcp.md) for one authorized invocation.
 
-## 从一次实验到多次复跑
+## Resume or run again
 
-当前版本使用同一个 Mission 下的不同运行 ID。下面三条命令分别选中运行、保存模板和预览两次重复的复跑。
+| Need | Operation | Consequence |
+| --- | --- | --- |
+| Inspect an existing run | `/watch ID` and `/status` | Reads progress without changing identity. |
+| Continue after controller loss | `/resume ID` | Keeps accepted work, selections and consumed attempts. A live controller keeps its lease. |
+| Retrieve an output blocked by a local error | Resolve the conflict, then `sundancer matrix resume ID` | Reconciles the original attempt when marked `collect_existing`. |
+| Repeat the procedure | `/run NAME` | Creates a new run under the same mission after review. Checks the current budget. |
+| Change the approved source | Obtain a new grant and use `/run NAME --grant NEW` | Every original target must have the requested grant for that mission. |
+
+Select a previous run called `trial`, save a template and preview a run with two repetitions.
 
 ```text
 /watch trial
 /save quick
+/workflows
 /run quick x2
 ```
 
-`/workflows` 列出已保存的版本。`/run quick batch=4,8 x2 --attempts=2 --grant gpu-v2` 只改本次参数、重试上限和授权引用。新授权要在原来的每个目标设备上存在，并且仍属于原 Mission。用户按 Y 确认前不会启动脚本。旧模板和历史结果保持原样。
+Use a saved parameter's name to override its values. For example, `/run quick batch=4,8 x2 --attempts=2 --grant gpu-v2` changes one run. Check the expanded sample count and targets before confirming. Older revisions and outputs remain available.
 
-CLI 提供 `workflow save`、`list`、`show` 和 `run`。`workflow run --keep` 会把覆盖项保存为新版本。模板按版本存入本机数据库。当前模板包含矩阵参数、设备、授权 ID、重复数、每个样本的尝试上限、分摊或逐设备执行方式和必需文件名。它不会延长授权期限，也不能恢复已耗尽的调用或执行预算。示例见 [Runtime](../crates/runtime/README.md)。
+The CLI provides `workflow save`, `list`, `show` and `run`. A CLI run starts work directly within existing grants. Choose a new ID and result directory. `--keep` saves the overrides as a new revision. Concurrency, routes and offline admission are run options. Request `--offline` again when needed. See [workflow commands](../crates/runtime/README.md#workflows-and-model-decisions).
 
-## 从实测结果选优复测
+## Count the work
 
-v1 支持一次筛选和一次复测。`/run compare mib=1..10 x5 @local @arch --each --expect benchmark.json --top 2 --retest 3` 先取得 100 份结果。控制器核验首轮的收据、文件、组内环境、输入和单位，在首个目标上按平均吞吐量降序选取两组参数。并列时保持原始矩阵顺序。两端分别对每组重复 3 次，另得 12 个样本。单目标也能复测。多目标分摊模式没有可比的基准，因此不接受选优规则。
+`/run ffn batch=1..10 x5 @local @arch --each` creates 50 samples on each machine. Without `--each` the workers share 50 samples. The CLI equivalent of `--each` is `--each-target`. The full matrix is limited to 100,000 samples. The offline queue limit is 1,024 samples including retests.
 
-复测名额在预览时计入预算。入选参数与第二轮任务在同一事务内保存，重启后使用原选择。若首轮不完整或组间不可比，复测会被阻止，报告列出原因。`/save` 保存选优规则，新的 Run 会重新评选。离线排队和并发是运行选项，复跑时用 `--offline` 显式开启。各阶段单独统计，复测数据不会并入原均值。
+A task has a stable combination and repetition number. A confirmed eligible failure can create another attempt up to the limit. Replaying a transport request with the same identity does not create another sample. A run with 99 first-pass successes and one successful retry of the remaining sample has 101 attempts and 100 valid samples. Runtime handles deterministic expansion, retry, monitoring and reporting without calling a model.
 
-每个入选参数在各设备上有独立的首轮硬件、后端、单位和输入标识。复测时逐项核对。任一条件发生变化，原始文件仍供排查，该样本被标为受阻，不参与均值或对比。
+## Selection and retest
 
-## 更复杂的流程设计
+For an approved throughput script called `compare`, preview the following run.
 
-下列自由对话、多阶段任务图和决策点描述后续方向。
+```text
+/run compare mib=1..10 x5 @local @arch --each --expect benchmark.json --top 2 --retest 3
+```
 
-> 用户：把刚才的实验保存为「双机基准」。
->
-> Sundancer：已保存到「推理性能研究」。在 Mac 和 Arch 分别运行基准脚本，校验两份 CSV，再生成对比报告。默认每组重复 3 次。
->
-> 用户：再跑一次，每组改成 5 次，这次只要数据。
->
-> Sundancer：每组从 3 次改为 5 次，跳过报告。两台设备各运行脚本并返回 CSV。沿用当前脚本时无需调用模型做分析。确认运行吗？
+1. The controller plans 100 first-pass measurements and 12 possible retest samples. Check that both workers can accept the full budget.
+2. After all initial receipts and files verify, rank parameter combinations by descending mean throughput on the first target. Ties keep the original matrix order. A single target also works. A shared multi-device sweep lacks a comparable baseline.
+3. Persist the two winners and second-stage tasks in one transaction. If evidence is incomplete or incompatible the report records why selection stopped.
+4. Repeat each winner three times per device. Check each selected input against the first-pass hardware, backend, units and input identity for that worker. Keep incompatible files for inspection and exclude them from comparisons. Report retest groups separately.
 
-正式确认时同时展示本次设备、操作权限、预期产物与预算。只为本次覆盖参数，明确要求「以后都这样」才更新保存的默认值。对已有流程，用户也可以直接选择「按原参数运行」，省去自然语言解析。
+A resume preserves the original choice. A workflow replay runs the selection rule again. Only one selection and retest pass is supported. The [end-to-end example](experiments.md) covers submission and interpretation.
 
-### 保存与复用
+## Collection recovery
 
-- 保存目标、可调参数及默认值、步骤依赖、输入和脚本引用、环境要求、决策点与验收条件。保留决定下一阶段的规则，避免将上一次实验选出的最佳参数写死。
-- 复跑时创建独立 Mission，记录所用流程版本和实际参数。重新检查输入可用性、设备能力、授权和预算。旧的批准、会话、凭据、进程和已完成标记不会随模板复制。
-- 有现成脚本和足够参数时，Runtime 直接生成任务图并校验，跳过重新规划。缺失输入时明确指出缺口，不静默替换数据或重新生成脚本。
-- 沿用 Mission 的确认策略，默认随计划一次确认。授权范围内的后续阶段无需逐步批准。超出范围时只确认变化。复跑时重新匹配用户主动保存的 [Workspace 授权](permissions.md)，不能仅凭流程名称自动放行。
+On the original controller, inspect the problem and attempt before making a new submission.
 
-### 谁负责下一步
+```sh
+sundancer matrix status "$RUN"
+sundancer matrix report "$RUN"
+```
 
-| 阶段 | 执行方 | 触发条件 |
-| --- | --- | --- |
-| 制订计划或编写脚本 | Agent | 已保存步骤无法覆盖新目标 |
-| 展开参数、分派并监控进程 | Runtime | 输入就绪且计划已获授权 |
-| 重试、校验、汇总 | Runtime | 有明确规则可执行 |
-| 判断研究方向或解释异常 | Agent | 需要结合结果作出规则之外的判断 |
-| 完成 | Runtime | 满足本次验收条件 |
+If `problems[].recovery` is `collect_existing`, the worker reported a successful process, but local collection failed. Preserve an unrelated destination file by moving it aside, or fix the local space or permission issue. Keep the original inputs, worker output and receipt intact. Then run the following commands, waiting for collection to finish before verifying the report.
 
-例如首轮比较 20 组配置。若规则是「按吞吐量取前两组再各跑 5 次」，Runtime 可独立完成两轮。若要求「解释异常曲线并提出下一轮假设」，才在首轮数据收齐后调用 Agent。Agent 只接收必要的摘要和产物引用。新阶段仍由 Runtime 校验并执行。
+```sh
+sundancer matrix resume "$RUN"
+sundancer matrix status "$RUN"
+sundancer matrix report "$RUN" --write
+```
 
-## 实验矩阵
+Check `resuming_collections`, the original attempt ID, unchanged attempt count and the verified files. The same transfer can complete with no remaining execution uses if the grant still permits the read. An altered manifest, uncertain outcome, missing authorization or revoked membership needs separate review. Do not infer that a script failed from a missing local copy. See [troubleshooting](troubleshooting.md).
 
-`/run ffn batch=1..10 x5 @local @arch --each` 生成每端 50 个样本，总计 100 个。省略 `--each` 时两台设备分摊 50 个样本。CLI 对应选项为 `--each-target`。一份矩阵最多 100,000 个样本，展开前限制参数总量。相同任务有稳定 ID，重试使用新的 Attempt ID。`/pause` 只暂停新分派，`/resume` 优先使用现有控制器。
+## Reuse input versions
 
-用 `sundancer matrix run` 发起矩阵，用 `sundancer workflow` 保存和复跑。v1 支持一次按吞吐量选优的复测，离线队列最多容纳 1024 个样本，包含复测。任意任务图和自定义决策点仍属后续设计。见 [Runtime 说明](../crates/runtime/README.md#matrices-and-queues)。
-
-用户说「测 5 种批大小、4 种上下文长度，每种组合重复 5 次，最多同时跑 4 个」。Agent 只需提供参数范围、脚本和验收规则。Runtime 计算出 100 次实验，在确认计划时展示总量与并发上限。复用已保存的矩阵无需重新规划。
-
-Runtime 给每个组合及重复序号分配稳定标识，按设备资源和数据位置分派。并发上限适用于整个矩阵，实际并发还受各设备可用资源限制。Worker 按[本机优先级队列](scheduler.md)决定启动顺序，通过 Ignition 运行已获准启动的作业。
-
-重发同一次执行请求沿用原执行标识。确认失败并获准重试后，才为该实验创建新的 Attempt。状态未知时先核对记录，恢复时跳过已完成项。汇总按组合与重复序号计数，失败的尝试保留诊断记录，不重复计入样本。
-
-## 验收场景
-
-1. 不编辑任何文件，用户能在对话中保存、查找和复跑流程。临时参数不影响下一次复跑，上次结果仍可查看。
-2. 直接选择已有纯脚本流程，输入齐全时，从计划展开到 20 小时监控、校验和收集均无模型调用。自然语言理解和另行请求的分析单独计量。
-3. 首轮核验完成后按规则选优。复测结果独立分组，两轮都不调用 Agent。需要解释结果时再显式请求分析。
-4. 原设备不可用或脚本缺失时，显示受阻步骤。替代方案涉及新增权限时等待授权。
-5. 模拟 100 次实验中 99 次成功、1 次明确失败并重试成功。最终有 101 条执行尝试和 100 份有效样本。规则明确时，调度、重试和汇总均不调用模型。
-
-## 复用输入版本
-
-当前由 Worker 在授权时指定不可变脚本或 [Snapshot](vfs.md)。复跑引用已有授权。更换快照需先批准新授权，并在预览中核对摘要。下面的自然语言版本选择仍属后续设计。
-
-Workflow 保存做法，[Snapshot](vfs.md) 记录输入版本。用户说「用上次的输入再跑一遍」时，新的 Mission 引用上次的快照并重新检查可用性。用户说「用最新脚本再跑」时，记录新脚本版本，保留上次的快照。仅更改参数无需复制文件。
-
-未指定输入版本时的默认选择、保存位置和导出格式尚未确定。
+A worker grant pins reviewed script bytes or a [snapshot](vfs.md). Replaying a workflow resolves its grant references and checks them again. To change input content, review a new snapshot and grant. Changing only a permitted argument does not require another file transfer. Neither a template name nor a mission grants access to an upstream file.

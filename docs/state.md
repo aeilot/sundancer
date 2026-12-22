@@ -1,45 +1,47 @@
-# 状态持久化、复制与故障恢复
+# Persistence, replication and recovery
 
-每台设备用 SQLite 存储本机状态。默认矩阵在启动设备上调度。只有显式创建 `mission create` 投票组，才通过该 Mission 的 Raft 提交分派。投票、接单和远程推理的资格分别检查。
+Each device owns its SQLite databases. A matrix normally runs under a controller on the machine that started it. A mission created with an explicit voter group uses Raft for dispatch. Voting, executing a script, reading a result and using a model each require separate authority.
 
-**单任务恢复**　[直接任务](mcp.zh-CN.md#恢复与撤销)的接单记录、进程状态和输出保留在执行端。控制端无需常驻。关闭 MCP 会话后，用同一身份向原设备查询 `task_status` 或运行 `/tasks @arch MISSION ID`。未收到接单回执时，可用原任务 ID、授权和参数重发。任一端已为该 Mission 建立复制组时，直接提交会被拒绝，须按共识流程分派。
+## Ownership of a decision
 
-**交接边界**　Leader 迁移后，控制器仍在发起实验的设备上读取参数、恢复未完成的任务和核验结果。用户可关闭 TUI 后重新打开。控制器被终止时可用 `matrix resume RUN` 恢复，仍在运行的前台控制器会继续原工作。暂不支持把矩阵控制器和本机结果目录自动迁到新 Leader。
+| Change | Durable authority | During a partition |
+| --- | --- | --- |
+| Voter configuration and assignment of an attempt in a replicated mission | Mission log and applied state on the voters | A new assignment requires a majority. A direct submit cannot bypass the group. |
+| Program, share, model grant and consumption | Local worker ledger | The worker still checks its local policy. A committed assignment alone cannot start a process. |
+| Admission, process identity, progress, exit and output references | Local worker and supervisor | Accepted work can progress locally. Authorized controllers reconcile events later. |
+| Controller inputs, run state, collection and reports | Originating controller | The controller must return to complete collection or issue retries. |
+| Large logs, datasets, model files and managed objects | The device holding the bytes | A reference in a replicated record does not replicate the file. |
 
-`/start`、`/send` 和 `/design` 创建的运行会预先分派任务。普通矩阵可显式加 `--offline`。执行端确认接收后，即使控制器停止，已接收的队列仍由当地 Worker 继续执行。Worker 进程停止期间不会启动下一项，重开后会核对现存作业和未启动任务。设备休眠时该设备的计算暂停。恢复、重试、选优和收集边界见[调度说明](scheduler.md#预先分派和离线执行)。
+Business state and its corresponding events are committed in the same transaction. Applying a committed command also advances the applied position. The event cursor serves incremental readers. The Raft log, votes and applied state survive independently. A runtime state snapshot and a [file snapshot](vfs.md) have different contents and retention requirements.
 
-M1 的作业表和后续 Runtime 关系见[数据模型](data-model.md)。跨节点请求、事件游标和恢复约定见[协议规范](protocol.md)。
+## Restoring work
 
-## 哪些变化需要等待多数派
+* **Direct tasks.** The worker retains admission, supervision and outputs after an MCP client or controller disconnects. Reopen the task on the original worker with `task_status` or `/tasks @arch MISSION ID`. If admission was ambiguous, reconcile using the original identity, grant, ID and arguments. A different ID can start a second job. See [MCP](mcp.md).
+* **Matrix runs.** Reopen the TUI or issue `sundancer matrix resume RUN`. A live controller retains its lease. If it stopped, the replacement uses the persisted attempts and reconciles with each worker. A known successful attempt with a recoverable local collection error can supply its original outputs again. Leave unknown outcomes for review. See [collection recovery](workflow.md).
+* **Preloaded work.** For an offline run, wait for worker acknowledgement before leaving. A worker can run its accepted queue while the controller is stopped. Stopping the worker prevents further launches until it restarts and reconciles its records. A sleeping machine makes no local compute progress.
+* **Leadership changes.** Leadership determines who can coordinate a replicated decision. It does not migrate the controller, inputs, local result directory or worker grants. Resume on the originating controller.
 
-| 记录 | 写入与同步规则 |
-| --- | --- |
-| 显式投票组的成员和 Attempt 分派 | 各 Mission 独立复制，分派先提交再执行。普通 `task.submit` 不能绕过已有共识组 |
-| 脚本、文件、模型授权和次数 | 由各执行设备本地检查和记账。投票通过仍需有效授权 |
-| 进程启动、进度、退出结果、产物引用 | Worker 先落本地，异步同步给有权读取的节点。若结果触发新分派，分派本身仍须提交 |
-| 大型日志、数据集、模型、文件内容 | 本机或 Strata 保存，按需读取。共识日志只引用必要标识 |
+Status reads and progress synchronization require no model calls. Cursors are tracked per run and attempt. Duplicate events are ignored and a gap requires an authorized current state. Check the matching attempt and supervisor record before opening a new attempt. An external program can perform irreversible side effects even when its final acknowledgement is lost.
 
-本地状态变更与对应业务事件在同一 SQLite 事务中写入。应用已提交命令时一并保存应用位置，避免恢复时重复生效。业务事件日志用于增量同步，不能代替 Raft 的持久化日志、任期和投票记录。Runtime 的状态快照与 Strata 的文件快照用途不同。
+## Quorum
 
-## 首版 Raft 边界
+[Mission consensus](../crates/runtime/README.md#mission-consensus) uses OpenRaft 0.10 with one SQLite database per mission. The creating device and explicit `--member` entries form the fixed voter set. Dispatches are committed individually. This release has no dynamic reconfiguration or read-only voter replicas.
 
-沿用[标准 Raft](https://raft.github.io/raft.pdf) 的多数派选举、提交和成员变更安全规则。当前逐次提交执行分派，成员集合在建组时确定。动态成员变更与批量提交留待后续。票数按已提交的成员配置计算，不能按当前在线设备数重算。M4 采用 [openraft](https://github.com/databendlabs/openraft) 0.10，投票组由建组设备和显式的 `--member` 成员组成，日志、投票和状态机存于每个 Mission 一个 SQLite 文件，见 [Runtime 说明](../crates/runtime/README.md#mission-consensus)。
+| Configuration | Votes to commit | Consequence |
+| --- | ---: | --- |
+| Mac and Arch | 2 | A leader handoff before disconnect does not let the remaining node commit alone. |
+| Mac, Arch and a third voter | 2 | A connected pair can elect a leader and continue. Authorize the third machine to receive the control data. |
+| Extra worker outside the group | 0 contributed | It provides execution capacity without changing the majority. |
 
-- 两个投票节点需要两票。即使提前将 Leader 交给 Arch，Mac 离线后 Arch 也无法单独提交新决定。
-- 三个投票节点需要两票。剩余两个投票节点能通信并完成选举时，可以继续提交。第三台机器必须获得相应控制数据的访问授权。未加入投票组的 Worker 不计票。v1 尚不提供只读副本。
-- 新 Leader 不继承额外权限。Worker 只执行来自已提交计划、指定给本机且本地策略允许的工作。任期数字、心跳超时和异步副本都不能独立证明分派有效。
+Eligibility follows the committed configuration, independent of how many peers are currently reachable. A worker checks the committed assignment, local target and local policy. A term number or missing heartbeat is insufficient evidence.
 
-同一 Mission 内，发往同一投票节点的日志复制、选举和 Leader 交接可以复用已认证的连接。心跳和快照各用独立连接。握手可以跨越单次请求的时限，发送前会重新检查本地成员名单。等待连接时已超时的请求会被丢弃。已经写入 Leader 日志的分派仍可能在恢复多数派后提交，重试时应沿用原 Attempt ID。
+Within a mission, replication, elections and leadership transfer can reuse an authenticated connection to the same voter. Heartbeats and snapshot transfers have separate connections. A handshake can outlive one request's deadline. The sender rechecks membership and drops expired requests before sending. An assignment already present in the leader log can commit when quorum returns. Reconcile the original attempt ID.
 
-## 双机实验
+## Partition checks
 
-Mac 与 Arch 为同一 Mission 的两个投票节点时，发往 Arch 的分派必须先取得两票。使用 `--offline` 并等 Arch 持久化队列、确认接收后，Mac 可以离线。Arch 在授权有效期内继续已接收的本机工作。收集、核验和选优需要恢复原控制器。重试和复测涉及新分派，还要等投票组恢复多数派。离线期间的撤销可能延迟生效，见 [Fleet 与授权](network.md#fleet-与授权)。
+1. In a two-voter mission, commit an offline queue, wait for acknowledgement, transfer leadership and disconnect one voter. Accepted jobs can continue. Additional dispatch, retries and retests wait for quorum. On return, resume the original controller to verify the files.
+2. Partition three voters into groups of one and two. Check that only the majority progresses and replay does not duplicate an accepted job.
+3. Interrupt an acknowledgement after process start. Restart the worker and reconcile events. Check the single job identity or an explicit unresolved outcome.
+4. Check that a paired device outside the mission cannot retrieve restricted events, state or results. Account for delayed revocation while a peer is unreachable.
 
-控制端按运行和 Attempt 持久化进度游标，重复事件去重，历史缺失时用授权范围内的状态快照补齐。对照原 Attempt 和 Ignition 作业记录核对结果。缺少确认不代表启动失败，未核清前不得重复分派。Raft 提交不保证任意外部命令只执行一次。
-
-## 验收场景
-
-1. 双投票节点先交接 Leader 再断网，已下发实验继续，新分派无法提交。
-2. 三投票节点发生一对二分区，多数派可选举并提交，少数派无法提交新分派。恢复后旧请求不重复启动实验。
-3. 脚本已启动但确认丢失，Worker 重启并重放事件后仍只对应一个作业。状态不明时保留待核对标记。
-4. 未参与 Mission 的 Fleet 成员拿不到事件、控制快照或产物。状态恢复和进度同步期间模型调用数为零。
+See the [data model](data-model.md), [protocol](protocol.md), [network behavior](network.md) and [acceptance procedure](acceptance.md).
