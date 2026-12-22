@@ -334,7 +334,25 @@ pub struct Ledger {
     root: PathBuf,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Normal,
+    WorkerStartup,
+    Inbox,
+    Shutdown,
+}
+
 impl Ledger {
+    /// Check a managed worker under its current schema. Only its replacement
+    /// may migrate the database, after taking the listener lease.
+    pub fn stop_for_restart(
+        home: &Path,
+        store: &sundancer_ignition::Store,
+        stop: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        Self::connect(home, Access::Shutdown)?.restart_idle_worker(store, stop)
+    }
+
     /// Hold the writer lock while an idle worker shuts down so a new
     /// admission or delegated model call cannot slip past the activity check.
     /// The callback must not write this ledger or wait for a new worker.
@@ -369,6 +387,22 @@ impl Ledger {
     }
 
     pub fn open(home: &Path) -> Result<Self> {
+        Self::connect(home, Access::Normal)
+    }
+
+    /// Called by serve while holding the listener lease, before advertising readiness.
+    pub(super) fn prepare_worker(home: &Path) -> Result<()> {
+        Self::connect(home, Access::WorkerStartup)?;
+        Ok(())
+    }
+
+    pub(crate) fn inbox(home: &Path) -> Result<Connection> {
+        let ledger = Self::connect(home, Access::Inbox)?;
+        ledger.db.pragma_update(None, "query_only", "ON")?;
+        Ok(ledger.db)
+    }
+
+    fn connect(home: &Path, access: Access) -> Result<Self> {
         let root = home.join("runtime");
         private_dir(&root)?;
         // macOS temporary homes often start at /var, an alias of /private/var.
@@ -377,7 +411,7 @@ impl Ledger {
         private_dir(&root.join("scripts"))?;
         private_dir(&root.join("attempts"))?;
         let path = root.join("runtime.db");
-        if !path.try_exists()? {
+        if access != Access::Shutdown && !path.try_exists()? {
             OpenOptions::new()
                 .write(true)
                 .create(true)
@@ -389,11 +423,23 @@ impl Ledger {
         ensure!(fs::symlink_metadata(&path)?.is_file(), "invalid runtime.db");
         let mut db = Connection::open_with_flags(
             &path,
-            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // These queries have identical columns in 1.3, 1.4 and 1.5. An
+        // inbox refresh or a refused restart cannot upgrade a live worker.
+        if access == Access::Shutdown {
+            ensure!(
+                matches!(version, 10 | 11),
+                "cannot check activity for runtime database version {version}. Stop the worker manually after work finishes"
+            );
+            return Ok(Self { db, root });
+        }
+        if access == Access::Inbox && version == 10 {
+            return Ok(Self { db, root });
+        }
         if version != 11 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
@@ -402,6 +448,13 @@ impl Ledger {
                 (0..=11).contains(&version),
                 "unsupported runtime database version {version}"
             );
+            let _lease = if (1..11).contains(&version) && access != Access::WorkerStartup {
+                Some(Device::listener_lease(home).context(
+                    "an older worker is using this ledger. Wait for its tasks, then run sundancer restart",
+                )?)
+            } else {
+                None
+            };
             if version < 1 {
                 tx.execute_batch(include_str!("ledger.sql"))?;
             }
@@ -1111,6 +1164,60 @@ mod tests {
         })?;
         assert!(stopped);
         other.db.execute_batch("BEGIN IMMEDIATE; ROLLBACK")?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_replacement_worker_can_upgrade_a_live_v10_ledger() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("worker"))?;
+        let home = dev.home();
+        let store = sundancer_ignition::Store::open(home)?;
+        let shutdown =
+            |message: &'static str| Ledger::stop_for_restart(home, &store, || panic!("{message}"));
+        assert!(shutdown("stopped without evidence").is_err());
+        let path = home.join("runtime/runtime.db");
+        assert!(!path.exists());
+        let old = Connection::open(&path)?;
+        for sql in [
+            include_str!("ledger.sql"),
+            include_str!("ledger_v2.sql"),
+            include_str!("ledger_v3.sql"),
+            include_str!("ledger_v4.sql"),
+            include_str!("ledger_v5.sql"),
+            include_str!("ledger_v6.sql"),
+            include_str!("ledger_v7.sql"),
+            include_str!("ledger_v8.sql"),
+            include_str!("ledger_v9.sql"),
+            include_str!("ledger_v10.sql"),
+        ] {
+            old.execute_batch(sql)?;
+        }
+        let version = || old.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        let lease = Device::listener_lease(home)?;
+        assert!(Ledger::open(home).is_err());
+        assert!(crate::review::pending(&dev)?.is_empty());
+        let inbox = Ledger::inbox(home)?;
+        assert!(inbox.execute("DELETE FROM review_inbox", []).is_err());
+        old.execute_batch(
+            "INSERT INTO agent_grants VALUES ('a','p',1,'m','claude',1,9999999999999,NULL,'analysis');
+             INSERT INTO agent_calls VALUES ('r','a','d',1,9999999999999,NULL);",
+        )?;
+        assert!(shutdown("interrupted a live call").is_err());
+        assert_eq!(version()?, 10);
+        old.execute_batch("UPDATE agent_calls SET outcome='{}'")?;
+        Ledger::stop_for_restart(home, &store, || {
+            drop(lease);
+            Ok(())
+        })?;
+        assert_eq!(version()?, 10);
+        let _next = Device::listener_lease(home)?;
+        Ledger::prepare_worker(home)?;
+        assert_eq!(version()?, 11);
+        assert!(Ledger::open(home).is_ok());
+        old.pragma_update(None, "user_version", 12)?;
+        assert!(shutdown("stopped a newer worker").is_err());
+        assert_eq!(version()?, 12);
         Ok(())
     }
 

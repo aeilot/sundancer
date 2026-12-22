@@ -163,7 +163,7 @@ impl Feed {
                 state,
             });
         }
-        for (mission, id, state) in Runs::open(dev.home())?.finished()? {
+        for (mission, id, state) in Runs::for_display(dev.home())?.finished()? {
             cards.push(Alert {
                 kind: Kind::Run,
                 mission,

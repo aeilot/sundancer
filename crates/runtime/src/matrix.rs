@@ -331,6 +331,19 @@ struct Row {
 
 impl Runs {
     pub fn open(home: &Path) -> Result<Self> {
+        Self::connect(home, false)
+    }
+
+    /// Passive terminal refreshes only need the columns already present in
+    /// v6. Leave an earlier terminal's run history readable until an upgrade
+    /// actually needs collection state.
+    pub fn for_display(home: &Path) -> Result<Self> {
+        let runs = Self::connect(home, true)?;
+        runs.db.pragma_update(None, "query_only", "ON")?;
+        Ok(runs)
+    }
+
+    fn connect(home: &Path, display: bool) -> Result<Self> {
         let dir = home.join("runtime");
         fs::create_dir_all(&dir)?;
         let path = dir.canonicalize()?.join("runs.db");
@@ -350,7 +363,8 @@ impl Runs {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         // Serialize concurrent first opens, including upgrades from v1/v2.
-        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 7 {
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version != 7 && !(display && version == 6) {
             let tx = rusqlite::Transaction::new_unchecked(
                 &db,
                 rusqlite::TransactionBehavior::Immediate,
@@ -1690,6 +1704,34 @@ pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displaying_v6_history_defers_migration_and_cannot_write() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("runtime");
+        fs::create_dir_all(&root)?;
+        let db = Connection::open(root.join("runs.db"))?;
+        for ddl in [
+            include_str!("runs.sql"),
+            include_str!("runs_v2.sql"),
+            include_str!("runs_v3.sql"),
+            include_str!("runs_v4.sql"),
+            include_str!("runs_v5.sql"),
+            include_str!("runs_v6.sql"),
+        ] {
+            db.execute_batch(ddl)?;
+        }
+        let version = || db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        let view = Runs::for_display(dir.path())?;
+        assert_eq!(view.focus()?, (None, "auto".into()));
+        assert!(view.finished()?.is_empty());
+        assert!(view.select_agent("codex").is_err());
+        assert_eq!(version()?, 6);
+        Runs::open(dir.path())?.select_agent("claude")?;
+        assert_eq!(version()?, 7);
+        assert_eq!(view.focus()?, (None, "claude".into()));
+        Ok(())
+    }
 
     #[test]
     fn v4_runs_keep_old_settings_and_gain_private_history() -> Result<()> {

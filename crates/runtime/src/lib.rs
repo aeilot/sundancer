@@ -609,8 +609,13 @@ pub async fn serve(
     ready: impl FnOnce(&Device, &Listener) -> Result<()>,
 ) -> Result<()> {
     let home = dev.home().to_owned();
-    // Settle jobs whose supervisor vanished while no node was serving.
-    spawn_blocking(move || Store::open(&home)?.reconcile()).await??;
+    // Upgrade while holding the listener lease. No old worker can still be
+    // using this ledger. Reconcile lost supervisors before serving requests.
+    spawn_blocking(move || {
+        Ledger::prepare_worker(&home)?;
+        Store::open(&home)?.reconcile()
+    })
+    .await??;
     let groups = consensus::Groups::open(dev.clone()).await?;
     let (control, token) = control::bind(dev.home()).await?;
     let ctx = Arc::new(Context {

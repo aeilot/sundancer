@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
+import sqlite3
 import subprocess
 import tempfile
 
@@ -27,26 +29,39 @@ def exercise(root, legacy):
         native(env, "job", "cancel", job)
         until(lambda: run("job", "--json", "status", job)["state"] not in ("running", "starting"), "stop")
 
-    identity = native(env, "node", "id")
+    # A previous release must create the workspace before a new worker
+    # opens it. Starting the new worker first would test a downgrade.
+    original = legacy or NATIVE
+    identity = native(env, "node", "id", binary=original)
     assert status()["state"] == "stopped"
-    with serve(env):
+    with serve(env, binary=original):
         assert not status()["job"]
         refuse("foreground")
         assert status()["state"] == "running"
 
     try:
         # Deliberately use the correct-looking name for an unrelated job.
-        native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "60")
+        native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
+            version = native(env, "--version", binary=legacy).split()[1]
+            assert version in ("1.3.0", "1.4.0"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")
                 ui.exit_twice()
             previous = status()
-            assert previous["version"] == "1.3.0" and previous["job"], previous
+            assert previous["version"] == version and previous["job"], previous
+            check_busy_upgrade(root, env, legacy, identity, refuse)
+            assert status() == previous
         initial = run("node", "restart")
         assert initial["endpoint"] == identity and initial == status() and initial["nearby_pairing"]
         assert initial["version"] == initial["cli_version"]
+        if legacy:
+            assert initial["job"] != previous["job"]
+            assert run("task", "status", "--mission", "earlier", "held")["state"] == "succeeded"
+            result = run("task", "read-result", "--mission", "earlier", "held", "result.txt")
+            assert result["content"] == "ok\n"
+            print(f"Upgraded idle {version} to {initial['version']} after the original task finished.")
         with Terminal(env, command=[NATIVE]) as ui:
             ui.send("/restart\r")
             ui.expect("Restart local worker?")
@@ -79,13 +94,60 @@ def exercise(root, legacy):
         until(lambda: run("task", "list")["tasks"][0]["state"] == "succeeded", "busy task")
         updated = run("restart")
         assert updated["job"] != next_worker["job"]
-        assert run("task", "programs")["programs"][0]["remaining_runs"] == 1
-        assert run("task", "list")["tasks"][0]["state"] == "succeeded"
+        budgets = {(p["mission"], p["grant"]): p["remaining_runs"] for p in run("task", "programs")["programs"]}
+        assert budgets["demo", "check"] == 1
+        if legacy:
+            assert budgets["earlier", "before"] == 0
+        assert run("task", "list", "--mission", "demo")["tasks"][0]["state"] == "succeeded"
         print("Restart preserved identity, grant and result. Stale approval, foreground, busy and unrelated jobs protected.")
     finally:
         for job in run("job", "--json", "list"):
             if job["state"] in ("starting", "running"):
                 stop(job["id"])
+
+
+def check_busy_upgrade(root, env, legacy, identity, refuse):
+    """A refused restart must leave a busy worker able to read its ledger."""
+    def old(*args):
+        return json.loads(native(env, *args, binary=legacy))
+
+    def version(name):
+        path = (Path(env["SUNDANCER_HOME"]) / "runtime" / name).resolve()
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            return db.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            db.close()
+
+    started, release = root / "started", root / "release"
+    script = root / "held.sh"
+    script.write_text(f"set -eu\ntouch {shlex.quote(str(started))}\n"
+                      f"while [ ! -f {shlex.quote(str(release))} ]; do sleep 1; done\n"
+                      'echo ok > "$SUNDANCER_OUTPUT_DIR/result.txt"\n')
+    old("grant", "add", "--mission", "earlier", "--id", "before", "--peer", identity,
+        "--script", str(script), "--interpreter", "/bin/sh", "--output", "result.txt",
+        "--max-runs", "1", "--timeout", "45")
+    attempt = old("task", "start", "--mission", "earlier", "--grant", "before", "--id", "held")
+    try:
+        until(started.exists, "legacy job to start")
+        assert (version("runtime.db"), version("runs.db")) == (10, 6)
+        with Terminal(env, command=[NATIVE]) as ui:
+            ui.send("/restart\r")
+            ui.expect("Restart local worker?")
+            ui.close_sheet()
+            ui.exit_twice()
+        assert (version("runtime.db"), version("runs.db")) == (10, 6), "passive refresh migrated a live home"
+        blocked = subprocess.run([NATIVE, "grant", "list"], env=env, text=True, capture_output=True, timeout=20)
+        assert blocked.returncode and "sundancer restart" in blocked.stderr, blocked
+        refuse("active tasks")
+        assert version("runtime.db") == 10, "refused restart migrated the active worker's ledger"
+        live = old("task", "status", "--mission", "earlier", "held")
+        assert live["state"] == "running"
+        assert live["attempt_id"] == attempt["attempt_id"]
+    finally:
+        release.touch()
+    until(lambda: old("task", "status", "--mission", "earlier", "held")["state"] == "succeeded",
+          "legacy job to finish")
 
 
 if __name__ == "__main__":

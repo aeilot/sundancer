@@ -348,7 +348,7 @@ fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
 
 impl Live {
     fn new(dev: Device) -> Result<Self> {
-        let (current, preference) = Runs::open(dev.home())?.focus()?;
+        let (current, preference) = Runs::for_display(dev.home())?.focus()?;
         let thread = sundancer_runtime::conversation::Conversation::focus(dev.home())?;
         let current = if thread.is_some() { None } else { current };
         let agent = models::preference(dev.home(), &preference);
@@ -404,7 +404,7 @@ impl Live {
     }
 
     fn refresh(&mut self) -> Result<()> {
-        let runs = Runs::open(self.dev.home())?;
+        let runs = Runs::for_display(self.dev.home())?;
         let fleet = Fleet::read(&self.dev)?;
         if self.fleet.members != fleet.members {
             self.chat = None;

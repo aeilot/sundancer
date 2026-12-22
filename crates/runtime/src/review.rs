@@ -325,8 +325,8 @@ pub struct Pending {
 }
 
 pub fn pending(dev: &Device) -> Result<Vec<Pending>> {
-    let ledger = Ledger::open(dev.home())?;
-    let mut stmt = ledger.db.prepare(
+    let inbox = Ledger::inbox(dev.home())?;
+    let mut stmt = inbox.prepare(
         "SELECT id,peer,member_rev,json_extract(offer,'$.mission'),expires_ms FROM review_inbox
         WHERE state='pending' AND expires_ms>?1 ORDER BY rowid",
     )?;

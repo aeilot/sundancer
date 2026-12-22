@@ -117,17 +117,19 @@ def compatibility():
         guest.expect("Paired with")
         for service in ("mac", "arch"):
             assert len(json.loads(cli(service, "fleet", "members"))["members"]) == 2
-            assert json.loads(cli(service, "grant", "list")) == []
+            program = "sundancer-old" if service == "mac" else "sundancer"
+            grants = docker(*COMPOSE, "exec", "-T", service, program, "grant", "list")
+            assert json.loads(grants.stdout) == []
         owner.exit_twice()
         guest.exit_twice()
-        print("Old local worker detected. Old peer marked invitation-only. Reviewed 1.3 → 1.4 invitation succeeded.")
+        print("Old local worker detected. Old peer marked invitation-only. Reviewed 1.3 → current invitation succeeded.")
 
     def reversed_roles(service):
         program = "sundancer-old" if service == "mac" else "sundancer"
         return terminal(service, program, home="/tmp/reverse")
 
     pair_in_terminals("arch", "mac", terminal=reversed_roles)
-    print("Reviewed 1.4 → 1.3 invitation also succeeded.")
+    print("Reviewed current → 1.3 invitation also succeeded.")
 
 
 def test():

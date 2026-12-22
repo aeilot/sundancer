@@ -141,7 +141,7 @@ pub(crate) struct Serving {
 
 fn stop(dev: &Device, id: &str) -> Result<()> {
     let store = Store::open(dev.home())?;
-    Ledger::open(dev.home())?.restart_idle_worker(&store, || {
+    Ledger::stop_for_restart(dev.home(), &store, || {
         ensure!(
             store.cancel(id)?.active(),
             ui_text!("the worker already exited")
