@@ -1,10 +1,12 @@
 """Exercise read-only recovery against disposable workers. No model, LAN peer or GPU needed."""
+import argparse
 import json
 import os
 from pathlib import Path
 import shlex
 import signal
 import sqlite3
+import subprocess
 import tempfile
 
 from pipeline import NATIVE, Terminal, native, serve, serving_process, until
@@ -213,9 +215,77 @@ def approvals(root):
         print("Approval after terminal exit returned to review without launching. Tracking stopped independently.")
 
 
+def unknown(root, binary=NATIVE):
+    """Model a supervisor that disappeared before recording a final outcome."""
+    env = environment(root, "observer")
+    worker = environment(root, "unconfirmed")
+    home = Path(worker["SUNDANCER_HOME"])
+    observer = native(env, "node", "id")
+
+    def owner(*args):
+        return native(worker, *args, binary=binary)
+
+    peer = owner("node", "id")
+    with serve(worker, binary) as address:
+        invitation = owner("fleet", "invite", "--for", observer)
+        native(env, "fleet", "join", "--via", address, "--no-mdns", data=invitation + "\n")
+    script = root / "unconfirmed.sh"
+    script.write_text("exit 1\n")
+    owner("grant", "add", "--peer", observer, "--mission", "daily", "--id", "once",
+          "--max-runs", "1", "--script", script, "--interpreter", "/bin/sh", "--output", "done.txt")
+    with sqlite3.connect(home / "state.db") as jobs:
+        jobs.execute("""INSERT INTO jobs(id,fingerprint,state,supervisor_pid,created_ms,updated_ms)
+                        VALUES ('missing','fixture','starting',0,1,1)""")
+        jobs.execute("UPDATE jobs SET state='unknown',revision=2 WHERE id='missing'")
+    database = home / "runtime/runtime.db"
+    with sqlite3.connect(database) as db:
+        db.execute("""INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,phase)
+                      VALUES (?,'daily','direct-partial-1','partial','once','[]','missing',1,'launched')""",
+                   (observer,))
+    partial = home / "runtime/attempts/missing/out/done.txt"
+    partial.parent.mkdir(mode=0o700, parents=True)
+    partial.write_text("not the final answer\n")
+    with serve(env), serve(worker, binary) as address:
+        task = ["task", "--device", peer, "--via", address, "--no-mdns"]
+        remote = ["remote", "--to", peer, "--via", address, "--no-mdns"]
+        key = ["--mission", "daily", "--attempt", "direct-partial-1"]
+        receipt = json.loads(native(env, *task, "status", "--mission", "daily", "partial"))
+        reply = json.loads(native(env, *remote, "status", *key))
+        listing = json.loads(native(env, *task, "list"))["tasks"]
+        assert receipt["state"] == reply["state"] == listing[0]["state"] == "unknown"
+        assert receipt["terminal"] and len(listing) == 1
+        with sqlite3.connect(database) as db:
+            collected, = db.execute("SELECT collected FROM attempts WHERE job='missing'").fetchone()
+            entries, = db.execute("SELECT COUNT(*) FROM artifacts WHERE job='missing'").fetchone()
+        assert not receipt["artifacts"] and not reply.get("artifacts") and listing[0]["artifact_count"] == 0
+        if binary == NATIVE:
+            assert collected == entries == 0
+        else:
+            # Confirm this fixture exercises 1.4's actual stale index.
+            assert collected == entries == 1
+        target = str(root / "saved")
+        for args in [task + ["fetch", "--mission", "daily", "partial"],
+                     remote + ["fetch", *key]]:
+            refusal = subprocess.run([NATIVE, *args, "--into", target], env=env,
+                                     capture_output=True, text=True, timeout=20)
+            assert refusal.returncode and "outcome unknown" in refusal.stderr, refusal
+            assert not (Path(target) / "done.txt").exists()
+        grants = json.loads(native(env, *task, "programs"))["programs"]
+        assert len(grants) == 1 and grants[0]["remaining_runs"] == 0
+    assert partial.read_text() == "not the final answer\n"
+    print("An unknown outcome kept the original use spent and withheld the unconfirmed file.")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-bin", type=Path, help="Exercise an unconfirmed result against a 1.4 worker")
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sundancer-recovery-") as directory:
-        exercise(Path(directory))
-        approvals(Path(directory))
+        if options.legacy_bin:
+            unknown(Path(directory), options.legacy_bin.resolve(strict=True))
+        else:
+            exercise(Path(directory))
+            approvals(Path(directory))
+            unknown(Path(directory))

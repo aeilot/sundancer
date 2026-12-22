@@ -88,7 +88,7 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
         tasks.push(json!({
             "mission":row.get::<_,String>(0)?, "task":row.get::<_,String>(1)?,
             "grant":row.get::<_,String>(2)?, "created_ms":row.get::<_,i64>(3)?,
-            "artifact_count":row.get::<_,u32>(6)?,
+            "artifact_count":if crate::recorded_outcome(&state) { row.get::<_,u32>(6)? } else { 0 },
             "state":state, "terminal":terminal(&state)
         }));
     }
@@ -143,7 +143,16 @@ impl<'a> Harness<'a> {
             .worker
             .call("task.list", json!({"mission":mission,"offset":offset}))
             .await?;
-        ensure!(page["tasks"].is_array(), "invalid task list");
+        let tasks = page
+            .get_mut("tasks")
+            .and_then(Value::as_array_mut)
+            .context("invalid task list")?;
+        for task in tasks {
+            // A previous worker can count files for an unconfirmed exit.
+            if task["state"] == "unknown" {
+                task["artifact_count"] = json!(0);
+            }
+        }
         page["device"] = json!(self.device);
         Ok(page)
     }
@@ -226,7 +235,7 @@ impl<'a> Harness<'a> {
             "unexpected task identity"
         );
         let state = status["state"].as_str().context("missing task state")?;
-        let artifacts = if status.get("artifacts").is_some() {
+        let artifacts = if crate::recorded_outcome(state) && status.get("artifacts").is_some() {
             client::artifacts(&status)?
         } else {
             Vec::new()

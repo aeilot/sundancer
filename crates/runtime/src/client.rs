@@ -170,7 +170,7 @@ fn local_result(dev: &Device, mission: &str, artifact: &Artifact) -> Result<fs::
         crate::Refusal("DENIED")
     );
     ledger.authorize(dev, &record.peer, mission, &record.grant_id)?;
-    Ok(Ledger::open_artifact(&source)?)
+    Ledger::open_result(dev.home(), &record.job, &source)
 }
 use tokio::{io::AsyncReadExt, time::timeout};
 
@@ -186,10 +186,25 @@ impl std::error::Error for Interrupted {}
 
 const CHUNK_IDLE: Duration = Duration::from_secs(30);
 
+// Preserve an older worker's status for review, without advertising
+// intermediate files as retrievable results.
+fn task_reply(mut reply: Value) -> Value {
+    if let Some(fields) = reply.as_object_mut()
+        && !fields
+            .get("state")
+            .and_then(Value::as_str)
+            .is_some_and(crate::recorded_outcome)
+    {
+        fields.remove("artifacts");
+    }
+    reply
+}
+
 pub async fn submit(session: &Session, req: &Submit) -> Result<Value> {
     session
         .call("task.submit", serde_json::to_value(req)?)
         .await
+        .map(task_reply)
 }
 
 pub async fn status(session: &Session, mission: &str, attempt: &str) -> Result<Value> {
@@ -199,6 +214,7 @@ pub async fn status(session: &Session, mission: &str, attempt: &str) -> Result<V
             json!({"mission_id":mission,"attempt_id":attempt}),
         )
         .await
+        .map(task_reply)
 }
 
 pub async fn cancel(session: &Session, mission: &str, attempt: &str) -> Result<Value> {
@@ -208,9 +224,14 @@ pub async fn cancel(session: &Session, mission: &str, attempt: &str) -> Result<V
             json!({"mission_id":mission,"attempt_id":attempt}),
         )
         .await
+        .map(task_reply)
 }
 
 pub fn artifacts(status: &Value) -> Result<Vec<Artifact>> {
+    ensure!(
+        status["state"] != "unknown",
+        "task outcome unknown, check the original worker before fetching results"
+    );
     let list = status
         .get("artifacts")
         .context("results are listed once the attempt has ended")?;

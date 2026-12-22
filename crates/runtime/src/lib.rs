@@ -162,6 +162,12 @@ pub fn terminal(state: &str) -> bool {
     !matches!(state, "accepted" | "queued" | "starting" | "running")
 }
 
+// Losing a supervisor ends status polling, but its child may still be
+// writing. Only a recorded outcome can make the output directory final.
+fn recorded_outcome(state: &str) -> bool {
+    matches!(state, "succeeded" | "failed" | "cancelled" | "timed_out")
+}
+
 fn view(
     record: &ledger::Attempt,
     grant: &ledger::Grant,
@@ -505,7 +511,9 @@ impl Context {
             store.inspect(&record.job).ok()
         };
         let artifacts = match &job {
-            Some(job) if !job.active() => Some(ledger.collect_outputs(&record, Some(&job.id))?),
+            Some(job) if recorded_outcome(&job.state) => {
+                Some(ledger.collect_outputs(&record, Some(&job.id))?)
+            }
             _ => None,
         };
         Ok(view(&record, &grant, None, job, artifacts))
@@ -586,7 +594,8 @@ impl Context {
             bail!(Refusal("NOT_FOUND"));
         }
         ledger.authorize(&self.dev, peer, &record.mission, &record.grant_id)?;
-        let mut file = Ledger::open_artifact(&path).map_err(|_| Refusal("INTEGRITY"))?;
+        let mut file = Ledger::open_result(self.dev.home(), &record.job, &path)
+            .map_err(|_| Refusal("INTEGRITY"))?;
         if file.metadata()?.len() != artifact.size {
             bail!(Refusal("INTEGRITY"));
         }

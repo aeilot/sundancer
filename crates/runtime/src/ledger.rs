@@ -1102,6 +1102,17 @@ impl Ledger {
         Ok((artifact, record, path))
     }
 
+    /// Older workers could index partial files after losing the supervisor.
+    /// Recheck the original job even if a caller retained a valid artifact ID.
+    pub(crate) fn open_result(home: &Path, job: &str, path: &Path) -> Result<File> {
+        let status = sundancer_ignition::Store::open(home)?.status(job)?;
+        ensure!(
+            crate::recorded_outcome(&status.state),
+            "task outcome unknown"
+        );
+        Ok(Self::open_artifact(path)?)
+    }
+
     pub fn open_artifact(path: &Path) -> io::Result<File> {
         let file = open_nofollow(path)?;
         if file.metadata()?.nlink() != 1 {
@@ -1138,6 +1149,34 @@ mod tests {
         }
         assert!(valid_name("squares-odd.csv"));
         assert!(!valid_id("a.b") && !valid_id("") && valid_id("a3_B-9"));
+    }
+
+    #[test]
+    fn an_old_artifact_reference_cannot_publish_an_unconfirmed_file() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = root.path().join("worker");
+        sundancer_ignition::Store::open(&home)?;
+        let jobs = Connection::open(home.join("state.db"))?;
+        let path = home.join("result");
+        fs::write(&path, b"output")?;
+        for state in ["unknown", "failed", "cancelled", "timed_out", "succeeded"] {
+            jobs.execute(
+                "INSERT INTO jobs(id,fingerprint,state,supervisor_pid,created_ms,updated_ms)
+                 VALUES (?1,'fixture','starting',0,1,1)",
+                [state],
+            )?;
+            jobs.execute(
+                "UPDATE jobs SET state='running',revision=2 WHERE id=?1",
+                [state],
+            )?;
+            jobs.execute("UPDATE jobs SET state=?1,revision=3 WHERE id=?1", [state])?;
+            assert_eq!(
+                Ledger::open_result(&home, state, &path).is_ok(),
+                state != "unknown"
+            );
+        }
+        assert!(Ledger::open_result(&home, "missing", &path).is_err());
+        Ok(())
     }
 
     #[test]

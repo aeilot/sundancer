@@ -108,11 +108,12 @@ jobs:
           "$SUNDANCER_BIN" --version
           python3 -B examples/agent.py "$SUNDANCER_BIN"
           python3 -B dev/v1/terminal.py
-      - name: Check busy upgrades and pinned CI against the previous release
+      - name: Check busy upgrades, incomplete results and pinned CI against the previous release
         run: |
           python3 -B kit/install.py legacy/*.tar.gz --prefix "$RUNNER_TEMP/old-worker"
           export SUNDANCER_NATIVE_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
           python3 -B dev/v1/restart.py --legacy-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
+          python3 -B dev/v1/recovery.py --legacy-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
           python3 -B dev/v1/daily.py --peer-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
       - name: Check discovery and both pairing decisions on an isolated LAN
         if: runner.os == 'Linux'
