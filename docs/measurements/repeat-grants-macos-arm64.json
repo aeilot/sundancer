@@ -1,0 +1,554 @@
+{
+  "schema": "sundancer-bench-v1",
+  "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+  "binary_sha256": "e6ccbbefcecb24407b78ea63c6b30b45652a08ec77315fe10a77a6c3ad88b0cc",
+  "version": "sundancer 1.5.0",
+  "matrix_scale": 1,
+  "matrix_tasks": 8,
+  "matrix_slots": 1,
+  "roi_attempt_ms": null,
+  "prices": {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+  "max_cost": null,
+  "max_ms": null,
+  "max_cost_ratio": null,
+  "min_speedup": null,
+  "warmup": {
+    "local-grants": {"wall_ms": 218.8207081053406, "preview_ms": 14.404083136469126, "run_ms": 204.41662496887147, "worker_ms": 60, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+    "remote-grants": {"wall_ms": 251.1364589445293, "preview_ms": 21.942292107269168, "run_ms": 229.19416683726013, "worker_ms": 60, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+  },
+  "samples": {
+    "remote-grants": [
+      {"wall_ms": 255.2419169805944, "preview_ms": 23.829582845792174, "run_ms": 231.41233413480222, "worker_ms": 62, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 663.4343748446554, "preview_ms": 34.45645794272423, "run_ms": 628.9779169019312, "worker_ms": 124, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 405.12600005604327, "preview_ms": 35.06195894442499, "run_ms": 370.0640411116183, "worker_ms": 82, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 303.7244158331305, "preview_ms": 22.695957915857434, "run_ms": 281.02845791727304, "worker_ms": 57, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 287.4112499412149, "preview_ms": 23.56145903468132, "run_ms": 263.8497909065336, "worker_ms": 66, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 267.4910419154912, "preview_ms": 21.272916812449694, "run_ms": 246.21812510304153, "worker_ms": 66, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 253.05329193361104, "preview_ms": 21.831749938428402, "run_ms": 231.22154199518263, "worker_ms": 56, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 249.2041669320315, "preview_ms": 21.638166857883334, "run_ms": 227.56600007414818, "worker_ms": 54, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 255.64645789563656, "preview_ms": 24.072041967883706, "run_ms": 231.57441592775285, "worker_ms": 56, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 254.27012494765222, "preview_ms": 22.715209051966667, "run_ms": 231.55491589568555, "worker_ms": 51, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.830415930599, "preview_ms": 22.00745791196823, "run_ms": 244.82295801863074, "worker_ms": 58, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 274.10820918157697, "preview_ms": 22.378292167559266, "run_ms": 251.7299170140177, "worker_ms": 62, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 259.0070420410484, "preview_ms": 21.6217499691993, "run_ms": 237.3852920718491, "worker_ms": 61, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 281.3040839973837, "preview_ms": 24.21099995262921, "run_ms": 257.0930840447545, "worker_ms": 71, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 264.6780419163406, "preview_ms": 21.936124889180064, "run_ms": 242.74191702716053, "worker_ms": 58, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 247.3149998113513, "preview_ms": 23.303832858800888, "run_ms": 224.0111669525504, "worker_ms": 56, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 268.10004212893546, "preview_ms": 23.9266250282526, "run_ms": 244.17341710068285, "worker_ms": 66, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 379.0429581422359, "preview_ms": 21.78387506864965, "run_ms": 357.2590830735862, "worker_ms": 78, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.98379195295274, "preview_ms": 23.683416889980435, "run_ms": 243.3003750629723, "worker_ms": 55, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 287.58070804178715, "preview_ms": 22.808416048064828, "run_ms": 264.7722919937223, "worker_ms": 58, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 254.75737499073148, "preview_ms": 22.12120802141726, "run_ms": 232.63616696931422, "worker_ms": 58, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 264.6926250308752, "preview_ms": 23.98804109543562, "run_ms": 240.7045839354396, "worker_ms": 55, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.8896249961108, "preview_ms": 23.491125088185072, "run_ms": 243.39849990792572, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 269.33300006203353, "preview_ms": 22.471999982371926, "run_ms": 246.8610000796616, "worker_ms": 60, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 273.16229208372533, "preview_ms": 22.46624999679625, "run_ms": 250.69604208692908, "worker_ms": 64, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 238.29937516711652, "preview_ms": 21.70925005339086, "run_ms": 216.59012511372566, "worker_ms": 53, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 276.45954117178917, "preview_ms": 21.72029111534357, "run_ms": 254.7392500564456, "worker_ms": 56, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 252.41700001060963, "preview_ms": 22.495207842439413, "run_ms": 229.9217921681702, "worker_ms": 55, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 427.5737500283867, "preview_ms": 21.47841709665954, "run_ms": 406.09533293172717, "worker_ms": 145, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 271.92774997092783, "preview_ms": 24.028707994148135, "run_ms": 247.8990419767797, "worker_ms": 60, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 263.0130001343787, "preview_ms": 22.58879109285772, "run_ms": 240.42420904152095, "worker_ms": 60, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 262.0844580233097, "preview_ms": 24.08666699193418, "run_ms": 237.99779103137553, "worker_ms": 55, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 268.3303339872509, "preview_ms": 21.960084093734622, "run_ms": 246.3702498935163, "worker_ms": 65, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 274.9896668829024, "preview_ms": 22.426833864301443, "run_ms": 252.56283301860094, "worker_ms": 67, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 252.1994998678565, "preview_ms": 22.464999929070473, "run_ms": 229.73449993878603, "worker_ms": 53, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 262.43983302265406, "preview_ms": 23.517916910350323, "run_ms": 238.92191611230373, "worker_ms": 72, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 272.3535830155015, "preview_ms": 23.187082959339023, "run_ms": 249.16650005616248, "worker_ms": 66, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 258.6930419784039, "preview_ms": 21.617166930809617, "run_ms": 237.0758750475943, "worker_ms": 58, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 260.27791714295745, "preview_ms": 24.00874998420477, "run_ms": 236.26916715875268, "worker_ms": 59, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 255.20687480457127, "preview_ms": 21.72841690480709, "run_ms": 233.47845789976418, "worker_ms": 54, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 1264.3636248540133, "preview_ms": 23.466958897188306, "run_ms": 1240.896665956825, "worker_ms": 447, "finalize_ms": 22, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 271.80420816875994, "preview_ms": 23.10958318412304, "run_ms": 248.6946249846369, "worker_ms": 62, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.6314581874758, "preview_ms": 21.83633320964873, "run_ms": 244.79512497782707, "worker_ms": 63, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 282.5322081334889, "preview_ms": 24.749291129410267, "run_ms": 257.7829170040786, "worker_ms": 57, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 261.7246250156313, "preview_ms": 21.982959005981684, "run_ms": 239.74166600964963, "worker_ms": 56, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.3895410951227, "preview_ms": 21.285416092723608, "run_ms": 245.1041250023991, "worker_ms": 59, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 248.8009580411017, "preview_ms": 21.037083119153976, "run_ms": 227.76387492194772, "worker_ms": 60, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 264.1994170844555, "preview_ms": 21.455666981637478, "run_ms": 242.743750102818, "worker_ms": 59, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 256.8649158347398, "preview_ms": 22.868207888677716, "run_ms": 233.9967079460621, "worker_ms": 55, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 274.9774579424411, "preview_ms": 22.188083035871387, "run_ms": 252.78937490656972, "worker_ms": 56, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 262.8550829831511, "preview_ms": 21.585207898169756, "run_ms": 241.26987508498132, "worker_ms": 54, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 259.5402500592172, "preview_ms": 21.84420800767839, "run_ms": 237.69604205153883, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 259.99066699296236, "preview_ms": 21.73879207111895, "run_ms": 238.2518749218434, "worker_ms": 62, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 275.45841690152884, "preview_ms": 21.929832873865962, "run_ms": 253.52858402766287, "worker_ms": 62, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 253.2707080245018, "preview_ms": 21.421875106170774, "run_ms": 231.84883291833103, "worker_ms": 62, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 255.84429106675088, "preview_ms": 22.10766589269042, "run_ms": 233.73662517406046, "worker_ms": 53, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 258.60054208897054, "preview_ms": 21.584125002846122, "run_ms": 237.01641708612442, "worker_ms": 58, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 266.8188330717385, "preview_ms": 21.676915930584073, "run_ms": 245.1419171411544, "worker_ms": 58, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 264.2883330117911, "preview_ms": 21.557250060141087, "run_ms": 242.73108295165002, "worker_ms": 57, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 256.3176250550896, "preview_ms": 22.559500066563487, "run_ms": 233.7581249885261, "worker_ms": 61, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+    ],
+    "local-grants": [
+      {"wall_ms": 224.66675005853176, "preview_ms": 14.096833067014813, "run_ms": 210.56991699151695, "worker_ms": 65, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 1300.8952920790762, "preview_ms": 44.502042001113296, "run_ms": 1256.3932500779629, "worker_ms": 224, "finalize_ms": 39, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 238.34099993109703, "preview_ms": 16.873291926458478, "run_ms": 221.46770800463855, "worker_ms": 62, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 259.74804093129933, "preview_ms": 27.929625008255243, "run_ms": 231.81841592304409, "worker_ms": 66, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 250.40374998934567, "preview_ms": 14.818791998550296, "run_ms": 235.58495799079537, "worker_ms": 78, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 204.0776670910418, "preview_ms": 14.297958929091692, "run_ms": 189.7797081619501, "worker_ms": 54, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 208.4549160208553, "preview_ms": 13.670708052814007, "run_ms": 194.7842079680413, "worker_ms": 51, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 217.32670813798904, "preview_ms": 15.254708006978035, "run_ms": 202.072000131011, "worker_ms": 60, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 319.6944580413401, "preview_ms": 14.68079094775021, "run_ms": 305.0136670935899, "worker_ms": 76, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 334.3388750217855, "preview_ms": 27.535709086805582, "run_ms": 306.8031659349799, "worker_ms": 92, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 226.26562509685755, "preview_ms": 15.325958142057061, "run_ms": 210.9396669548005, "worker_ms": 58, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 246.39200000092387, "preview_ms": 13.835082994773984, "run_ms": 232.5569170061499, "worker_ms": 78, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 224.26195908337831, "preview_ms": 14.096874976530671, "run_ms": 210.16508410684764, "worker_ms": 58, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 210.00362490303814, "preview_ms": 14.34583286754787, "run_ms": 195.65779203549027, "worker_ms": 56, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 221.04429104365408, "preview_ms": 14.014458050951362, "run_ms": 207.02983299270272, "worker_ms": 63, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 229.2242501862347, "preview_ms": 15.065250219777226, "run_ms": 214.1589999664575, "worker_ms": 62, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 216.4049579296261, "preview_ms": 13.930957997217774, "run_ms": 202.47399993240833, "worker_ms": 52, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 254.7179590910673, "preview_ms": 14.808084117248654, "run_ms": 239.90987497381866, "worker_ms": 65, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 232.81229194253683, "preview_ms": 13.77391698770225, "run_ms": 219.03837495483458, "worker_ms": 60, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 254.97466698288918, "preview_ms": 14.746959088370204, "run_ms": 240.22770789451897, "worker_ms": 66, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 207.19387498684227, "preview_ms": 13.877749908715487, "run_ms": 193.3161250781268, "worker_ms": 53, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 217.39099989645183, "preview_ms": 13.931707944720984, "run_ms": 203.45929195173085, "worker_ms": 59, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 237.91391612030566, "preview_ms": 15.5947080347687, "run_ms": 222.31920808553696, "worker_ms": 57, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 212.8703750204295, "preview_ms": 13.85995908640325, "run_ms": 199.01041593402624, "worker_ms": 55, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 221.63416701368988, "preview_ms": 16.630625119432807, "run_ms": 205.00354189425707, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 239.81800000183284, "preview_ms": 14.327917015179992, "run_ms": 225.49008298665285, "worker_ms": 63, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 234.06312498264015, "preview_ms": 19.492499995976686, "run_ms": 214.57062498666346, "worker_ms": 55, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 238.49991708993912, "preview_ms": 14.977958053350449, "run_ms": 223.52195903658867, "worker_ms": 65, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 233.36404096335173, "preview_ms": 15.617000171914697, "run_ms": 217.74704079143703, "worker_ms": 60, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 236.76895909011364, "preview_ms": 13.6569170281291, "run_ms": 223.11204206198454, "worker_ms": 62, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 227.52429102547467, "preview_ms": 14.313583029434085, "run_ms": 213.21070799604058, "worker_ms": 62, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 225.59791710227728, "preview_ms": 14.153167139738798, "run_ms": 211.44474996253848, "worker_ms": 68, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 239.76454208604991, "preview_ms": 15.57229203172028, "run_ms": 224.19225005432963, "worker_ms": 66, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 231.25399998389184, "preview_ms": 13.966124970465899, "run_ms": 217.28787501342595, "worker_ms": 59, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 235.14641588553786, "preview_ms": 14.647540869191289, "run_ms": 220.49887501634657, "worker_ms": 63, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 229.599375044927, "preview_ms": 15.177791938185692, "run_ms": 214.4215831067413, "worker_ms": 63, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 225.57212505489588, "preview_ms": 15.998292015865445, "run_ms": 209.57383303903043, "worker_ms": 68, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 213.28137489035726, "preview_ms": 14.80704196728766, "run_ms": 198.4743329230696, "worker_ms": 63, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 220.29224992729723, "preview_ms": 13.062416110187769, "run_ms": 207.22983381710947, "worker_ms": 58, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 235.9551249537617, "preview_ms": 14.590000035241246, "run_ms": 221.36512491852045, "worker_ms": 55, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 562.2592500876635, "preview_ms": 62.67754198051989, "run_ms": 499.58170810714364, "worker_ms": 170, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 287.71004104055464, "preview_ms": 18.213707953691483, "run_ms": 269.49633308686316, "worker_ms": 81, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 228.30512514337897, "preview_ms": 14.314708998426795, "run_ms": 213.99041614495218, "worker_ms": 64, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 265.5711250845343, "preview_ms": 15.501708025112748, "run_ms": 250.06941705942154, "worker_ms": 73, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 241.50670878589153, "preview_ms": 14.99733398668468, "run_ms": 226.50937479920685, "worker_ms": 68, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 223.86470809578896, "preview_ms": 13.572874944657087, "run_ms": 210.29183315113187, "worker_ms": 58, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 228.13558392226696, "preview_ms": 14.32720897719264, "run_ms": 213.80837494507432, "worker_ms": 64, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 243.67920798249543, "preview_ms": 13.830542098730803, "run_ms": 229.84866588376462, "worker_ms": 69, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 229.14170799776912, "preview_ms": 13.354249997064471, "run_ms": 215.78745800070465, "worker_ms": 64, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 221.56720818020403, "preview_ms": 14.186999993398786, "run_ms": 207.38020818680525, "worker_ms": 59, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 229.20749988406897, "preview_ms": 14.79574991390109, "run_ms": 214.41174997016788, "worker_ms": 68, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 218.78383285366, "preview_ms": 12.70662504248321, "run_ms": 206.07720781117678, "worker_ms": 58, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 230.53908394649625, "preview_ms": 13.711625011637807, "run_ms": 216.82745893485844, "worker_ms": 58, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 214.43095803260803, "preview_ms": 13.755040941759944, "run_ms": 200.6759170908481, "worker_ms": 58, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 219.58587504923344, "preview_ms": 13.796500163152814, "run_ms": 205.78937488608062, "worker_ms": 52, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 233.35670889355242, "preview_ms": 14.837624970823526, "run_ms": 218.5190839227289, "worker_ms": 61, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 224.62187497876585, "preview_ms": 13.87775014154613, "run_ms": 210.74412483721972, "worker_ms": 59, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 223.73449988663197, "preview_ms": 14.923624927178025, "run_ms": 208.81087495945394, "worker_ms": 59, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 222.30537491850555, "preview_ms": 14.687957940623164, "run_ms": 207.61741697788239, "worker_ms": 56, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      {"wall_ms": 221.19395900517702, "preview_ms": 13.893499970436096, "run_ms": 207.30045903474092, "worker_ms": 52, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+    ]
+  },
+  "summary": {
+    "local-grants": {
+      "n": 60,
+      "median": {"wall_ms": 229.17460394091904, "preview_ms": 14.467916451394558, "run_ms": 214.28537496831268, "worker_ms": 62.0, "finalize_ms": 9.0, "attempts": 16.0, "verified": 16.0, "grants": 16.0, "model_calls": 0.0},
+      "min_ms": 204.0776670910418,
+      "max_ms": 1300.8952920790762,
+      "p95_ms": 319.6944580413401,
+      "cost": 0.222,
+      "max_cost": 0.384,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 69.81576372277611,
+      "verified_per_unit": 72.07207207207207,
+      "speedup": 1.1614518618233638,
+      "cost_ratio": 1.0301624129930393,
+      "roi": 106.1812313166314,
+      "roi_interval_95": [104.78662505993073, 108.04601910053229]
+    },
+    "remote-grants": {
+      "n": 60,
+      "median": {"wall_ms": 264.6853334736079, "preview_ms": 22.402563015930355, "run_ms": 242.74283356498927, "worker_ms": 58.5, "finalize_ms": 9.0, "attempts": 16.0, "verified": 16.0, "grants": 16.0, "model_calls": 0.0},
+      "min_ms": 238.29937516711652,
+      "max_ms": 1264.3636248540133,
+      "p95_ms": 405.12600005604327,
+      "cost": 0.2185,
+      "max_cost": 0.607,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 60.449137056531995,
+      "verified_per_unit": 73.22654462242564,
+      "speedup": 1.1121107165233541,
+      "cost_ratio": 1.0115740740740742,
+      "roi": 104.85162552940055,
+      "roi_interval_95": [103.46008492520602, 105.92366484662521]
+    }
+  },
+  "blocks": [
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 218.8207081053406, "preview_ms": 14.404083136469126, "run_ms": 204.41662496887147, "worker_ms": 60, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 251.1364589445293, "preview_ms": 21.942292107269168, "run_ms": 229.19416683726013, "worker_ms": 60, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 208.10983306728303, "preview_ms": 16.505000181496143, "run_ms": 191.6048328857869, "worker_ms": 58, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 243.2952499948442, "preview_ms": 22.755958139896393, "run_ms": 220.5392918549478, "worker_ms": 60, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 234.31454203091562, "preview_ms": 14.236957998946309, "run_ms": 220.0775840319693, "worker_ms": 69, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 272.35804102383554, "preview_ms": 23.1280829757452, "run_ms": 249.22995804809034, "worker_ms": 62, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 205.7583329733461, "preview_ms": 14.437208184972405, "run_ms": 191.3211247883737, "worker_ms": 50, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 254.35133301652968, "preview_ms": 23.09837518259883, "run_ms": 231.25295783393085, "worker_ms": 55, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 202.52333395183086, "preview_ms": 14.01212508790195, "run_ms": 188.5112088639289, "worker_ms": 54, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 245.1810841448605, "preview_ms": 22.22850010730326, "run_ms": 222.95258403755724, "worker_ms": 50, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 224.39999994821846, "preview_ms": 14.360624831169844, "run_ms": 210.03937511704862, "worker_ms": 51, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 251.28537509590387, "preview_ms": 24.815042037516832, "run_ms": 226.47033305838704, "worker_ms": 55, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 221.95558296516538, "preview_ms": 16.71154098585248, "run_ms": 205.2440419793129, "worker_ms": 57, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 262.97141681425273, "preview_ms": 22.333332803100348, "run_ms": 240.6380840111524, "worker_ms": 59, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 219.2762498743832, "preview_ms": 13.751375023275614, "run_ms": 205.5248748511076, "worker_ms": 64, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 260.6772498693317, "preview_ms": 23.651374969631433, "run_ms": 237.02587489970028, "worker_ms": 53, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 217.8629580885172, "preview_ms": 14.205875108018517, "run_ms": 203.65708298049867, "worker_ms": 60, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 260.0762080401182, "preview_ms": 21.555500105023384, "run_ms": 238.52070793509483, "worker_ms": 65, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 242.83516593277454, "preview_ms": 14.87199985422194, "run_ms": 227.9631660785526, "worker_ms": 65, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 246.66029191575944, "preview_ms": 23.318749852478504, "run_ms": 223.34154206328094, "worker_ms": 57, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "local-grants": {"wall_ms": 222.9575829114765, "preview_ms": 16.55612513422966, "run_ms": 206.40145777724683, "worker_ms": 60, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 249.57141699269414, "preview_ms": 21.76016685552895, "run_ms": 227.8112501371652, "worker_ms": 60, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "local-grants": {"wall_ms": 214.44266708567739, "preview_ms": 14.297957997769117, "run_ms": 200.14470908790827, "worker_ms": 58, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        "remote-grants": {"wall_ms": 260.0293329451233, "preview_ms": 20.764583023265004, "run_ms": 239.2647499218583, "worker_ms": 53, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      }
+    }
+  ],
+  "reference": {
+    "schema": "sundancer-bench-v1",
+    "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+    "binary_sha256": "61e5a64006500c38800650affdd44f9f34679fd851da7a4147a322aaf599abd6",
+    "version": "sundancer 1.5.0",
+    "matrix_scale": 1,
+    "matrix_tasks": 8,
+    "matrix_slots": 1,
+    "roi_attempt_ms": null,
+    "prices": {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+    "max_cost": null,
+    "max_ms": null,
+    "max_cost_ratio": null,
+    "min_speedup": null,
+    "warmup": {
+      "local-grants": {"wall_ms": 244.0607501193881, "preview_ms": 15.396083937957883, "run_ms": 228.66466618143022, "worker_ms": 55, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+      "remote-grants": {"wall_ms": 295.57641595602036, "preview_ms": 21.727333078160882, "run_ms": 273.8490828778595, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+    },
+    "samples": {
+      "remote-grants": [
+        {"wall_ms": 282.4557910207659, "preview_ms": 23.998624878004193, "run_ms": 258.4571661427617, "worker_ms": 56, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 280.76466592028737, "preview_ms": 23.54320790618658, "run_ms": 257.2214580141008, "worker_ms": 59, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 272.69533392973244, "preview_ms": 21.99691697023809, "run_ms": 250.69841695949435, "worker_ms": 52, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 300.8190419059247, "preview_ms": 23.279957938939333, "run_ms": 277.53908396698534, "worker_ms": 59, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 275.81449993886054, "preview_ms": 22.561625111848116, "run_ms": 253.25287482701242, "worker_ms": 62, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 295.8335420116782, "preview_ms": 24.746707873418927, "run_ms": 271.0868341382593, "worker_ms": 61, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 277.0898749586195, "preview_ms": 23.777499794960022, "run_ms": 253.31237516365945, "worker_ms": 51, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.60070908255875, "preview_ms": 24.35366716235876, "run_ms": 267.2470419202, "worker_ms": 59, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 284.1596668586135, "preview_ms": 24.53995798714459, "run_ms": 259.6197088714689, "worker_ms": 51, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 285.56600003503263, "preview_ms": 23.503250209614635, "run_ms": 262.062749825418, "worker_ms": 56, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 306.4091249834746, "preview_ms": 23.696582997217774, "run_ms": 282.71254198625684, "worker_ms": 61, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 349.653874989599, "preview_ms": 23.976749973371625, "run_ms": 325.67712501622736, "worker_ms": 58, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 313.23579093441367, "preview_ms": 24.264915846288204, "run_ms": 288.97087508812547, "worker_ms": 57, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 303.7644170690328, "preview_ms": 24.71691695973277, "run_ms": 279.0475001093, "worker_ms": 51, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 272.3924999590963, "preview_ms": 22.707208059728146, "run_ms": 249.68529189936817, "worker_ms": 50, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 303.38004091754556, "preview_ms": 23.694749921560287, "run_ms": 279.68529099598527, "worker_ms": 51, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 286.07379109598696, "preview_ms": 23.23258318938315, "run_ms": 262.8412079066038, "worker_ms": 55, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 294.546082848683, "preview_ms": 25.585082825273275, "run_ms": 268.9610000234097, "worker_ms": 52, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 296.0526670794934, "preview_ms": 23.87754200026393, "run_ms": 272.1751250792295, "worker_ms": 52, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 275.00775014050305, "preview_ms": 24.630125146359205, "run_ms": 250.37762499414384, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 292.81454207375646, "preview_ms": 23.04587489925325, "run_ms": 269.7686671745032, "worker_ms": 52, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 304.62162499316037, "preview_ms": 24.78312491439283, "run_ms": 279.83850007876754, "worker_ms": 54, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 290.08837486617267, "preview_ms": 22.896124981343746, "run_ms": 267.1922498848289, "worker_ms": 50, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 314.0202919021249, "preview_ms": 25.294332997873425, "run_ms": 288.72595890425146, "worker_ms": 61, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 310.14770781621337, "preview_ms": 24.018624797463417, "run_ms": 286.12908301874995, "worker_ms": 56, "finalize_ms": 19, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 301.9527089782059, "preview_ms": 24.414083920419216, "run_ms": 277.5386250577867, "worker_ms": 59, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 300.5910830106586, "preview_ms": 25.43224999681115, "run_ms": 275.15883301384747, "worker_ms": 51, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 305.7285831309855, "preview_ms": 24.42579111084342, "run_ms": 281.3027920201421, "worker_ms": 58, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 310.8171250205487, "preview_ms": 24.60137498565018, "run_ms": 286.2157500348985, "worker_ms": 62, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 280.97862494178116, "preview_ms": 24.134417064487934, "run_ms": 256.84420787729323, "worker_ms": 52, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 346.7568748164922, "preview_ms": 27.485874947160482, "run_ms": 319.2709998693317, "worker_ms": 70, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 294.43020885810256, "preview_ms": 24.49187496677041, "run_ms": 269.93833389133215, "worker_ms": 49, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 288.1385409273207, "preview_ms": 22.34679087996483, "run_ms": 265.7917500473559, "worker_ms": 52, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.4016249123961, "preview_ms": 25.89774993248284, "run_ms": 265.50387497991323, "worker_ms": 55, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 309.64291701093316, "preview_ms": 22.53937511704862, "run_ms": 287.10354189388454, "worker_ms": 61, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.37812508270144, "preview_ms": 24.111957987770438, "run_ms": 267.266167094931, "worker_ms": 51, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 308.8553750421852, "preview_ms": 23.077042074874043, "run_ms": 285.77833296731114, "worker_ms": 59, "finalize_ms": 16, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 294.2885828670114, "preview_ms": 24.38304084353149, "run_ms": 269.90554202347994, "worker_ms": 65, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 289.1275000292808, "preview_ms": 22.883249912410975, "run_ms": 266.2442501168698, "worker_ms": 57, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 292.25975018925965, "preview_ms": 23.073417134582996, "run_ms": 269.18633305467665, "worker_ms": 57, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 290.39879189804196, "preview_ms": 23.66483281366527, "run_ms": 266.7339590843767, "worker_ms": 58, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 296.0102909710258, "preview_ms": 23.573082871735096, "run_ms": 272.43720809929073, "worker_ms": 53, "finalize_ms": 20, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 287.1098748873919, "preview_ms": 24.169750045984983, "run_ms": 262.94012484140694, "worker_ms": 48, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 295.17075000330806, "preview_ms": 24.19062494300306, "run_ms": 270.980125060305, "worker_ms": 55, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 279.04154104180634, "preview_ms": 22.875583032146096, "run_ms": 256.16595800966024, "worker_ms": 57, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 306.8031659349799, "preview_ms": 22.44895789772272, "run_ms": 284.3542080372572, "worker_ms": 57, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 288.3162919897586, "preview_ms": 24.16429203003645, "run_ms": 264.15199995972216, "worker_ms": 54, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 294.770082924515, "preview_ms": 25.90758283622563, "run_ms": 268.8625000882894, "worker_ms": 60, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 281.41204081475735, "preview_ms": 22.96362491324544, "run_ms": 258.4484159015119, "worker_ms": 53, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 422.13512514717877, "preview_ms": 24.020459037274122, "run_ms": 398.11466610990465, "worker_ms": 97, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 295.5101248808205, "preview_ms": 22.54008292220533, "run_ms": 272.9700419586152, "worker_ms": 58, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 297.0763749908656, "preview_ms": 23.467791033908725, "run_ms": 273.60858395695686, "worker_ms": 52, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.1302079446614, "preview_ms": 24.023500038310885, "run_ms": 267.1067079063505, "worker_ms": 57, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 289.9235419463366, "preview_ms": 23.935791803523898, "run_ms": 265.98775014281273, "worker_ms": 54, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 307.6263749971986, "preview_ms": 23.426083149388433, "run_ms": 284.20029184781015, "worker_ms": 59, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 407.66037511639297, "preview_ms": 81.47637499496341, "run_ms": 326.18400012142956, "worker_ms": 65, "finalize_ms": 20, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.97150003165007, "preview_ms": 23.573749931529164, "run_ms": 268.3977501001209, "worker_ms": 60, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 307.8568750061095, "preview_ms": 25.067999958992004, "run_ms": 282.7888750471175, "worker_ms": 56, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 290.689832996577, "preview_ms": 24.124708026647568, "run_ms": 266.56512496992946, "worker_ms": 60, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 282.2898749727756, "preview_ms": 23.49445899017155, "run_ms": 258.795415982604, "worker_ms": 54, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      ],
+      "local-grants": [
+        {"wall_ms": 401.95054188370705, "preview_ms": 15.915457857772708, "run_ms": 386.03508402593434, "worker_ms": 88, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 262.26066588424146, "preview_ms": 17.92658306658268, "run_ms": 244.33408281765878, "worker_ms": 52, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 268.5394159052521, "preview_ms": 16.088875010609627, "run_ms": 252.45054089464247, "worker_ms": 54, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 251.9541250076145, "preview_ms": 15.680250013247132, "run_ms": 236.27387499436736, "worker_ms": 51, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 270.5236249603331, "preview_ms": 16.500666039064527, "run_ms": 254.02295892126858, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 380.33125014044344, "preview_ms": 17.32033398002386, "run_ms": 363.0109161604196, "worker_ms": 133, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 305.0247919745743, "preview_ms": 25.626041926443577, "run_ms": 279.39875004813075, "worker_ms": 60, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 273.88849994167686, "preview_ms": 17.221624962985516, "run_ms": 256.66687497869134, "worker_ms": 54, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 263.34762503392994, "preview_ms": 16.87291683629155, "run_ms": 246.4747081976384, "worker_ms": 53, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 246.98387505486608, "preview_ms": 17.68508297391236, "run_ms": 229.29879208095372, "worker_ms": 54, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 273.6080000177026, "preview_ms": 16.77866606041789, "run_ms": 256.8293339572847, "worker_ms": 52, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 262.72912486456335, "preview_ms": 17.09208288230002, "run_ms": 245.63704198226333, "worker_ms": 54, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 256.4719580113888, "preview_ms": 17.044999869540334, "run_ms": 239.42695814184844, "worker_ms": 57, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 261.9673751760274, "preview_ms": 17.057625111192465, "run_ms": 244.90975006483495, "worker_ms": 52, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 255.97379193641245, "preview_ms": 15.860792016610503, "run_ms": 240.11299991980195, "worker_ms": 55, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 259.1871249023825, "preview_ms": 17.240749904885888, "run_ms": 241.9463749974966, "worker_ms": 57, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 270.2481660526246, "preview_ms": 16.397291095927358, "run_ms": 253.85087495669723, "worker_ms": 52, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 263.35291704162955, "preview_ms": 17.640332924202085, "run_ms": 245.71258411742747, "worker_ms": 53, "finalize_ms": 16, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 276.9376249052584, "preview_ms": 17.934750067070127, "run_ms": 259.0028748381883, "worker_ms": 57, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 264.81220801360905, "preview_ms": 16.357291024178267, "run_ms": 248.45491698943079, "worker_ms": 51, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 249.65133285149932, "preview_ms": 16.981582855805755, "run_ms": 232.66974999569356, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 263.11537506990135, "preview_ms": 16.350500052794814, "run_ms": 246.76487501710653, "worker_ms": 53, "finalize_ms": 19, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 425.74937478639185, "preview_ms": 20.36820794455707, "run_ms": 405.3811668418348, "worker_ms": 65, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 273.96470797248185, "preview_ms": 17.680250108242035, "run_ms": 256.2844578642398, "worker_ms": 62, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 265.4372500255704, "preview_ms": 16.84729102998972, "run_ms": 248.58995899558067, "worker_ms": 62, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 244.83333388343453, "preview_ms": 19.163583870977163, "run_ms": 225.66975001245737, "worker_ms": 57, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 262.66629179008305, "preview_ms": 16.827624989673495, "run_ms": 245.83866680040956, "worker_ms": 51, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 260.50995918922126, "preview_ms": 17.526125069707632, "run_ms": 242.98383411951363, "worker_ms": 54, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 259.7987500485033, "preview_ms": 16.655708197504282, "run_ms": 243.143041850999, "worker_ms": 55, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 438.63695906475186, "preview_ms": 123.30720899626613, "run_ms": 315.32975006848574, "worker_ms": 58, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 276.00520895794034, "preview_ms": 17.248458927497268, "run_ms": 258.7567500304431, "worker_ms": 51, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 265.9815000370145, "preview_ms": 17.70804193802178, "run_ms": 248.2734580989927, "worker_ms": 52, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 266.36904082261026, "preview_ms": 17.703999998047948, "run_ms": 248.6650408245623, "worker_ms": 56, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 264.49312502518296, "preview_ms": 17.19720894470811, "run_ms": 247.29591608047485, "worker_ms": 60, "finalize_ms": 21, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 268.4297498781234, "preview_ms": 18.25270801782608, "run_ms": 250.17704186029732, "worker_ms": 56, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 277.1520840469748, "preview_ms": 17.310749972239137, "run_ms": 259.84133407473564, "worker_ms": 56, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 261.3999580498785, "preview_ms": 17.540500033646822, "run_ms": 243.85945801623166, "worker_ms": 62, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 273.0380001012236, "preview_ms": 16.02487498894334, "run_ms": 257.01312511228025, "worker_ms": 54, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 253.92600009217858, "preview_ms": 16.77149999886751, "run_ms": 237.15450009331107, "worker_ms": 56, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 270.6484170630574, "preview_ms": 16.892917221412063, "run_ms": 253.75549984164536, "worker_ms": 57, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 264.65191692113876, "preview_ms": 16.60849992185831, "run_ms": 248.04341699928045, "worker_ms": 52, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 260.2537909988314, "preview_ms": 16.29570801742375, "run_ms": 243.95808298140764, "worker_ms": 51, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 266.54795790091157, "preview_ms": 16.41762489452958, "run_ms": 250.130333006382, "worker_ms": 57, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 256.16316590458155, "preview_ms": 15.58945793658495, "run_ms": 240.5737079679966, "worker_ms": 54, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 278.04083307273686, "preview_ms": 16.749583184719086, "run_ms": 261.2912498880178, "worker_ms": 56, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 257.8150420449674, "preview_ms": 17.635750118643045, "run_ms": 240.17929192632437, "worker_ms": 55, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 255.48470905050635, "preview_ms": 18.44016695395112, "run_ms": 237.04454209655523, "worker_ms": 57, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 264.8685828316957, "preview_ms": 16.68825000524521, "run_ms": 248.18033282645047, "worker_ms": 60, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 270.25175001472235, "preview_ms": 16.54008310288191, "run_ms": 253.71166691184044, "worker_ms": 54, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 264.63608304038644, "preview_ms": 18.592166947200894, "run_ms": 246.04391609318554, "worker_ms": 55, "finalize_ms": 16, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 261.565790977329, "preview_ms": 16.601666109636426, "run_ms": 244.9641248676926, "worker_ms": 56, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 266.7727079242468, "preview_ms": 16.697457991540432, "run_ms": 250.07524993270636, "worker_ms": 55, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 274.38237494789064, "preview_ms": 17.232917016372085, "run_ms": 257.14945793151855, "worker_ms": 55, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 300.56591611355543, "preview_ms": 15.383583027869463, "run_ms": 285.18233308568597, "worker_ms": 54, "finalize_ms": 22, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 275.8317089173943, "preview_ms": 18.339375033974648, "run_ms": 257.49233388341963, "worker_ms": 60, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 282.9117081128061, "preview_ms": 17.911167116835713, "run_ms": 265.00054099597037, "worker_ms": 60, "finalize_ms": 15, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 268.883999902755, "preview_ms": 16.896291868761182, "run_ms": 251.98770803399384, "worker_ms": 54, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 291.56762501224875, "preview_ms": 24.559541838243604, "run_ms": 267.00808317400515, "worker_ms": 66, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 441.5500001050532, "preview_ms": 24.42904212512076, "run_ms": 417.1209579799324, "worker_ms": 66, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+        {"wall_ms": 273.62479106523097, "preview_ms": 16.734832897782326, "run_ms": 256.88995816744864, "worker_ms": 56, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+      ]
+    },
+    "summary": {
+      "local-grants": {
+        "n": 60,
+        "median": {"wall_ms": 266.1752704298124, "preview_ms": 17.0513124903664, "run_ms": 248.6274999100715, "worker_ms": 55.5, "finalize_ms": 9.5, "attempts": 16.0, "verified": 16.0, "grants": 16.0, "model_calls": 0.0},
+        "min_ms": 244.83333388343453,
+        "max_ms": 441.5500001050532,
+        "p95_ms": 401.95054188370705,
+        "cost": 0.2155,
+        "max_cost": 0.293,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 60.11076826995854,
+        "verified_per_unit": 74.24593967517401
+      },
+      "remote-grants": {
+        "n": 60,
+        "median": {"wall_ms": 294.359395862557, "preview_ms": 23.98768742568791, "run_ms": 269.47750011458993, "worker_ms": 56.0, "finalize_ms": 12.0, "attempts": 16.0, "verified": 16.0, "grants": 16.0, "model_calls": 0.0},
+        "min_ms": 272.3924999590963,
+        "max_ms": 422.13512514717877,
+        "p95_ms": 346.7568748164922,
+        "cost": 0.216,
+        "max_cost": 0.257,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 54.35532286345213,
+        "verified_per_unit": 74.07407407407408
+      }
+    },
+    "totals": {"trials": 120, "verified": 1920, "attempts": 1920, "model_calls": 0, "total_tokens": 0, "worker_ms": 6868.0, "wall_ms": 34736.52795096859, "cost": 26.068, "verified_per_s": 55.27322715471518, "verified_per_unit": 73.65352155899953},
+    "blocks": [
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 244.0607501193881, "preview_ms": 15.396083937957883, "run_ms": 228.66466618143022, "worker_ms": 55, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 295.57641595602036, "preview_ms": 21.727333078160882, "run_ms": 273.8490828778595, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 305.4616251029074, "preview_ms": 28.23583409190178, "run_ms": 277.22579101100564, "worker_ms": 61, "finalize_ms": 9, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 288.582667009905, "preview_ms": 25.05695796571672, "run_ms": 263.52570904418826, "worker_ms": 55, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 242.22004204057157, "preview_ms": 16.557791968807578, "run_ms": 225.662250071764, "worker_ms": 58, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 281.664416892454, "preview_ms": 23.95604201592505, "run_ms": 257.708374876529, "worker_ms": 60, "finalize_ms": 6, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 270.53374983370304, "preview_ms": 17.813042039051652, "run_ms": 252.7207077946514, "worker_ms": 54, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 292.7877919282764, "preview_ms": 23.56724999845028, "run_ms": 269.22054192982614, "worker_ms": 53, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 262.103334069252, "preview_ms": 16.37587510049343, "run_ms": 245.72745896875858, "worker_ms": 60, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 290.6914169434458, "preview_ms": 24.73850012756884, "run_ms": 265.95291681587696, "worker_ms": 56, "finalize_ms": 10, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 256.640583043918, "preview_ms": 16.58966694958508, "run_ms": 240.05091609433293, "worker_ms": 53, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 278.59112503938377, "preview_ms": 23.163291160017252, "run_ms": 255.42783387936652, "worker_ms": 56, "finalize_ms": 7, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 250.24154200218618, "preview_ms": 18.19458301179111, "run_ms": 232.04695899039507, "worker_ms": 58, "finalize_ms": 5, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 305.2247080486268, "preview_ms": 24.412708124145865, "run_ms": 280.8119999244809, "worker_ms": 57, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 248.1484159361571, "preview_ms": 16.503749880939722, "run_ms": 231.64466605521739, "worker_ms": 59, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 417.316708015278, "preview_ms": 23.346208035945892, "run_ms": 393.9704999793321, "worker_ms": 89, "finalize_ms": 66, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 268.552582943812, "preview_ms": 17.323083011433482, "run_ms": 251.22949993237853, "worker_ms": 58, "finalize_ms": 12, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 327.68829190172255, "preview_ms": 28.144999872893095, "run_ms": 299.54329202882946, "worker_ms": 60, "finalize_ms": 17, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 279.7372918576002, "preview_ms": 16.57479186542332, "run_ms": 263.1624999921769, "worker_ms": 61, "finalize_ms": 14, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 291.4665408898145, "preview_ms": 28.743874980136752, "run_ms": 262.72266590967774, "worker_ms": 67, "finalize_ms": 11, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "local-grants": {"wall_ms": 266.12237514927983, "preview_ms": 16.326459124684334, "run_ms": 249.7959160245955, "worker_ms": 64, "finalize_ms": 8, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 286.86933405697346, "preview_ms": 24.152333848178387, "run_ms": 262.71700020879507, "worker_ms": 52, "finalize_ms": 13, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "local-grants": {"wall_ms": 258.16687499172986, "preview_ms": 16.18033298291266, "run_ms": 241.9865420088172, "worker_ms": 69, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0},
+          "remote-grants": {"wall_ms": 322.5829580333084, "preview_ms": 24.31662497110665, "run_ms": 298.26633306220174, "worker_ms": 61, "finalize_ms": 18, "attempts": 16, "verified": 16, "grants": 16, "model_calls": 0}
+        }
+      }
+    ]
+  },
+  "baseline_sha256": "61e5a64006500c38800650affdd44f9f34679fd851da7a4147a322aaf599abd6",
+  "totals": {"trials": 120, "verified": 1920, "attempts": 1920, "model_calls": 0, "total_tokens": 0, "worker_ms": 8132.0, "wall_ms": 33092.98124886118, "cost": 27.332, "verified_per_s": 58.018344904059454, "verified_per_unit": 70.24732913800673},
+  "roi": 105.51433411751269
+}

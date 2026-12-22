@@ -1,11 +1,13 @@
 """Reprice completed paired trials without starting any workers or rerouting work."""
 import argparse
+from itertools import product
 import json
 import math
 from pathlib import Path
+from random import Random
 from statistics import geometric_mean, median
 
-from bench import SCHEMA, SUITES, compare, read_prices, summarize, totals, trial_cost
+from bench import SCHEMA, SHARED, SUITES, attempt_ms, compare, read_prices, summarize, totals, trial_cost
 
 
 LIMITS = ("max_cost", "max_ms", "max_cost_ratio", "min_speedup")
@@ -22,6 +24,10 @@ def paired_cases(report):
     sizes = [b["n"] for b in report["blocks"]]
     if not cases or not sizes or any(type(n) is not int or n <= 0 for n in sizes):
         raise ValueError("expected a complete suite and positive block sizes")
+    if cases[0] in SHARED:
+        fee = attempt_ms(report["prices"])
+        if any(type(arm.get("roi_attempt_ms")) is not int or arm["roi_attempt_ms"] != fee for arm in (ref, report)):
+            raise ValueError("shared trials require the same scheduler attempt price")
     trials = sum(sizes)
     for side, first in ((ref, True), (report, False)):
         if (side["samples"].keys() != keys or len(side["blocks"]) != len(sizes)
@@ -34,7 +40,53 @@ def paired_cases(report):
     return cases, sizes
 
 
-def replay(report, overrides=None, **limits):
+def resample_blocks(report, cases, sizes, prices):
+    """Keep each warm worker history together across both builds and all cases."""
+    count = len(sizes)
+    if count < 2:
+        raise ValueError("matched resampling needs at least two blocks")
+    ranges = []
+    start = 0
+    for n in sizes:
+        ranges.append(range(start, start + n))
+        start += n
+    pairs = {label: [[(r["wall_ms"], trial_cost(r, prices)) for r in arm["samples"][label]]
+                     for arm in (report["reference"], report)] for label in cases}
+    # Enumerate short runs exactly. Keep the work bounded on longer studies.
+    if count <= 5:
+        selections = product(range(count), repeat=count)
+    else:
+        rng = Random(0)
+        selections = (rng.choices(range(count), k=count) for _ in range(5000))
+
+    def metrics(rows, ids):
+        times, charges = zip(*(rows[i] for i in ids))
+        return median(times), median(charges)
+
+    scores = {label: [] for label in cases}
+    overall = []
+    strict = 0
+    for draw in selections:
+        ids = [i for b in draw for i in ranges[b]]
+        passed = True
+        for label, (reference, current) in pairs.items():
+            before, price = metrics(reference, ids)
+            time, cost = metrics(current, ids)
+            passed &= time <= before and cost <= price
+            scores[label].append(100 * math.sqrt((before / time) * float(price / cost)))
+        strict += passed
+        overall.append(geometric_mean(rows[-1] for rows in scores.values()))
+
+    def interval(values):
+        values.sort()
+        return [values[math.ceil(q * len(values)) - 1] for q in (.025, .975)]
+
+    return dict(draws=len(overall), exhaustive=count <= 5, strict_passes=strict,
+                roi_interval_95=interval(overall),
+                cases={label: interval(rows) for label, rows in scores.items()})
+
+
+def replay(report, overrides=None, *, matched_blocks=False, **limits):
     cases, sizes = paired_cases(report)
     prices = read_prices(overrides, base=report["prices"], chat_only=cases == SUITES["chat"])
     for key in LIMITS:
@@ -66,6 +118,8 @@ def replay(report, overrides=None, **limits):
     if not all("roi" in s for s in summary.values()):
         return result
     result["roi"] = geometric_mean(s["roi"] for s in summary.values())
+    if matched_blocks:
+        result["matched_blocks"] = resample_blocks(report, cases, sizes, prices)
 
     # Keep each AB or BA pair together. Dropping one matched block tests
     # sensitivity to machine load without treating warmups as observations.
@@ -93,11 +147,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="JSON produced by bench.py --reference-binary")
     parser.add_argument("--prices", type=Path, help="override selected recorded unit prices")
+    parser.add_argument("--matched-blocks", action="store_true",
+                        help="resample whole block pairs and count draws without time or cost regressions")
     for name in LIMITS:
         parser.add_argument("--" + name.replace("_", "-"), type=float, help="override the recorded limit")
     args = parser.parse_args()
     try:
-        result = replay(json.loads(args.report.read_text()), args.prices,
+        result = replay(json.loads(args.report.read_text()), args.prices, matched_blocks=args.matched_blocks,
                         **{key: getattr(args, key) for key in LIMITS})
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         parser.error(f"invalid benchmark input ({error})")

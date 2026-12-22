@@ -287,3 +287,77 @@ def matrix_trials(root: Path, repeats: int, scale: int, roi=None, tasks=8, slots
                               measured_floor_ms=measured_floor, service_fraction=measured_floor / wall,
                               attempts=summary["attempts"], verified=len(samples), model_calls=calls,
                               ideal_ms=floor * scale, **counts)
+
+
+def shared_trials(root: Path, repeats: int, roi: int, label: str, tasks: int, slots: int,
+                  workers: dict, per_device: int = 1):
+    """Measure placement with verified timing history and fresh worker limits."""
+    env = _env(root, "ctl")
+    script = root / "delay.sh"
+    script.write_text('set -eu\nsleep "$SUNDANCER_BENCH_DELAY"\necho "$1" > "$SUNDANCER_OUTPUT_DIR/value.txt"\n')
+    ctl = native(env, "node", "id")
+    with serve(env) as address, ExitStack() as stack:
+        peers = {}
+        for name, (delay, _) in workers.items():
+            worker = dict(_env(root, name), SUNDANCER_BENCH_DELAY=f"{delay / 1000:.3f}")
+            peer = native(worker, "node", "id")
+            invite = native(env, "fleet", "invite", "--for", peer)
+            native(worker, "fleet", "join", "--via", address, "--no-mdns", data=invite + "\n")
+            peers[peer] = (name, worker, stack.enter_context(serve(worker)))
+        assert len(peers) == len(workers)
+        for i in range(repeats + 1):
+            grant_id = f"share-{i}"
+            targets, history, digests = [], {}, set()
+            calibration_ms = 0
+            calibration_worker_ms = 0
+            # Reserve two uses for the same calibration inputs on each worker.
+            for peer, (name, worker, route) in peers.items():
+                limit = 2 + workers[name][1]
+                grant = json.loads(native(worker, "grant", "add", "--id", grant_id, "--mission=policy", "--peer", ctl,
+                                          "--script", script, "--interpreter=/bin/sh", f"--arg=1..{tasks}",
+                                          "--output=value.txt", "--timeout=10", f"--max-runs={limit}"))
+                digests.add(grant["digest"])
+                target = [f"--target={peer}:{grant_id}", f"--route={peer}={route}"]
+                targets.extend(target)
+                run = f"learn-{i}-{name}"
+                dest = root / run
+                start = perf_counter()
+                calibration = json.loads(native(env, "matrix", "run", "--id", run, "--mission=policy",
+                                                "--param=n=1..2", "--expect=value.txt", "--concurrency=1",
+                                                "--per-device=1", "--max-attempts=1", "--no-mdns",
+                                                "--into", dest, *target))
+                calibration_ms += 1000 * (perf_counter() - start)
+                samples = verified_samples(calibration, dest, 2, grant["digest"])
+                assert all(s["receipt"]["device"] == peer and s["receipt"]["program"]["grant"] == grant_id
+                           for s in samples)
+                worker_ms = sum(s["receipt"]["elapsed_ms"] for s in samples)
+                calibration_worker_ms += worker_ms
+                history[f"{name}_ms"] = worker_ms // 2
+            digest, = digests
+            run = f"share-{i}"
+            dest = root / run
+            started = perf_counter()
+            summary = json.loads(native(env, "matrix", "run", "--id", run, "--mission=policy", f"--param=n=1..{tasks}",
+                                        "--expect=value.txt", f"--concurrency={slots}", f"--per-device={per_device}",
+                                        f"--roi={roi}",
+                                        "--max-attempts=1", "--no-mdns", "--into", dest, *targets))
+            elapsed = 1000 * (perf_counter() - started)
+            samples = verified_samples(summary, dest, tasks, digest)
+            counts = {name: 0 for name, _, _ in peers.values()}
+            tracked = "long" if label == "multi-slot" else "short" if slots == 3 else "slow"
+            history[f"initial_{tracked}"] = 0
+            for s in samples:
+                r = s["receipt"]
+                assert r["program"]["grant"] == grant_id
+                name = peers[r["device"]][0]
+                counts[name] += 1
+                if name == tracked and int(s["args"][0]) <= slots:
+                    history[f"initial_{tracked}"] += 1
+                if slots == 2 and s["args"] == ["1"]:
+                    history["first_slow"] = int(name == "slow")
+                    history["first_regular"] = int(name == "regular")
+            assert all(counts[name] <= workers[name][1] for name in workers)
+            yield label, dict(wall_ms=elapsed, worker_ms=sum(s["receipt"]["elapsed_ms"] for s in samples),
+                              attempts=summary["attempts"], verified=len(samples), calibration=2 * len(workers),
+                              calibration_ms=calibration_ms, calibration_worker_ms=calibration_worker_ms,
+                              model_calls=_calls(env, *(w for _, w, _ in peers.values())), **counts, **history)

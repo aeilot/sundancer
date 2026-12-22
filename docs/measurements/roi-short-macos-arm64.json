@@ -1,0 +1,362 @@
+{
+  "schema": "sundancer-bench-v1",
+  "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+  "binary_sha256": "e6ccbbefcecb24407b78ea63c6b30b45652a08ec77315fe10a77a6c3ad88b0cc",
+  "version": "sundancer 1.5.0",
+  "matrix_scale": 1,
+  "matrix_tasks": 8,
+  "matrix_slots": 1,
+  "roi_attempt_ms": 10,
+  "prices": {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+  "max_cost": null,
+  "max_ms": null,
+  "max_cost_ratio": null,
+  "min_speedup": null,
+  "warmup": {
+    "online": {"wall_ms": 946.9693750143051, "worker_ms": 1517, "measured_floor_ms": 834.0, "service_fraction": 0.8807042994261577, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+    "offline": {"wall_ms": 1799.6973330155015, "worker_ms": 2118, "measured_floor_ms": 1661.0, "service_fraction": 0.9229329674100779, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+    "local": {"wall_ms": 234.1145840473473, "worker_ms": 291, "measured_floor_ms": 145.5, "service_fraction": 0.6214905431546037, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+  },
+  "samples": {
+    "local": [
+      {"wall_ms": 241.08162499032915, "worker_ms": 293, "measured_floor_ms": 146.5, "service_fraction": 0.6076780011992899, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 244.27395802922547, "worker_ms": 293, "measured_floor_ms": 146.5, "service_fraction": 0.5997364646724741, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 221.61825001239777, "worker_ms": 288, "measured_floor_ms": 144.0, "service_fraction": 0.6497659826839367, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 239.9741669651121, "worker_ms": 310, "measured_floor_ms": 155.0, "service_fraction": 0.6459028567959743, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 243.00533393397927, "worker_ms": 300, "measured_floor_ms": 150.0, "service_fraction": 0.6172704013186502, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 233.4622908383608, "worker_ms": 301, "measured_floor_ms": 150.5, "service_fraction": 0.6446437215173207, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 242.7089170087129, "worker_ms": 293, "measured_floor_ms": 146.5, "service_fraction": 0.6036036986426043, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 241.29245802760124, "worker_ms": 314, "measured_floor_ms": 157.0, "service_fraction": 0.6506626907586184, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 244.4154170807451, "worker_ms": 308, "measured_floor_ms": 154.0, "service_fraction": 0.6300748203175929, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 232.88225010037422, "worker_ms": 299, "measured_floor_ms": 149.5, "service_fraction": 0.6419553226386477, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 216.23083390295506, "worker_ms": 276, "measured_floor_ms": 138.0, "service_fraction": 0.638206852876194, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 231.4283330924809, "worker_ms": 296, "measured_floor_ms": 148.0, "service_fraction": 0.6395068314338929, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 230.4078747984022, "worker_ms": 309, "measured_floor_ms": 154.5, "service_fraction": 0.6705499980640046, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 238.68050007149577, "worker_ms": 309, "measured_floor_ms": 154.5, "service_fraction": 0.6473088499216323, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 231.23941710218787, "worker_ms": 306, "measured_floor_ms": 153.0, "service_fraction": 0.6616519013814466, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 232.55029204301536, "worker_ms": 294, "measured_floor_ms": 147.0, "service_fraction": 0.6321213304381018, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 251.31362513639033, "worker_ms": 293, "measured_floor_ms": 146.5, "service_fraction": 0.5829369574391083, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 240.5712502077222, "worker_ms": 313, "measured_floor_ms": 156.5, "service_fraction": 0.650534924122768, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 241.0641668830067, "worker_ms": 291, "measured_floor_ms": 145.5, "service_fraction": 0.6035737367412806, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+      {"wall_ms": 235.12783297337592, "worker_ms": 305, "measured_floor_ms": 152.5, "service_fraction": 0.6485833602577706, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+    ],
+    "offline": [
+      {"wall_ms": 1130.9557079803199, "worker_ms": 932, "measured_floor_ms": 932.0, "service_fraction": 0.8240817862481826, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1170.292333001271, "worker_ms": 951, "measured_floor_ms": 951.0, "service_fraction": 0.8126174744400101, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1141.9274578802288, "worker_ms": 934, "measured_floor_ms": 934.0, "service_fraction": 0.8179153531641962, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1148.331749951467, "worker_ms": 929, "measured_floor_ms": 929.0, "service_fraction": 0.8089996641121029, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1101.0532500222325, "worker_ms": 916, "measured_floor_ms": 916.0, "service_fraction": 0.8319306990661025, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1138.7065420858562, "worker_ms": 935, "measured_floor_ms": 935.0, "service_fraction": 0.8211070767076553, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1101.7397087998688, "worker_ms": 901, "measured_floor_ms": 901.0, "service_fraction": 0.8177975186003456, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1108.7970831431448, "worker_ms": 927, "measured_floor_ms": 927.0, "service_fraction": 0.8360411603647094, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1151.720124995336, "worker_ms": 941, "measured_floor_ms": 941.0, "service_fraction": 0.8170387749400582, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1118.4507908765227, "worker_ms": 923, "measured_floor_ms": 923.0, "service_fraction": 0.8252486452950253, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1079.2834998574108, "worker_ms": 893, "measured_floor_ms": 893.0, "service_fraction": 0.8274007710837592, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1118.5543751344085, "worker_ms": 923, "measured_floor_ms": 923.0, "service_fraction": 0.825172222753221, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1123.4834999777377, "worker_ms": 920, "measured_floor_ms": 920.0, "service_fraction": 0.8188816302315345, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1108.9817080646753, "worker_ms": 909, "measured_floor_ms": 909.0, "service_fraction": 0.8196708686803583, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1152.2333750035614, "worker_ms": 935, "measured_floor_ms": 935.0, "service_fraction": 0.8114675553440813, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1152.1219999995083, "worker_ms": 947, "measured_floor_ms": 947.0, "service_fraction": 0.8219615630987033, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1135.4712501633912, "worker_ms": 918, "measured_floor_ms": 918.0, "service_fraction": 0.8084748952189694, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1092.404125025496, "worker_ms": 901, "measured_floor_ms": 901.0, "service_fraction": 0.8247863399261435, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1139.2981670796871, "worker_ms": 927, "measured_floor_ms": 927.0, "service_fraction": 0.813658818021395, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1148.0065830983222, "worker_ms": 939, "measured_floor_ms": 939.0, "service_fraction": 0.8179395604733901, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0}
+    ],
+    "online": [
+      {"wall_ms": 1127.4177501909435, "worker_ms": 894, "measured_floor_ms": 894.0, "service_fraction": 0.7929625020083185, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1217.03612501733, "worker_ms": 940, "measured_floor_ms": 940.0, "service_fraction": 0.7723681990019933, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1242.8768328391016, "worker_ms": 947, "measured_floor_ms": 947.0, "service_fraction": 0.7619419519122981, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1212.6859168056399, "worker_ms": 936, "measured_floor_ms": 936.0, "service_fraction": 0.7718404139346619, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1202.9484580270946, "worker_ms": 911, "measured_floor_ms": 911.0, "service_fraction": 0.757305929377966, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1209.3962910585105, "worker_ms": 919, "measured_floor_ms": 919.0, "service_fraction": 0.759883263074716, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1170.1882500201464, "worker_ms": 912, "measured_floor_ms": 912.0, "service_fraction": 0.7793617821613733, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1166.4566250983626, "worker_ms": 895, "measured_floor_ms": 895.0, "service_fraction": 0.7672809950601706, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1235.3085421491414, "worker_ms": 939, "measured_floor_ms": 939.0, "service_fraction": 0.760133981075177, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1190.561625175178, "worker_ms": 903, "measured_floor_ms": 903.0, "service_fraction": 0.7584655686068611, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1179.4704168569297, "worker_ms": 901, "measured_floor_ms": 901.0, "service_fraction": 0.7639021607688968, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1227.5220409501344, "worker_ms": 928, "measured_floor_ms": 928.0, "service_fraction": 0.7559945720255284, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1193.9814169891179, "worker_ms": 905, "measured_floor_ms": 905.0, "service_fraction": 0.7579682456718239, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1204.6699998900294, "worker_ms": 929, "measured_floor_ms": 929.0, "service_fraction": 0.7711655474817216, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1197.0870420336723, "worker_ms": 917, "measured_floor_ms": 917.0, "service_fraction": 0.7660261683579448, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1214.867375092581, "worker_ms": 929, "measured_floor_ms": 929.0, "service_fraction": 0.7646925245063924, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1183.8821249548346, "worker_ms": 913, "measured_floor_ms": 913.0, "service_fraction": 0.7711916421027399, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1218.0500000249594, "worker_ms": 934, "measured_floor_ms": 934.0, "service_fraction": 0.7667993924558607, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1213.1862919777632, "worker_ms": 921, "measured_floor_ms": 921.0, "service_fraction": 0.759157934844916, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0},
+      {"wall_ms": 1231.9600828923285, "worker_ms": 941, "measured_floor_ms": 941.0, "service_fraction": 0.7638234493692131, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 8, "slow": 0}
+    ]
+  },
+  "summary": {
+    "online": {
+      "n": 20,
+      "median": {"wall_ms": 1207.03314547427, "worker_ms": 920.0, "measured_floor_ms": 920.0, "service_fraction": 0.7642973426376446, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 700.0, "fast": 8.0, "slow": 0.0},
+      "min_ms": 1127.4177501909435,
+      "max_ms": 1242.8768328391016,
+      "p95_ms": 1235.3085421491414,
+      "cost": 1.0,
+      "max_cost": 1.027,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 6.627821307141175,
+      "verified_per_unit": 8.0,
+      "ideal_throughput_fraction": 0.5799343643748528,
+      "ideal_roi_fraction": 0.7637069300644216,
+      "speedup": 0.7671226792262728,
+      "cost_ratio": 0.6285355122564424,
+      "roi": 110.47588798688155,
+      "roi_interval_95": [109.41607468643637, 111.79574947769608]
+    },
+    "offline": {
+      "n": 20,
+      "median": {"wall_ms": 1133.2134790718555, "worker_ms": 927.0, "measured_floor_ms": 927.0, "service_fraction": 0.8192762494559465, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 700.0, "fast": 8.0, "slow": 0.0},
+      "min_ms": 1079.2834998574108,
+      "max_ms": 1170.292333001271,
+      "p95_ms": 1152.2333750035614,
+      "cost": 1.007,
+      "max_cost": 1.031,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 7.059570105495304,
+      "verified_per_unit": 7.94438927507448,
+      "ideal_throughput_fraction": 0.6177123842308391,
+      "ideal_roi_fraction": 0.7854449079089293,
+      "speedup": 0.8724178681962933,
+      "cost_ratio": 0.775211701308699,
+      "roi": 106.08454455628235,
+      "roi_interval_95": [105.14264432886908, 107.42939373804452]
+    },
+    "local": {
+      "n": 20,
+      "median": {"wall_ms": 239.32733351830393, "worker_ms": 299.5, "measured_floor_ms": 149.75, "service_fraction": 0.6407310770362703, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 100.0, "local": 8.0},
+      "min_ms": 216.23083390295506,
+      "max_ms": 251.31362513639033,
+      "p95_ms": 244.4154170807451,
+      "cost": 0.3795,
+      "max_cost": 0.394,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 33.427021821509385,
+      "verified_per_unit": 21.080368906455863,
+      "ideal_throughput_fraction": 0.4178377727688673,
+      "ideal_roi_fraction": 0.5552351787807451,
+      "speedup": 0.9927267500073101,
+      "cost_ratio": 0.9869960988296489,
+      "roi": 100.28988751754702,
+      "roi_interval_95": [98.17184660113149, 102.62026689545152]
+    }
+  },
+  "blocks": [
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "online": {"wall_ms": 946.9693750143051, "worker_ms": 1517, "measured_floor_ms": 834.0, "service_fraction": 0.8807042994261577, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        "offline": {"wall_ms": 1799.6973330155015, "worker_ms": 2118, "measured_floor_ms": 1661.0, "service_fraction": 0.9229329674100779, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+        "local": {"wall_ms": 234.1145840473473, "worker_ms": 291, "measured_floor_ms": 145.5, "service_fraction": 0.6214905431546037, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "online": {"wall_ms": 925.3072082065046, "worker_ms": 1507, "measured_floor_ms": 816.0, "service_fraction": 0.8818692784006605, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        "offline": {"wall_ms": 1814.1897080931813, "worker_ms": 2119, "measured_floor_ms": 1664.0, "service_fraction": 0.9172138903538156, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+        "local": {"wall_ms": 229.69345888122916, "worker_ms": 289, "measured_floor_ms": 144.5, "service_fraction": 0.6290993252651511, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "online": {"wall_ms": 918.5609170235693, "worker_ms": 1487, "measured_floor_ms": 813.0, "service_fraction": 0.8850801127424184, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        "offline": {"wall_ms": 1822.3800838459283, "worker_ms": 2135, "measured_floor_ms": 1675.0, "service_fraction": 0.9191276917738811, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+        "local": {"wall_ms": 240.68133300170302, "worker_ms": 303, "measured_floor_ms": 151.5, "service_fraction": 0.62946302528135, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "online": {"wall_ms": 930.3338341414928, "worker_ms": 1511, "measured_floor_ms": 820.0, "service_fraction": 0.8814040400419186, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        "offline": {"wall_ms": 1787.2922918759286, "worker_ms": 2114, "measured_floor_ms": 1655.0, "service_fraction": 0.9259817252738914, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+        "local": {"wall_ms": 237.23812494426966, "worker_ms": 298, "measured_floor_ms": 149.0, "service_fraction": 0.6280609410270885, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+      }
+    }
+  ],
+  "reference": {
+    "schema": "sundancer-bench-v1",
+    "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+    "binary_sha256": "e6ccbbefcecb24407b78ea63c6b30b45652a08ec77315fe10a77a6c3ad88b0cc",
+    "version": "sundancer 1.5.0",
+    "matrix_scale": 1,
+    "matrix_tasks": 8,
+    "matrix_slots": 1,
+    "roi_attempt_ms": null,
+    "prices": {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+    "max_cost": null,
+    "max_ms": null,
+    "max_cost_ratio": null,
+    "min_speedup": null,
+    "warmup": {
+      "online": {"wall_ms": 916.7266660369933, "worker_ms": 1512, "measured_floor_ms": 825.0, "service_fraction": 0.8999410953828502, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+      "offline": {"wall_ms": 1808.6967079434544, "worker_ms": 2121, "measured_floor_ms": 1666.0, "service_fraction": 0.921105231564387, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+      "local": {"wall_ms": 251.67583394795656, "worker_ms": 306, "measured_floor_ms": 153.0, "service_fraction": 0.6079248754238299, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+    },
+    "samples": {
+      "local": [
+        {"wall_ms": 234.54833310097456, "worker_ms": 308, "measured_floor_ms": 154.0, "service_fraction": 0.656581089125464, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 254.02345811016858, "worker_ms": 317, "measured_floor_ms": 158.5, "service_fraction": 0.6239581225260677, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 238.12416708096862, "worker_ms": 299, "measured_floor_ms": 149.5, "service_fraction": 0.6278237183257673, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 237.04912490211427, "worker_ms": 294, "measured_floor_ms": 147.0, "service_fraction": 0.6201246263225032, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 239.72525005228817, "worker_ms": 292, "measured_floor_ms": 146.0, "service_fraction": 0.6090305462947891, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 246.82191596366465, "worker_ms": 308, "measured_floor_ms": 154.0, "service_fraction": 0.6239316285944023, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 242.13087488897145, "worker_ms": 308, "measured_floor_ms": 154.0, "service_fraction": 0.6360196735365382, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 231.2576249241829, "worker_ms": 306, "measured_floor_ms": 153.0, "service_fraction": 0.6615998069259795, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 234.7343338187784, "worker_ms": 285, "measured_floor_ms": 142.5, "service_fraction": 0.6070692671231217, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 239.37891703099012, "worker_ms": 310, "measured_floor_ms": 155.0, "service_fraction": 0.6475089866829568, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 230.77887506224215, "worker_ms": 284, "measured_floor_ms": 142.0, "service_fraction": 0.6153076184364878, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 230.44808395206928, "worker_ms": 286, "measured_floor_ms": 143.0, "service_fraction": 0.6205302189873814, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 233.51204092614353, "worker_ms": 300, "measured_floor_ms": 150.0, "service_fraction": 0.64236516200654, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 236.4371670410037, "worker_ms": 279, "measured_floor_ms": 139.5, "service_fraction": 0.5900087610836897, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 240.32904184423387, "worker_ms": 306, "measured_floor_ms": 153.0, "service_fraction": 0.6366271792452156, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 239.26612501963973, "worker_ms": 309, "measured_floor_ms": 154.5, "service_fraction": 0.6457245044082949, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 240.96049997024238, "worker_ms": 317, "measured_floor_ms": 158.5, "service_fraction": 0.6577841597256566, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 233.74624992720783, "worker_ms": 288, "measured_floor_ms": 144.0, "service_fraction": 0.6160526641383287, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 244.94412494823337, "worker_ms": 308, "measured_floor_ms": 154.0, "service_fraction": 0.6287148141746468, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8},
+        {"wall_ms": 230.82862491719425, "worker_ms": 303, "measured_floor_ms": 151.5, "service_fraction": 0.6563310770245587, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+      ],
+      "offline": [
+        {"wall_ms": 1008.1064999103546, "worker_ms": 1237, "measured_floor_ms": 823.0, "service_fraction": 0.8163819993950886, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 976.2907498516142, "worker_ms": 1203, "measured_floor_ms": 794.0, "service_fraction": 0.813282313819607, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 977.6082499884069, "worker_ms": 1220, "measured_floor_ms": 806.0, "service_fraction": 0.8244611274603688, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 996.8952080234885, "worker_ms": 1213, "measured_floor_ms": 806.0, "service_fraction": 0.8085102561562412, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 998.7472500652075, "worker_ms": 1225, "measured_floor_ms": 815.0, "service_fraction": 0.8160222718478466, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 991.1726249847561, "worker_ms": 1220, "measured_floor_ms": 805.0, "service_fraction": 0.8121693231916899, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 1000.2253339625895, "worker_ms": 1224, "measured_floor_ms": 816.0, "service_fraction": 0.8158161689099149, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 981.1501658987254, "worker_ms": 1206, "measured_floor_ms": 800.0, "service_fraction": 0.8153695813394748, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 992.0970420353115, "worker_ms": 1217, "measured_floor_ms": 804.0, "service_fraction": 0.8104045934363178, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 966.0159579943866, "worker_ms": 1217, "measured_floor_ms": 801.0, "service_fraction": 0.8291788488287629, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 988.8874161988497, "worker_ms": 1218, "measured_floor_ms": 808.0, "service_fraction": 0.8170798685110621, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 981.9661658257246, "worker_ms": 1209, "measured_floor_ms": 800.0, "service_fraction": 0.8146920208063266, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 980.8306249324232, "worker_ms": 1220, "measured_floor_ms": 815.0, "service_fraction": 0.8309283777269408, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 988.3839590474963, "worker_ms": 1229, "measured_floor_ms": 813.0, "service_fraction": 0.822554830597905, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 1002.7507920749485, "worker_ms": 1231, "measured_floor_ms": 815.0, "service_fraction": 0.8127642545298378, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 969.5484591647983, "worker_ms": 1204, "measured_floor_ms": 794.0, "service_fraction": 0.8189379215598758, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 997.346332995221, "worker_ms": 1217, "measured_floor_ms": 809.0, "service_fraction": 0.8111525287012575, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 996.9140419270843, "worker_ms": 1231, "measured_floor_ms": 817.0, "service_fraction": 0.8195290322330082, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 983.5826668422669, "worker_ms": 1215, "measured_floor_ms": 807.0, "service_fraction": 0.8204699281564457, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 986.1989170312881, "worker_ms": 1222, "measured_floor_ms": 809.0, "service_fraction": 0.8203213226346847, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1}
+      ],
+      "online": [
+        {"wall_ms": 922.9011670686305, "worker_ms": 1510, "measured_floor_ms": 828.0, "service_fraction": 0.8971708234262389, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 915.3249580413103, "worker_ms": 1503, "measured_floor_ms": 822.0, "service_fraction": 0.8980417203514095, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 930.7912499643862, "worker_ms": 1503, "measured_floor_ms": 828.0, "service_fraction": 0.8895657324149543, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 1040.0417919736356, "worker_ms": 1221, "measured_floor_ms": 805.0, "service_fraction": 0.7740073583700819, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 7, "slow": 1},
+        {"wall_ms": 931.6179999150336, "worker_ms": 1520, "measured_floor_ms": 833.0, "service_fraction": 0.8941433077462781, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 925.3393749240786, "worker_ms": 1521, "measured_floor_ms": 828.0, "service_fraction": 0.8948068378349673, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 925.4971668124199, "worker_ms": 1522, "measured_floor_ms": 830.0, "service_fraction": 0.8968152791419887, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 928.9209169801325, "worker_ms": 1512, "measured_floor_ms": 829.0, "service_fraction": 0.8924333437285819, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 915.7394170761108, "worker_ms": 1500, "measured_floor_ms": 818.0, "service_fraction": 0.8932672163570444, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 933.1637918949127, "worker_ms": 1498, "measured_floor_ms": 832.0, "service_fraction": 0.8915905302224744, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 916.5859580971301, "worker_ms": 1518, "measured_floor_ms": 824.0, "service_fraction": 0.8989882429692221, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 924.1726251784712, "worker_ms": 1520, "measured_floor_ms": 826.0, "service_fraction": 0.8937724159926154, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 912.9624161869287, "worker_ms": 1493, "measured_floor_ms": 820.0, "service_fraction": 0.8981749801101399, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 921.8567500356585, "worker_ms": 1504, "measured_floor_ms": 818.0, "service_fraction": 0.8873396001801351, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 916.569666005671, "worker_ms": 1503, "measured_floor_ms": 819.0, "service_fraction": 0.8935490998399817, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 937.2145829256624, "worker_ms": 1518, "measured_floor_ms": 830.0, "service_fraction": 0.8856029506167358, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 926.387834129855, "worker_ms": 1530, "measured_floor_ms": 832.0, "service_fraction": 0.8981119670915018, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 928.7756669800729, "worker_ms": 1509, "measured_floor_ms": 827.0, "service_fraction": 0.8904195376791062, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 930.7393750641495, "worker_ms": 1523, "measured_floor_ms": 827.0, "service_fraction": 0.8885408978673547, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+        {"wall_ms": 933.2264580298215, "worker_ms": 1527, "measured_floor_ms": 835.0, "service_fraction": 0.8947453137610436, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2}
+      ]
+    },
+    "summary": {
+      "online": {
+        "n": 20,
+        "median": {"wall_ms": 925.9425004711375, "worker_ms": 1511.0, "measured_floor_ms": 827.5, "service_fraction": 0.8936607579162985, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 700.0, "fast": 6.0, "slow": 2.0},
+        "min_ms": 912.9624161869287,
+        "max_ms": 1040.0417919736356,
+        "p95_ms": 937.2145829256624,
+        "cost": 1.591,
+        "max_cost": 1.61,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 8.639845342372173,
+        "verified_per_unit": 5.02828409805154,
+        "ideal_throughput_fraction": 0.755986467457565,
+        "ideal_roi_fraction": 0.6912883380988147
+      },
+      "offline": {
+        "n": 20,
+        "median": {"wall_ms": 988.635687623173, "worker_ms": 1219.0, "measured_floor_ms": 807.5, "service_fraction": 0.8162021356214676, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 700.0, "fast": 7.0, "slow": 1.0},
+        "min_ms": 966.0159579943866,
+        "max_ms": 1008.1064999103546,
+        "p95_ms": 1002.7507920749485,
+        "cost": 1.299,
+        "max_cost": 1.317,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 8.091959556136587,
+        "verified_per_unit": 6.158583525789068,
+        "ideal_throughput_fraction": 0.7080464611619514,
+        "ideal_roi_fraction": 0.7403952302328239
+      },
+      "local": {
+        "n": 20,
+        "median": {"wall_ms": 237.58664599154145, "worker_ms": 304.5, "measured_floor_ms": 152.25, "service_fraction": 0.6282692662502071, "attempts": 8.0, "verified": 8.0, "model_calls": 0.0, "ideal_ms": 100.0, "local": 8.0},
+        "min_ms": 230.44808395206928,
+        "max_ms": 254.02345811016858,
+        "p95_ms": 246.82191596366465,
+        "cost": 0.3845,
+        "max_cost": 0.397,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 33.671926158193315,
+        "verified_per_unit": 20.806241872561767,
+        "ideal_throughput_fraction": 0.42089907697741646,
+        "ideal_roi_fraction": 0.5536302737238583
+      }
+    },
+    "totals": {"trials": 60, "verified": 480, "attempts": 480, "model_calls": 0, "total_tokens": 0, "worker_ms": 60340.0, "wall_ms": 43141.592459520325, "cost": 65.14, "verified_per_s": 11.126153965002175, "verified_per_unit": 7.36874424316856},
+    "blocks": [
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "online": {"wall_ms": 916.7266660369933, "worker_ms": 1512, "measured_floor_ms": 825.0, "service_fraction": 0.8999410953828502, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+          "offline": {"wall_ms": 1808.6967079434544, "worker_ms": 2121, "measured_floor_ms": 1666.0, "service_fraction": 0.921105231564387, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+          "local": {"wall_ms": 251.67583394795656, "worker_ms": 306, "measured_floor_ms": 153.0, "service_fraction": 0.6079248754238299, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "online": {"wall_ms": 923.4456249978393, "worker_ms": 1516, "measured_floor_ms": 829.0, "service_fraction": 0.8977247577538089, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+          "offline": {"wall_ms": 1797.1587921492755, "worker_ms": 2130, "measured_floor_ms": 1667.0, "service_fraction": 0.9275752411429294, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+          "local": {"wall_ms": 242.7822498138994, "worker_ms": 288, "measured_floor_ms": 144.0, "service_fraction": 0.5931240859263013, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "online": {"wall_ms": 929.9381668679416, "worker_ms": 1526, "measured_floor_ms": 833.0, "service_fraction": 0.8957584812392074, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+          "offline": {"wall_ms": 1801.7794999759644, "worker_ms": 2123, "measured_floor_ms": 1669.0, "service_fraction": 0.9263064653706318, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+          "local": {"wall_ms": 231.51312512345612, "worker_ms": 292, "measured_floor_ms": 146.0, "service_fraction": 0.630633792024294, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "online": {"wall_ms": 906.6664578858763, "worker_ms": 1491, "measured_floor_ms": 821.0, "service_fraction": 0.905514914397926, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 6, "slow": 2},
+          "offline": {"wall_ms": 1793.024665908888, "worker_ms": 2124, "measured_floor_ms": 1662.0, "service_fraction": 0.9269253410730569, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 700, "fast": 4, "slow": 4},
+          "local": {"wall_ms": 230.1676250062883, "worker_ms": 303, "measured_floor_ms": 151.5, "service_fraction": 0.6582159415159319, "attempts": 8, "verified": 8, "model_calls": 0, "ideal_ms": 100, "local": 8}
+        }
+      }
+    ]
+  },
+  "baseline_sha256": "e6ccbbefcecb24407b78ea63c6b30b45652a08ec77315fe10a77a6c3ad88b0cc",
+  "totals": {"trials": 60, "verified": 480, "attempts": 480, "model_calls": 0, "total_tokens": 0, "worker_ms": 42906.0, "wall_ms": 51334.695333382115, "cost": 47.706, "verified_per_s": 9.350401261422581, "verified_per_unit": 10.061627468242987},
+  "roi": 105.53396465089553
+}

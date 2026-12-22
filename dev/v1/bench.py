@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+from itertools import product
 import json
 import math
 import os
@@ -27,9 +28,22 @@ SUITES["local"] = ("local",)
 SUITES["snapshot"] = ("snapshot",)
 SUITES["grants"] = ("local-grants", "remote-grants")
 SUITES["layered"] = ("layered-25", "layered-250")
+# Each entry gives total slots, (delay in ms, remaining grant uses)
+# per worker after calibration, and the concurrency limit per device.
+SHARED = {
+    "shared": (2, {"limited": (200, 1), "regular": (200, 4), "slow": (380, 4)}, 1),
+    "dispatch": (2, {"limited": (200, 1), "regular": (200, 1), "slow": (380, 1)}, 1),
+    "three-slots": (3, {"long_a": (500, 1), "long_b": (500, 1), "long_c": (500, 1), "short": (100, 4)}, 1),
+    "multi-slot": (3, {"short_a": (200, 1), "short_b": (200, 1), "long": (400, 2)}, 2),
+}
+SUITES.update({key: (key,) for key in SHARED})
 EXPECTED.update(dict.fromkeys(SUITES["remote"], 8))
 EXPECTED.update(dict.fromkeys(SUITES["grants"], 16))
 EXPECTED.update(dict.fromkeys(SUITES["layered"], 24))
+EXPECTED["dispatch"] = 3
+EXPECTED["shared"] = 4
+EXPECTED["three-slots"] = 7
+EXPECTED["multi-slot"] = 4
 EXPECTED["snapshot"] = 2
 # Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
 PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
@@ -98,6 +112,26 @@ def ideal_matrix(label, scale, prices, tasks=8, slots=1):
         t * cost(dict(attempts=tasks, worker_ms=work), prices) for t, work in splits)
 
 
+def ideal_shared(label, prices):
+    """Enumerate legal launch orders independently of the controller."""
+    width, workers, per_device = SHARED[label]
+    durations, limits = zip(*workers.values())
+    tasks = EXPECTED[label]
+    candidates = []
+    for order in product(range(len(workers)), repeat=tasks):
+        if any(order.count(i) > n for i, n in enumerate(limits)):
+            continue
+        free = [[0] * per_device for _ in workers]
+        slots = [0] * width
+        for i in order:
+            slot = min(range(width), key=slots.__getitem__)
+            lane = min(range(per_device), key=free[i].__getitem__)
+            free[i][lane] = slots[slot] = max(slots[slot], free[i][lane]) + durations[i]
+        work = sum(durations[i] for i in order)
+        candidates.append((max(slots), cost(dict(attempts=tasks, worker_ms=work), prices)))
+    return min(t for t, _ in candidates), min(t * c for t, c in candidates)
+
+
 def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8, slots=1):
     if not rows:
         raise ValueError(f"missing samples for {label}")
@@ -109,6 +143,33 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
         if (row["verified"] != expected or row["attempts"] != row["verified"]
                 or row["model_calls"] != (3 if label == "chat" else 0)):
             raise ValueError(f"{label} has missing results or unexpected attempts")
+        if label in SHARED:
+            _, names, _ = SHARED[label]
+            counts = [row.get(k) for k in names]
+            times = [row.get(f"{k}_ms") for k in names]
+            if (row.get("calibration") != 2 * len(names) or row.get("calibration_ms", 0) <= 0
+                    or any(type(x) is not int or x < 0 for x in counts)
+                    or sum(counts) != expected
+                    or any(n > cap for n, (_, cap) in zip(counts, names.values()))
+                    or any(type(x) is not int or x <= 0 for x in times)
+                    or not 0 <= row.get("calibration_worker_ms", 0) - 2 * sum(times) <= len(times)):
+                raise ValueError("incompatible shared-slot workload")
+            if label == "three-slots":
+                if type(row.get("initial_short")) is not int or row["initial_short"] not in (0, 1):
+                    raise ValueError("inconsistent placement in the first three slots")
+            elif label == "multi-slot":
+                if type(row.get("initial_long")) is not int or row["initial_long"] not in (1, 2):
+                    raise ValueError("inconsistent long-worker count in the first three positions")
+            elif label == "dispatch" or any(k in row for k in ("first_regular", "first_slow", "initial_slow")):
+                regular, slow = row.get("first_regular"), row.get("first_slow")
+                if (regular not in (0, 1) or slow not in (0, 1) or regular + slow > 1
+                        or regular > counts[1] or slow > counts[2] or 1 - regular - slow > counts[0]):
+                    raise ValueError("inconsistent placement for the first task")
+                if "initial_slow" in row:
+                    initial = row["initial_slow"]
+                    if (type(initial) is not int or not slow <= initial <= min(1 + slow, counts[2])
+                            or counts[2] - initial > expected - 2):
+                        raise ValueError("inconsistent placement for the first two tasks")
         if label == "snapshot" and (row.get("input_files"), row.get("input_bytes"),
                                     row.get("verified_objects")) != (64, 1048576, 65):
             raise ValueError("incompatible snapshot workload")
@@ -150,6 +211,13 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
         floor, best_product = ideal_matrix(label, scale, prices, tasks, slots)
         if any(r["ideal_ms"] != floor for r in rows):
             raise ValueError("incompatible matrix workload")
+    elif label in SHARED:
+        floor, best_product = ideal_shared(label, prices)
+        # Add calibration within each trial before taking the median.
+        inclusive = [trial_cost(dict(attempts=r["attempts"] + r["calibration"],
+                                     worker_ms=r["worker_ms"] + r["calibration_worker_ms"]), prices) for r in rows]
+        result["with_calibration"] = dict(attempts=expected + rows[0]["calibration"], cost=float(median(inclusive)),
+                                          wall_ms=median(r["wall_ms"] + r["calibration_ms"] for r in rows))
     elif label in SUITES["layered"]:
         delay = rows[0]["delay_ms"]
         floor = 4 * delay
@@ -198,7 +266,7 @@ def compare(summary, reference, max_cost_ratio=None, min_speedup=None):
 
 def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     from bench_chat import measure_chat
-    from bench_policy import grant_trials, layered_trials, matrix_trials, pipeline_trials
+    from bench_policy import grant_trials, layered_trials, matrix_trials, pipeline_trials, shared_trials
     from bench_system import measure_system
 
     for label, run in [("system", measure_system), ("chat", measure_chat)]:
@@ -216,6 +284,9 @@ def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     if suite == "grants":
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from grant_trials(Path(tmp), repeats)
+    if suite in SHARED:
+        with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+            yield from shared_trials(Path(tmp), repeats, roi, suite, EXPECTED[suite], *SHARED[suite])
     if suite == "layered":
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from layered_trials(Path(tmp), repeats)
@@ -305,7 +376,7 @@ def main():
         parser.error("--optimize-roi requires the matrix suite")
     try:
         prices = read_prices(args.prices, chat_only=args.suite == "chat")
-        roi = attempt_ms(prices) if args.optimize_roi else None
+        roi = attempt_ms(prices) if args.optimize_roi or args.suite in SHARED else None
     except ValueError as error:
         parser.error(str(error))
     binary = args.binary.resolve(strict=True)
@@ -332,6 +403,8 @@ def main():
                 or baseline.get("matrix_slots", 1) != args.matrix_slots
                 or not set(SUITES[args.suite]).issubset(baseline.get("samples", {}))):
             parser.error("incompatible baseline workload or host")
+        if args.suite in SHARED and baseline.get("roi_attempt_ms") != roi:
+            parser.error("shared trials require the same scheduler attempt price")
         if args.out and args.baseline and args.out.resolve() == args.baseline.resolve():
             parser.error("choose a different path for the new report")
         report["baseline_sha256"] = baseline["binary_sha256"]

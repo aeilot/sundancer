@@ -3,9 +3,10 @@
 use crate::{
     ArgRule, Grant,
     client::Worker,
-    matrix::{Settings, Spec},
+    matrix::{Settings, Spec, Target},
 };
 use anyhow::{Context, Result, ensure};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -123,6 +124,35 @@ pub async fn grants(dev: &Device, device: &str, settings: &Settings) -> Result<V
     Ok(serde_json::from_value(result?)?)
 }
 
+async fn inspect_target(
+    dev: &Device,
+    settings: &Settings,
+    mission: &str,
+    t: &Target,
+) -> Result<ProgramInfo> {
+    let worker = Worker::connect(dev, &t.device, settings)
+        .await
+        .with_context(|| format!("cannot reach {}", &t.device[..8]))?;
+    if settings.offline {
+        let support = worker.call("node.capabilities", json!({})).await?;
+        ensure!(
+            support["offline_queue"] == true && support["endpoint"] == t.device,
+            "upgrade the worker on {} for offline queues",
+            &t.device[..8]
+        );
+    }
+    let result = worker
+        .call(
+            "grant.describe",
+            json!({"mission_id":mission,"grant_id":t.grant}),
+        )
+        .await;
+    worker.close().await;
+    Ok(serde_json::from_value(result.with_context(|| {
+        format!("grant {} on {}", t.grant, &t.device[..8])
+    })?)?)
+}
+
 pub async fn preview(dev: &Device, spec: Spec, settings: Settings) -> Result<Plan> {
     let samples = spec.sample_count()?;
     settings.validate(&spec)?;
@@ -137,28 +167,21 @@ pub async fn preview(dev: &Device, spec: Spec, settings: Settings) -> Result<Pla
     }
     let mut programs = BTreeMap::new();
     let mut capacity = 0usize;
+    // Overlap only independent, read-only probes. Consume responses in
+    // target order so a later failure cannot mask the first refusal.
+    let mut probes = (spec.targets.len() > 1).then(|| {
+        stream::iter(
+            spec.targets
+                .iter()
+                .map(|t| inspect_target(dev, &settings, &spec.mission, t)),
+        )
+        .buffered(4)
+    });
     for t in &spec.targets {
-        let worker = Worker::connect(dev, &t.device, &settings)
-            .await
-            .with_context(|| format!("cannot reach {}", &t.device[..8]))?;
-        if settings.offline {
-            let support = worker.call("node.capabilities", json!({})).await?;
-            ensure!(
-                support["offline_queue"] == true && support["endpoint"] == t.device,
-                "upgrade the worker on {} for offline queues",
-                &t.device[..8]
-            );
-        }
-        let result = worker
-            .call(
-                "grant.describe",
-                json!({"mission_id":spec.mission,"grant_id":t.grant}),
-            )
-            .await;
-        worker.close().await;
-        let info: ProgramInfo = serde_json::from_value(
-            result.with_context(|| format!("grant {} on {}", t.grant, &t.device[..8]))?,
-        )?;
+        let info = match &mut probes {
+            Some(batch) => batch.next().await.expect("one probe per target")?,
+            None => inspect_target(dev, &settings, &spec.mission, t).await?,
+        };
         ensure!(
             info.grant == t.grant
                 && info.mission == spec.mission
@@ -201,6 +224,7 @@ pub async fn preview(dev: &Device, spec: Spec, settings: Settings) -> Result<Pla
         !new_run || capacity >= samples,
         "not enough executions granted ({capacity} remaining for {samples} samples)"
     );
+    drop(probes);
     Ok(Plan {
         samples,
         max_executions: samples * spec.max_attempts as usize,

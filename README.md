@@ -18,6 +18,8 @@ Ask one agent to test the same revision on macOS and Linux, send an embedding se
 
 **[Sundancer 1.5](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)** adds a conversation-first terminal, model selection, whole-pipeline grant checks and recovery for interrupted result collection. Each worker chooses how approved code runs. A single Rust binary provides the TUI, CLI, Model Context Protocol (MCP) server and worker.
 
+**[3.37× the verified throughput at 13% lower modeled cost](#performance)** than Sundancer 1.4 across seven workloads on one Apple Silicon Mac. The current development build and 1.4 each delivered all 880 expected results.
+
 | Start with a real task | What to check |
 | --- | --- |
 | [Test the same revision on two systems](docs/daily.md#run-the-same-tests-on-two-machines) | Pin a source snapshot, run approved test suites in parallel and verify both CI reports. |
@@ -106,6 +108,14 @@ The built-in `/start @local` exercise produces **6 / 6 verified** in `/report` a
 In the [controller recovery drill](docs/acceptance.md#cross-system-laboratory), a Mac and a Linux container completed 100 samples with the controller stopped. On restart the controller selected two inputs for 12 more measurements. Check the [test boundaries](docs/acceptance.md#15-development-verification) and [benchmark method](docs/benchmarks.md) before extrapolating to your own hardware.
 
 To evaluate [daily reliability](docs/roadmap.md), keep a [field journal](docs/daily.md#field-procedure) of verified results and the times you had to reconnect, reauthorize or run work again.
+
+## Performance
+
+Across 140 timed trials per build, the same 880 verified results took **83.6 seconds** on the development build and **281.8 seconds** on 1.4. The seven workloads cover MCP, conversation, two pipeline orders and three matrix runs. Workers ran locally or over loopback. The conversation used fixed model replies. Costs use example rates for attempts, worker time and tokens.
+
+Against 1.5, the default seven-workload ROI index was nearly flat at **100.33** (baseline 100). Sharing three execution slots across four workers showed a clearer gain. With timing history and `--roi=10`, the scheduler started a short job alongside two long ones. Median time fell **24%**, from 1,228 to 931 ms, at essentially the same cost. Both builds verified all seven outputs in each of 20 trials. Including calibration, the ROI index was 103.24.
+
+[Measurements and raw trials](docs/benchmark-validation.md) · [Run the benchmarks](docs/benchmarks.md) · [How scheduling works](docs/scheduler.md)
 
 ## Project resources
 

@@ -1,0 +1,188 @@
+{
+  "schema": "sundancer-bench-v1",
+  "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+  "binary_sha256": "e6ccbbefcecb24407b78ea63c6b30b45652a08ec77315fe10a77a6c3ad88b0cc",
+  "version": "sundancer 1.5.0",
+  "matrix_scale": 1,
+  "matrix_tasks": 8,
+  "matrix_slots": 1,
+  "roi_attempt_ms": 2000,
+  "prices": {"attempt": 2, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+  "max_cost": null,
+  "max_ms": null,
+  "max_cost_ratio": null,
+  "min_speedup": null,
+  "warmup": {
+    "shared": {"wall_ms": 747.1338750328869, "worker_ms": 1030, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1934.635582845658, "calibration_worker_ms": 1653, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 215, "slow_ms": 394, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+  },
+  "samples": {
+    "shared": [
+      {"wall_ms": 732.147749979049, "worker_ms": 1040, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1957.5104999821633, "calibration_worker_ms": 1662, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 218, "slow_ms": 397, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 769.814166938886, "worker_ms": 1048, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1940.3528322000057, "calibration_worker_ms": 1662, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 746.4644168503582, "worker_ms": 1038, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1932.6888332143426, "calibration_worker_ms": 1648, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 216, "regular_ms": 212, "slow_ms": 395, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 761.8390410207212, "worker_ms": 1035, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1939.6917917765677, "calibration_worker_ms": 1653, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 213, "regular_ms": 218, "slow_ms": 394, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 748.3080420643091, "worker_ms": 1047, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1957.2985002305359, "calibration_worker_ms": 1658, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 217, "slow_ms": 396, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 753.0775421764702, "worker_ms": 1048, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1952.3980000521988, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 218, "slow_ms": 396, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 756.0865001287311, "worker_ms": 1042, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1948.602250078693, "calibration_worker_ms": 1654, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 215, "slow_ms": 398, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 756.185415899381, "worker_ms": 1033, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1940.199000062421, "calibration_worker_ms": 1662, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 764.5991249009967, "worker_ms": 1049, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1962.6302907709032, "calibration_worker_ms": 1666, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 219, "slow_ms": 395, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 742.2754580620676, "worker_ms": 1034, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1918.145916890353, "calibration_worker_ms": 1639, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 211, "slow_ms": 390, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 754.2515411041677, "worker_ms": 1047, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1935.5383750516921, "calibration_worker_ms": 1662, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 219, "regular_ms": 218, "slow_ms": 393, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 738.7907090596855, "worker_ms": 1039, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1961.5017080213875, "calibration_worker_ms": 1664, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 220, "slow_ms": 394, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 753.7945420481265, "worker_ms": 1041, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1927.0279998891056, "calibration_worker_ms": 1654, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 215, "slow_ms": 397, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 766.156375175342, "worker_ms": 1040, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1917.7926250267774, "calibration_worker_ms": 1640, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 207, "regular_ms": 219, "slow_ms": 393, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 757.5476670172065, "worker_ms": 1033, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1945.968457730487, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 744.1614160779864, "worker_ms": 1047, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1936.2097929697484, "calibration_worker_ms": 1660, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 217, "slow_ms": 398, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 755.4911251645535, "worker_ms": 1050, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1951.182414777577, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 748.7871670164168, "worker_ms": 1036, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1954.4453751295805, "calibration_worker_ms": 1658, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 215, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 1},
+      {"wall_ms": 745.0030001346022, "worker_ms": 1044, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1941.8062502518296, "calibration_worker_ms": 1656, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 210, "regular_ms": 218, "slow_ms": 399, "initial_slow": 1, "first_slow": 1, "first_regular": 0},
+      {"wall_ms": 755.8214589953423, "worker_ms": 1031, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1945.4925011377782, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 217, "slow_ms": 393, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+    ]
+  },
+  "summary": {
+    "shared": {
+      "n": 20,
+      "median": {"wall_ms": 754.0230415761471, "worker_ms": 1040.5, "attempts": 4.0, "verified": 4.0, "calibration": 6.0, "calibration_ms": 1943.649375694804, "calibration_worker_ms": 1659.0, "model_calls": 0.0, "limited": 1.0, "regular": 2.0, "slow": 1.0, "limited_ms": 215.5, "regular_ms": 217.0, "slow_ms": 396.5, "initial_slow": 1.0, "first_slow": 1.0, "first_regular": 0.0},
+      "min_ms": 732.147749979049,
+      "max_ms": 769.814166938886,
+      "p95_ms": 766.156375175342,
+      "cost": 9.0405,
+      "max_cost": 9.05,
+      "within_budget": true,
+      "within_deadline": true,
+      "verified_per_s": 5.304877675407282,
+      "verified_per_unit": 0.442453404125878,
+      "with_calibration": {"attempts": 10, "cost": 22.698, "wall_ms": 2700.8031886070967},
+      "ideal_throughput_fraction": 0.769207262934056,
+      "ideal_roi_fraction": 0.8741050537882205,
+      "speedup": 1.0075148566175873,
+      "cost_ratio": 1.0002212756541462,
+      "roi": 100.36393612391747,
+      "roi_interval_95": [99.68428802424715, 101.04733483690529]
+    }
+  },
+  "blocks": [
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "shared": {"wall_ms": 747.1338750328869, "worker_ms": 1030, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1934.635582845658, "calibration_worker_ms": 1653, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 215, "slow_ms": 394, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "shared": {"wall_ms": 762.7449170686305, "worker_ms": 1045, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1940.2074990794063, "calibration_worker_ms": 1652, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 217, "slow_ms": 390, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+      }
+    },
+    {
+      "n": 5,
+      "first": false,
+      "warmup": {
+        "shared": {"wall_ms": 736.7866251152009, "worker_ms": 1049, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1941.0311239771545, "calibration_worker_ms": 1651, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 211, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+      }
+    },
+    {
+      "n": 5,
+      "first": true,
+      "warmup": {
+        "shared": {"wall_ms": 747.6807909552008, "worker_ms": 1036, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1973.891831934452, "calibration_worker_ms": 1677, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 221, "regular_ms": 218, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 1}
+      }
+    }
+  ],
+  "reference": {
+    "schema": "sundancer-bench-v1",
+    "host": {"os": "Darwin", "arch": "arm64", "cpus": 10},
+    "binary_sha256": "61e5a64006500c38800650affdd44f9f34679fd851da7a4147a322aaf599abd6",
+    "version": "sundancer 1.5.0",
+    "matrix_scale": 1,
+    "matrix_tasks": 8,
+    "matrix_slots": 1,
+    "roi_attempt_ms": 2000,
+    "prices": {"attempt": 2, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0, "cache_write_1k": 1.0, "output_1k": 1.0},
+    "max_cost": null,
+    "max_ms": null,
+    "max_cost_ratio": null,
+    "min_speedup": null,
+    "warmup": {
+      "shared": {"wall_ms": 755.2652498707175, "worker_ms": 1043, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1963.2197909522802, "calibration_worker_ms": 1663, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 218, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+    },
+    "samples": {
+      "shared": [
+        {"wall_ms": 775.9046249557287, "worker_ms": 1033, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1971.0529162548482, "calibration_worker_ms": 1660, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 215, "slow_ms": 400, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 742.7499170880765, "worker_ms": 1039, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1947.871084092185, "calibration_worker_ms": 1646, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 209, "regular_ms": 219, "slow_ms": 395, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 762.9672919865698, "worker_ms": 1046, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1935.9167499933392, "calibration_worker_ms": 1652, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 215, "slow_ms": 396, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 741.9099579565227, "worker_ms": 1041, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1951.5584157779813, "calibration_worker_ms": 1656, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 210, "regular_ms": 219, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 757.9351670574397, "worker_ms": 1034, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1948.9412491675466, "calibration_worker_ms": 1654, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 213, "regular_ms": 213, "slow_ms": 400, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 758.3361251745373, "worker_ms": 1039, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1888.5527930688113, "calibration_worker_ms": 1641, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 212, "regular_ms": 210, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 749.029790982604, "worker_ms": 1030, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1948.1505423318595, "calibration_worker_ms": 1649, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 215, "slow_ms": 392, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 761.0427080653608, "worker_ms": 1035, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1952.5138738099486, "calibration_worker_ms": 1658, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 216, "slow_ms": 395, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 777.4087500292808, "worker_ms": 1040, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1963.5637500323355, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 216, "regular_ms": 216, "slow_ms": 397, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 763.9493751339614, "worker_ms": 1047, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1968.0358751211315, "calibration_worker_ms": 1657, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 212, "regular_ms": 218, "slow_ms": 397, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 746.3655830360949, "worker_ms": 1033, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1964.9394156876951, "calibration_worker_ms": 1655, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 764.2461671493948, "worker_ms": 1049, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1966.6315829381347, "calibration_worker_ms": 1670, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 218, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 750.9410418570042, "worker_ms": 1031, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1971.0876238532364, "calibration_worker_ms": 1660, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 217, "slow_ms": 394, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 770.6214170902967, "worker_ms": 1037, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1934.3060832470655, "calibration_worker_ms": 1642, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 213, "regular_ms": 209, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 746.0856658872217, "worker_ms": 1029, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1968.8727089669555, "calibration_worker_ms": 1659, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 218, "regular_ms": 212, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 765.9829161129892, "worker_ms": 1048, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1957.1303760167211, "calibration_worker_ms": 1658, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 216, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 746.8619581777602, "worker_ms": 1038, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1972.4032077938318, "calibration_worker_ms": 1662, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 216, "regular_ms": 216, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 754.7581670805812, "worker_ms": 1034, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1939.320124918595, "calibration_worker_ms": 1649, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 214, "regular_ms": 216, "slow_ms": 394, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 786.0769999679178, "worker_ms": 1047, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1960.5427070055157, "calibration_worker_ms": 1650, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 211, "slow_ms": 399, "initial_slow": 0, "first_slow": 0, "first_regular": 0},
+        {"wall_ms": 769.8670418467373, "worker_ms": 1041, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1934.7947090864182, "calibration_worker_ms": 1647, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 216, "regular_ms": 213, "slow_ms": 393, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+      ]
+    },
+    "summary": {
+      "shared": {
+        "n": 20,
+        "median": {"wall_ms": 759.689416619949, "worker_ms": 1038.5, "attempts": 4.0, "verified": 4.0, "calibration": 6.0, "calibration_ms": 1954.8221249133348, "calibration_worker_ms": 1655.5, "model_calls": 0.0, "limited": 1.0, "regular": 2.0, "slow": 1.0, "limited_ms": 214.5, "regular_ms": 215.5, "slow_ms": 398.0, "initial_slow": 0.0, "first_slow": 0.0, "first_regular": 0.0},
+        "min_ms": 741.9099579565227,
+        "max_ms": 786.0769999679178,
+        "p95_ms": 777.4087500292808,
+        "cost": 9.0385,
+        "max_cost": 9.049,
+        "within_budget": true,
+        "within_deadline": true,
+        "verified_per_s": 5.265309628501888,
+        "verified_per_unit": 0.4425513082923051,
+        "with_calibration": {"attempts": 10, "cost": 22.692, "wall_ms": 2712.4307902995497},
+        "ideal_throughput_fraction": 0.7634698961327738,
+        "ideal_roi_fraction": 0.870935405232592
+      }
+    },
+    "totals": {"trials": 20, "verified": 80, "attempts": 80, "model_calls": 0, "total_tokens": 0, "worker_ms": 20771.0, "wall_ms": 15193.04066663608, "cost": 180.771, "verified_per_s": 5.265568740013974, "verified_per_unit": 0.4425488601600921},
+    "blocks": [
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "shared": {"wall_ms": 755.2652498707175, "worker_ms": 1043, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1963.2197909522802, "calibration_worker_ms": 1663, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 215, "regular_ms": 218, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "shared": {"wall_ms": 758.3105410449207, "worker_ms": 1044, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1940.8412489574403, "calibration_worker_ms": 1650, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 213, "regular_ms": 214, "slow_ms": 398, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": true,
+        "warmup": {
+          "shared": {"wall_ms": 752.1127909421921, "worker_ms": 1045, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1938.3393351454288, "calibration_worker_ms": 1656, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 217, "regular_ms": 214, "slow_ms": 396, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+        }
+      },
+      {
+        "n": 5,
+        "first": false,
+        "warmup": {
+          "shared": {"wall_ms": 766.2387499585748, "worker_ms": 1038, "attempts": 4, "verified": 4, "calibration": 6, "calibration_ms": 1935.7024997007102, "calibration_worker_ms": 1651, "model_calls": 0, "limited": 1, "regular": 2, "slow": 1, "limited_ms": 212, "regular_ms": 213, "slow_ms": 400, "initial_slow": 0, "first_slow": 0, "first_regular": 0}
+        }
+      }
+    ]
+  },
+  "baseline_sha256": "61e5a64006500c38800650affdd44f9f34679fd851da7a4147a322aaf599abd6",
+  "totals": {"trials": 20, "verified": 80, "attempts": 80, "model_calls": 0, "total_tokens": 0, "worker_ms": 20822.0, "wall_ms": 15050.6024598144, "cost": 180.822, "verified_per_s": 5.315401839468062, "verified_per_unit": 0.4424240413224054},
+  "roi": 100.36393612391748
+}
