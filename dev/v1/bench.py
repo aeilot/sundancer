@@ -350,6 +350,12 @@ def main():
         print(f"{label:13} {s['median']['wall_ms']:9.1f} {s['cost']:7.3f} "
               f"{s['verified_per_s']:11.2f} {s['verified_per_unit']:15.2f}   {score}")
     report["totals"] = totals(report["samples"], prices)
+    for name, arm in (("Reference", report.get("reference")), ("Current", report)):
+        if arm:
+            t = arm["totals"]
+            print(f"{name} total  {t['trials']} trials  {t['verified']} verified  "
+                  f"{t['wall_ms'] / 1000:.3f} timed s  {t['cost']:.4f} units  "
+                  f"{t['verified_per_s']:.2f}/s  {t['verified_per_unit']:.2f}/unit")
     passed = all(s["within_budget"] and s["within_deadline"] for s in report["summary"].values())
     if passed and references:
         report["roi"] = geometric_mean(s["roi"] for s in report["summary"].values())
