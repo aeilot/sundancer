@@ -215,16 +215,21 @@ def test(root):
             ui.expect("claude / opus")
             ui.send("a")
             ui.expect("claude using opus")
+            # The same text can appear in a provisional streaming preview.
+            # Switch models only after the controller records the turn.
+            ui.expect("Master answered")
             ui.send("@claude\rHello\r")
             ui.expect("Ask the master agent?")
             ui.expect("claude / sonnet")
             ui.send("y")
             ui.expect("claude using sonnet")
+            ui.expect("Master answered")
             ui.send("@opencode:demo/id next\r")
             ui.expect("Ask the master agent?")
             ui.expect("opencode / demo/id")
             ui.send("y")
             ui.expect("opencode using demo/id")
+            ui.expect("Master answered")
             ui.exit_twice()
         assert calls()[13:] == ["claude opus", "claude sonnet", "opencode demo/id"]
         assert run("model", "opencode")[0]["model"] == "changed/model"
@@ -248,6 +253,7 @@ def test(root):
             ui.expect("Workspace files are private")
             ui.send("a")
             ui.expect("No files shared")
+            ui.expect("Master answered")
             ui.send("/trust session\r")
             ui.expect("Read only · session")
             ui.send("Inspect project\r")
@@ -255,6 +261,7 @@ def test(root):
             assert len(calls()) == 17
             ui.send("y")
             ui.expect("Project inspected", 20)
+            ui.expect("Master answered")
             ui.expect("notes.txt")
             ui.exit_twice()
         assert len(calls()) == 20 and notes.read_text() == "Heading\nproject value 42\n"

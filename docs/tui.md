@@ -65,7 +65,7 @@ Use **Shift+Tab** to cycle through the modes available in the current context. T
 | Analyze results | Ask about checked results for the selected run. |
 | Follow up | Include the previous question and answer summary with the new question. |
 
-**Y** sends a reviewed message once. Where offered, **A** remembers the send decision for this session under the same mission, provider, model, requested effort, mode, workspace scope and roster. It cannot approve a grant or start a proposed program. Streaming text is provisional. Wait for the recorded answer. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
+**Y** sends a reviewed message once. Where offered, **A** remembers the send decision for this session under the same mission, provider, model, requested effort, mode, workspace scope and roster. It cannot approve a grant or start a proposed program. Streaming text is provisional. You can type the next message while the answer arrives. If you press **Enter** early, the draft stays in the composer. Wait for the recorded answer and press **Enter** again to send it. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
 
 ## Choose a model and devices
 

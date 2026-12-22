@@ -1152,6 +1152,19 @@ impl Live {
         // Slash commands always retain their original meaning. Changing the
         // composer selects an existing review path, never an automatic send.
         let explicit = cmd.starts_with('/') || (cmd.starts_with("@mission-") && args.is_empty());
+        // Enter consumes the editor line. A streamed answer can look complete
+        // before its turn is recorded. Keep the next prompt in the composer
+        // without queuing it or treating it as command history.
+        if self.stream.is_some()
+            && (!explicit
+                || matches!(
+                    cmd,
+                    "/team" | "/design" | "/matrix" | "/analyze" | "/followup" | "/draft"
+                ))
+        {
+            self.editor.paste(&input)?;
+            bail!(ui_text!("finish the current request first"));
+        }
         let (cmd, args) = match (explicit, self.compose) {
             (false, Compose::Analyze) => ("/analyze", input.as_str()),
             (false, Compose::FollowUp) => ("/followup", input.as_str()),

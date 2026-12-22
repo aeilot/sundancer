@@ -102,6 +102,12 @@ def test(root, agent):
         assert "private-event" not in ui.screen() and "Final text." not in ui.screen()
         ui.send("my draft")
         ui.expect("my draft")
+        # A provider can stream the complete text before recording the turn.
+        # Submitting early must neither erase the next message nor queue it.
+        ui.send("\r")
+        ui.expect("finish the current request first")
+        ui.settle()
+        assert "my draft" in ui.screen(), ui.screen()
         (root / "next").touch()
         ui.expect("Live answer. Final text.")
         ui.expect("Draft reply")
