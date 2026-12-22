@@ -249,20 +249,7 @@ fn waiting_work_starts_by_priority_without_stopping_running_jobs() {
     ctl.serve();
     arch.join(&ctl);
     arch.serve_with(&["--slots", "gpu=1"]);
-    let gate = root.join("gate");
-    let log = root.join("started.log");
-    fs::create_dir(&gate).unwrap();
-    let script = root.join("gate.sh");
-    fs::write(
-        &script,
-        format!(
-            "echo $1 >> {log}\nwhile [ ! -e {gate}/$1 ]; do sleep 0.05; done\n",
-            log = log.display(),
-            gate = gate.display()
-        ),
-    )
-    .unwrap();
-    let path = script.to_str().unwrap();
+    let (script, gate, log) = gate_script(root);
     for (id, pool) in [("g-gpu", "gpu"), ("g-gpu2", "gpu"), ("g-cpu", "cpu")] {
         ok(
             &arch.home,
@@ -276,11 +263,13 @@ fn waiting_work_starts_by_priority_without_stopping_running_jobs() {
                 "--mission",
                 "m1",
                 "--script",
-                path,
+                &script,
                 "--interpreter",
                 "/bin/sh",
                 "--arg",
                 "a,b,c,d,e,f",
+                "--timeout",
+                "90",
                 "--pool",
                 pool,
             ],

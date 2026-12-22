@@ -102,24 +102,6 @@ fn local_outcome(dev: &Device, attempt: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A script that logs its start and blocks until `gate/<arg>` exists.
-fn gate_script(root: &Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
-    let gate = root.join("gate");
-    let log = root.join("started.log");
-    fs::create_dir_all(&gate).unwrap();
-    let script = root.join("gate.sh");
-    fs::write(
-        &script,
-        format!(
-            "echo $1 >> {log}\nwhile [ ! -e {gate}/$1 ]; do sleep 0.05; done\n",
-            log = log.display(),
-            gate = gate.display()
-        ),
-    )
-    .unwrap();
-    (script.to_str().unwrap().to_owned(), gate, log)
-}
-
 fn started(log: &Path) -> Vec<String> {
     fs::read_to_string(log)
         .unwrap_or_default()
@@ -146,6 +128,8 @@ fn grant(worker: &Device, id: &str, peer: &Device, script: &str) {
             "/bin/sh",
             "--arg",
             "a,b,c,d,x,y",
+            "--timeout",
+            "90",
         ],
     );
 }

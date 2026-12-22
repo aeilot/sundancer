@@ -127,8 +127,8 @@ fn an_exhausted_agent_hands_analysis_over_without_restarting_the_experiment() {
     fs::write(
         &script,
         format!(
-            "while [ ! -e {gate}/go ]; do sleep 0.05; done\necho \"n,v\\n$1,$(($1*$1))\" > \"$SUNDANCER_OUTPUT_DIR/r.csv\"\n",
-            gate = gate.display()
+            "{}\necho \"n,v\\n$1,$(($1*$1))\" > \"$SUNDANCER_OUTPUT_DIR/r.csv\"\n",
+            wait_for_gate(&gate, "go")
         ),
     )
     .unwrap();
@@ -149,6 +149,8 @@ fn an_exhausted_agent_hands_analysis_over_without_restarting_the_experiment() {
             "/bin/sh",
             "--arg",
             "1..4",
+            "--timeout",
+            "90",
         ],
     );
     let results = root.join("results");

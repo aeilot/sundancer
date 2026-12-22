@@ -2,10 +2,39 @@
 #![allow(dead_code)]
 use serde_json::Value;
 use std::{
+    fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
 };
+
+fn shell_path(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+/// Detached tasks survive the controller. End the wait if a failed test
+/// removes its temporary directory. The grant timeout also bounds a crash.
+pub fn wait_for_gate(gate: &Path, flag: &str) -> String {
+    let dir = shell_path(gate);
+    format!("while [ ! -e {dir}/\"{flag}\" ]; do [ -d {dir} ] || exit 125; sleep 0.05; done")
+}
+
+pub fn gate_script(root: &Path) -> (String, PathBuf, PathBuf) {
+    let gate = root.join("gate");
+    let log = root.join("started.log");
+    fs::create_dir_all(&gate).unwrap();
+    let script = root.join("gate.sh");
+    fs::write(
+        &script,
+        format!(
+            "echo \"$1\" >> {}\n{}\n",
+            shell_path(&log),
+            wait_for_gate(&gate, "$1")
+        ),
+    )
+    .unwrap();
+    (script.to_str().unwrap().to_owned(), gate, log)
+}
 
 pub fn sd(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sundancer"))
