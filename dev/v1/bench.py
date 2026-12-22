@@ -25,8 +25,10 @@ SUITES["remote"] = ("remote-leaves", "remote-chain")
 SUITES["local"] = ("local",)
 SUITES["snapshot"] = ("snapshot",)
 SUITES["grants"] = ("local-grants", "remote-grants")
+SUITES["layered"] = ("layered-25", "layered-250")
 EXPECTED.update(dict.fromkeys(SUITES["remote"], 8))
 EXPECTED.update(dict.fromkeys(SUITES["grants"], 16))
+EXPECTED.update(dict.fromkeys(SUITES["layered"], 24))
 EXPECTED["snapshot"] = 2
 # Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
 PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
@@ -92,6 +94,10 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
             if (row.get("grants") != expected or min(preview, run) <= 0
                     or not math.isclose(preview + run, row["wall_ms"])):
                 raise ValueError("incompatible multi-grant workload")
+        if label in SUITES["layered"]:
+            if (row.get("slots") != 6 or row.get("edges") != 96 or row.get("delay_ms") != int(label.split("-")[1])
+                    or not 0 <= row.get("first_leaf_ms", -1) <= row["wall_ms"]):
+                raise ValueError("incompatible layered pipeline")
         if label == "chat" and (row["reported_calls"] != row["model_calls"] or row["total_tokens"] != 4500
                                 or [row[f"{k}_tokens"] for k in ("input", "cached_input", "cache_write", "output")]
                                 != [2800, 1000, 0, 700]):
@@ -118,8 +124,14 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
         floor, best_product = ideal_matrix(label, scale, prices, tasks, slots)
         if any(r["ideal_ms"] != floor for r in rows):
             raise ValueError("incompatible matrix workload")
-        result["ideal_throughput_fraction"] = floor / ms
-        result["ideal_roi_fraction"] = math.sqrt(best_product / (ms * units))
+    elif label in SUITES["layered"]:
+        delay = rows[0]["delay_ms"]
+        floor = 4 * delay
+        best_product = floor * cost(dict(attempts=expected, worker_ms=expected * delay), prices)
+    else:
+        return result
+    result["ideal_throughput_fraction"] = floor / ms
+    result["ideal_roi_fraction"] = math.sqrt(best_product / (ms * units))
     return result
 
 
@@ -157,7 +169,7 @@ def compare(summary, reference, max_cost_ratio=None, min_speedup=None):
 
 def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     from bench_chat import measure_chat
-    from bench_policy import grant_trials, matrix_trials, pipeline_trials
+    from bench_policy import grant_trials, layered_trials, matrix_trials, pipeline_trials
     from bench_system import measure_system
 
     for label, run in [("system", measure_system), ("chat", measure_chat)]:
@@ -175,6 +187,9 @@ def trials(suite, repeats, scale, roi=None, tasks=8, slots=1):
     if suite == "grants":
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from grant_trials(Path(tmp), repeats)
+    if suite == "layered":
+        with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+            yield from layered_trials(Path(tmp), repeats)
     if suite in ("all", "matrix", "local"):
         with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
             yield from matrix_trials(Path(tmp), repeats, scale, roi, tasks, slots, local_only=suite == "local")

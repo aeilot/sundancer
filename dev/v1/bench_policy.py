@@ -44,6 +44,35 @@ def _batches(attempts):
     return batches
 
 
+def _run_pipeline(env, spec, device, outputs):
+    launch = json.loads(native(env, "pipeline", "start", "-", data=json.dumps(spec)))
+    native(env, "job", "wait", launch["job"])
+    result = json.loads(native(env, "pipeline", "status", spec["id"]))
+    assert result["state"] == "succeeded", result
+    progress = result["stages"]
+    assert outputs.keys() == progress.keys()
+    attempts = {}
+    for item in spec["stages"]:
+        key = item["id"]
+        attempt, = progress[key]["attempts"]
+        assert attempt["target"]["device"] == device
+        assert attempt["target"]["grant"] == item["targets"][0]["grant"]
+        receipt = attempt["receipt"]
+        artifact, = receipt["artifacts"]
+        assert receipt["verified"] and artifact["name"] == "data.txt"
+        assert artifact["digest"] == hashlib.sha256(outputs[key]).hexdigest()
+        assert receipt["program_digest"] == item["digest"]
+        for dep in item["needs"]:
+            assert attempt["created_ms"] >= progress[dep]["attempts"][0]["receipt"]["updated_ms"]
+        attempts[key] = attempt
+    assert len({a["id"] for a in attempts.values()}) == len(progress) == len(spec["stages"])
+    start = result["created_ms"]
+    sample = dict(wall_ms=result["updated_ms"] - start, batches=_batches(attempts.values()),
+                  worker_ms=sum(a["receipt"]["metrics"]["elapsed_ms"] for a in attempts.values()),
+                  attempts=len(attempts), verified=len(progress))
+    return {k: a["created_ms"] - start for k, a in attempts.items()}, sample
+
+
 def pipeline_trials(root: Path, repeats: int, remote=False):
     """Execute one four-stage chain plus four independent tasks in two slots."""
     env = _env(root, "local")
@@ -70,29 +99,48 @@ def pipeline_trials(root: Path, repeats: int, remote=False):
         for label, trial in _pairs(labels, repeats):
             order = leaves + chain if label == labels[0] else chain + leaves
             spec = dict(id=f"{label}-{trial}", mission="lab", parallelism=2, stages=order)
-            launch = json.loads(native(env, "pipeline", "start", "-", data=json.dumps(spec)))
-            native(env, "job", "wait", launch["job"])
-            result = json.loads(native(env, "pipeline", "status", spec["id"]))
-            assert result["state"] == "succeeded", result
-            progress = result["stages"]
-            attempts = []
-            for item in order:
-                attempt, = progress[item["id"]]["attempts"]
-                assert attempt["target"]["device"] == target
-                receipt = attempt["receipt"]
-                assert receipt["verified"] and receipt["artifacts"][0]["name"] == "data.txt"
-                assert receipt["artifacts"][0]["digest"] == hashlib.sha256(b"private-data\n").hexdigest()
-                assert receipt["program_digest"] == grant["digest"]
-                for dep in item["needs"]:
-                    assert attempt["created_ms"] >= progress[dep]["attempts"][0]["receipt"]["updated_ms"]
-                attempts.append(attempt)
-            assert len({a["id"] for a in attempts}) == len(progress) == 8
+            outputs = {item["id"]: b"private-data\n" for item in order}
+            starts, sample = _run_pipeline(env, spec, target, outputs)
             calls = _calls(env, worker) if remote else _calls(env)
-            start = result["created_ms"]
-            yield label, dict(wall_ms=result["updated_ms"] - start, batches=_batches(attempts),
-                              worker_ms=sum(a["receipt"]["metrics"]["elapsed_ms"] for a in attempts),
-                              chain_start_ms=progress["chain0"]["attempts"][0]["created_ms"] - start,
-                              attempts=len(attempts), verified=len(progress), model_calls=calls)
+            yield label, dict(sample, chain_start_ms=starts["chain0"], model_calls=calls)
+
+
+def _layered_stages(grant, digest):
+    # Match overlapping_windows(6, 0) in the Rust scheduler tests.
+    parents = [[] for _ in range(16)]
+    parents.extend([[(6 + i + j) % 16 for j in range(12)] for i in range(6)])
+    parents.extend([list(range(12)), list(range(12))])
+    return [dict(id=f"s{i}", args=[str(i + 1)], needs=[f"s{j}" for j in sorted(deps)],
+                 targets=[dict(device="@local", grant=grant)], digest=digest, expect=["data.txt"])
+            for i, deps in enumerate(parents)]
+
+
+def layered_trials(root: Path, repeats: int):
+    """Run a four-wave graph with two different ratios of work to startup time."""
+    env = _env(root, "local")
+    outputs = {f"s{i}": f"{i + 1}\n".encode() for i in range(24)}
+    layouts = {}
+    with serve(env):
+        owner = native(env, "node", "id")
+        for delay in (25, 250):
+            label = f"layered-{delay}"
+            script = root / f"{label}.sh"
+            script.write_text(f'set -eu\nsleep {delay / 1000:.3f}\n'
+                              'printf "%s\\n" "$1" > "$SUNDANCER_OUTPUT_DIR/data.txt"\n')
+            grant = json.loads(native(env, "grant", "add", "--peer", owner, "--mission", "lab",
+                                      "--id", label, "--script", script, "--interpreter", "/bin/sh",
+                                      "--arg", "1..24", "--output", "data.txt",
+                                      "--max-runs", str(24 * (repeats + 1))))
+            assert grant["digest"] == hashlib.sha256(script.read_bytes()).hexdigest()
+            layouts[label] = delay, _layered_stages(label, grant["digest"])
+        for label, trial in _pairs(tuple(layouts), repeats):
+            delay, stages = layouts[label]
+            spec = dict(id=f"{label}-{trial}", mission="lab", parallelism=6, stages=stages)
+            starts, sample = _run_pipeline(env, spec, owner, outputs)
+            yield label, dict(sample, delay_ms=delay, slots=spec["parallelism"],
+                              edges=sum(len(s["needs"]) for s in stages),
+                              first_leaf_ms=min(starts[s["id"]] for s in stages if s["needs"]),
+                              model_calls=_calls(env))
 
 
 def grant_trials(root: Path, repeats: int):
