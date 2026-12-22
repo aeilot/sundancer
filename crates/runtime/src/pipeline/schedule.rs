@@ -293,6 +293,11 @@ fn assess(
         if s.digest.as_ref().is_some_and(|d| d != &g.digest) {
             return Ok(Candidate::blocked(t, "script digest mismatch", false));
         }
+        if let Some(expected) = &s.requires.snapshot
+            && g.snapshot.as_ref() != Some(expected)
+        {
+            return Ok(Candidate::blocked(t, "snapshot mismatch", false));
+        }
         c.program_digest = Some(g.digest.clone());
         c.backend = Some(g.backend.clone());
         c.remaining = g.remaining_runs;

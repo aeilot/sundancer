@@ -9,6 +9,8 @@ pub(in crate::pipeline) struct Budget {
     required: usize,
     matched: usize,
     unassigned: Vec<String>,
+    /// No eligible or transient grant for a pinned script or snapshot.
+    pub(in crate::pipeline) incompatible: Vec<String>,
     /// Unmet first attempts even if every transient target recovers.
     shortfall: usize,
 }
@@ -26,6 +28,11 @@ impl Budget {
             self.required,
             self.shortfall,
             self.unassigned.join(", ")
+        );
+        ensure!(
+            self.incompatible.is_empty(),
+            "no compatible grant for pinned inputs in {}. Nothing started. Check the script digest, snapshot and worker requirements",
+            self.incompatible.join(", ")
         );
         Ok(())
     }
@@ -108,10 +115,20 @@ pub(in crate::pipeline) fn select<'a>(
 ) -> Selection {
     let mut ready = Vec::new();
     let mut future = Vec::new();
+    let mut incompatible = Vec::new();
     for stage in stages {
         let previous = progress.get(&stage.id);
         let attempts = previous.map_or(&[][..], |p| p.attempts.as_slice());
         let mut choices = rank(dev, snapshot, mission, stage, attempts);
+        // A pinned comparison is meaningful only if every requested input
+        // can run. Preserve normal best-effort scheduling for unpinned work.
+        if (stage.requires.snapshot.is_some() || stage.digest.is_some())
+            && !choices
+                .iter()
+                .any(|c| c.eligible || c.retryable || c.remaining == Some(0))
+        {
+            incompatible.push(stage.id.clone());
+        }
         // Keep a still-feasible finite placement on the next pass. This
         // is a preference only. Never pin stale grants, pool data or load.
         if attempts.is_empty()
@@ -137,7 +154,14 @@ pub(in crate::pipeline) fn select<'a>(
         let plans = if is_ready { &mut ready } else { &mut future };
         plans.push((stage.id.as_str(), choices));
     }
-    assign(snapshot, ready, future, reservations, slots)
+    let mut allocation = assign(snapshot, ready, future, reservations, slots);
+    if !incompatible.is_empty() {
+        if !allocation.budget.insufficient() {
+            allocation.budget.status = "incompatible";
+        }
+        allocation.budget.incompatible = incompatible;
+    }
+    allocation
 }
 
 pub(super) fn assign<'a>(
@@ -218,6 +242,7 @@ pub(super) fn assign<'a>(
             required,
             matched: required - unassigned.len(),
             unassigned,
+            incompatible: Vec::new(),
             shortfall,
         },
     }

@@ -756,3 +756,105 @@ fn activity_pages_past_an_entire_page_of_pipeline_children() {
     assert_eq!(items[2]["kind"], "task");
     assert_eq!(items[2]["device"], d.id);
 }
+
+#[test]
+fn matching_script_bytes_do_not_replace_a_pinned_input_snapshot() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    let runner = tmp.path().join("ci.sh");
+    let config = tmp.path().join("version");
+    fs::write(
+        &runner,
+        "cat version > \"$SUNDANCER_OUTPUT_DIR/data.txt\"\n",
+    )
+    .unwrap();
+    let [first, second] = ["old", "new"].map(|name| {
+        fs::write(&config, name).unwrap();
+        let snap = json(
+            &d.home,
+            &[
+                "snapshot",
+                "create",
+                "--file",
+                &format!("ci.sh={}", runner.display()),
+                "--file",
+                &format!("version={}", config.display()),
+            ],
+        );
+        let id = snap["id"].as_str().unwrap();
+        json(
+            &d.home,
+            &[
+                "grant",
+                "add",
+                "--peer",
+                &d.id,
+                "--mission",
+                "lab",
+                "--id",
+                name,
+                "--snapshot",
+                id,
+                "--run",
+                "ci.sh",
+                "--interpreter",
+                "/bin/sh",
+                "--output",
+                "data.txt",
+                "--max-runs",
+                "1",
+            ],
+        );
+        id.to_owned()
+    });
+    assert_ne!(first, second);
+    let mut graph = json!({"id":"pinned","mission":"lab","stages":[
+        {"id":"ci","requires":{"snapshot":second},"targets":[{"device":"@local","grant":"old"}],
+         "expect":["data.txt"]}
+    ]});
+    let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+    let stage = &preview["stages"]["ci"];
+    assert!(stage["preferred"].is_null());
+    assert_eq!(stage["candidates"][0]["reason"], "snapshot mismatch");
+    assert_eq!(preview["budget"]["status"], "incompatible");
+    assert_eq!(preview["budget"]["incompatible"], json!(["ci"]));
+    assert_eq!(preview["budget"]["shortfall"], 0);
+    assert!(
+        !sd(
+            &d.home,
+            &["pipeline", "start", "-"],
+            Some(&graph.to_string())
+        )
+        .status
+        .success()
+    );
+    graph["stages"][0]["targets"] =
+        json!([{"device":"@local","grant":"old"},{"device":"@local","grant":"new"}]);
+    let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(preview["stages"]["ci"]["preferred"]["grant"], "new");
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "pinned");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert_eq!(
+        result["stages"]["ci"]["attempts"][0]["receipt"]["program_snapshot"],
+        second
+    );
+    assert_eq!(
+        json(&d.home, &["pipeline", "read", "pinned", "ci", "data.txt"])["content"],
+        "new"
+    );
+    graph["stages"][0]["requires"]["snapshot"] = json!(first);
+    let next = input(&d, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(next["stages"]["ci"]["preferred"]["grant"], "old");
+    graph["stages"][0]["requires"]["snapshot"] = json!("mutable-label");
+    assert!(
+        !sd(
+            &d.home,
+            &["pipeline", "preview", "-"],
+            Some(&graph.to_string())
+        )
+        .status
+        .success()
+    );
+}

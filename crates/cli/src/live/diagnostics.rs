@@ -51,6 +51,7 @@ pub(super) fn reason(reason: &str) -> &str {
         "arguments or outputs outside grant" => {
             ui_text!("arguments or outputs outside grant. Compare with /grants.")
         }
+        "snapshot mismatch" => ui_text!("Snapshot mismatch. Verify the input ID on each worker."),
         "script digest mismatch" => {
             ui_text!("script digest mismatch. Review the source before requesting access.")
         }

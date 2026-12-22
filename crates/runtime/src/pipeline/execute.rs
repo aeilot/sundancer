@@ -118,6 +118,11 @@ impl Dispatch<'_> {
                 "unexpected arguments or grant on task receipt",
             ));
         }
+        if let Some(expected) = &self.stage.requires.snapshot
+            && receipt["program_snapshot"] != *expected
+        {
+            return Ok(Next::Review("unexpected input snapshot on task receipt"));
+        }
         let state = receipt["state"].as_str().unwrap_or("unknown").to_owned();
         a.state = state.clone();
         if receipt["terminal"] != true {

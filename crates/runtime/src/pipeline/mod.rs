@@ -85,6 +85,9 @@ pub struct Target {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Requirements {
+    /// Exact, already authorized Strata manifest. This never transfers files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
     pub os: Option<String>,
     pub arch: Option<String>,
     pub min_cpus: Option<u32>,
@@ -160,7 +163,8 @@ impl Spec {
             }
             let r = &stage.requires;
             ensure!(
-                r.os.as_deref().is_none_or(valid_id)
+                r.snapshot.as_deref().is_none_or(crate::strata::valid_id)
+                    && r.os.as_deref().is_none_or(valid_id)
                     && r.arch.as_deref().is_none_or(valid_id)
                     && r.min_cpus != Some(0)
                     && r.min_memory_mib != Some(0)
@@ -181,12 +185,13 @@ impl Spec {
                     stage.args.is_empty()
                         && stage.expect.is_empty()
                         && stage.digest.is_none()
+                        && stage.requires.snapshot.is_none()
                         && (!stage.needs.is_empty()
                             || stage
                                 .targets
                                 .iter()
                                 .all(|t| t.device == dev.id().to_string())),
-                    "remote analysis needs prior stages. Analysis accepts no task arguments, digests or output paths"
+                    "remote analysis needs prior stages. Analysis accepts no task arguments, snapshots, digests or output paths"
                 );
                 ensure!(
                     !analysis.question.trim().is_empty()

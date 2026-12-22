@@ -234,7 +234,8 @@ impl<'a> Harness<'a> {
                 "progress":status["progress"]
             },
             "artifacts":artifacts,
-            "program_digest":status["program"]["digest"]
+            "program_digest":status["program"]["digest"],
+            "program_snapshot":status["program"]["snapshot"]
         }))
     }
 

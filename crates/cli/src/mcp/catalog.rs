@@ -172,6 +172,7 @@ fn pipelines() -> Vec<Value> {
     let requirements = object(
         json!({
             "os":{"type":"string"},"arch":{"type":"string"},
+            "snapshot":{"type":"string","pattern":"^s-[a-fA-F0-9]{32}$","description":"Require an existing script grant on this exact input snapshot. No file transfer."},
             "min_cpus":{"type":"integer","minimum":1},"min_memory_mib":{"type":"integer","minimum":1},
             "gpu":{"type":"string","enum":["any","apple","nvidia","amd","intel"]},
             "runtime":{"type":"string","enum":["sh","python","node","ruby","bash","cargo","rustc"]},

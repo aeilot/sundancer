@@ -79,6 +79,9 @@ async fn place(
         } else if allocation.budget.insufficient() {
             s.state = Phase::NeedsReview;
             s.reason = "insufficient grant budget for remaining stages".into();
+        } else if !allocation.budget.incompatible.is_empty() {
+            s.state = Phase::NeedsReview;
+            s.reason = "no compatible grant for pinned inputs".into();
         } else if waiting {
             s.reason = "waiting for dependencies".into();
         } else if allocation.round.contains(&stage.id) {

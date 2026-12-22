@@ -143,6 +143,7 @@ fn build(
             "only earlier stages can supply context"
         );
         let mut digest = None;
+        let mut requires = crate::pipeline::Requirements::default();
         let mut targets = Vec::new();
         for index in step.choices.iter().copied() {
             let selected = choices.get(index).context("unknown catalog choice")?;
@@ -159,6 +160,11 @@ fn build(
                     digest.as_ref().is_none_or(|d| d == &g.digest),
                     "alternative scripts differ"
                 );
+                ensure!(
+                    digest.is_none() || g.snapshot == requires.snapshot,
+                    "alternative script inputs differ"
+                );
+                requires.snapshot = g.snapshot.clone();
                 digest = Some(g.digest.clone());
             }
             if step.choices.len() == 1 {
@@ -179,7 +185,7 @@ fn build(
                 .map(|n| format!("step-{}", n + 1))
                 .collect(),
             targets,
-            requires: Default::default(),
+            requires,
             max_attempts: 1,
             args: step.args,
             expect: step.expect,

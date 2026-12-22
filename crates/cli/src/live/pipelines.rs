@@ -58,11 +58,8 @@ impl Action {
                 }
                 let preview = runtime::preview(dev, &spec).await?;
                 let lines = review(&spec, &preview, fleet);
-                if preview["budget"]["status"] == "insufficient" {
-                    return Ok(Answer::Page(
-                        ui_text!("Insufficient grant budget").into(),
-                        lines,
-                    ));
+                if let Some(title) = blocked(&preview) {
+                    return Ok(Answer::Page(title.into(), lines));
                 }
                 Ok(Answer::Confirm(
                     ui_format!("Review pipeline   /   {}", spec.id),
@@ -202,6 +199,14 @@ async fn history(dev: &Device, fleet: &Fleet, mission: Option<&str>) -> Result<A
     Ok(Answer::Picker(menu))
 }
 
+pub(super) fn blocked(preview: &Value) -> Option<&'static str> {
+    match preview["budget"]["status"].as_str() {
+        Some("insufficient") => Some(ui_text!("Insufficient grant budget")),
+        Some("incompatible") => Some(ui_text!("No compatible grant for pinned inputs")),
+        _ => None,
+    }
+}
+
 pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String> {
     let calls: usize = spec
         .stages
@@ -243,6 +248,9 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
         Some("insufficient") => {
             lines.push(ui_text!("Insufficient grant budget").into());
             lines.push(ui_format!("At least {} more uses needed. Nothing started. Check /grants and request access or change targets.",preview["budget"]["shortfall"]));
+        }
+        Some("incompatible") => {
+            lines.push(ui_text!("No compatible grant for pinned inputs").into());
         }
         Some("unconfirmed") => {
             lines.push(ui_text!("Some targets are unconfirmed. Check their status below.").into())

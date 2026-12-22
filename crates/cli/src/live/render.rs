@@ -1024,6 +1024,7 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
         ui_text!("exhausted"),
         ui_text!("No attempts left"),
         ui_text!("Insufficient grant budget"),
+        ui_text!("No compatible grant for pinned inputs"),
         ui_text!("Some targets are unconfirmed. Check their status below."),
         ui_text!("uncapped attempts"),
         ui_text!("all eligible files"),

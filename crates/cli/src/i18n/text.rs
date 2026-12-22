@@ -6747,4 +6747,18 @@ text_catalog! {
         "통계, 버전과 플랫폼을 로컬에만 저장합니다.",
         "Exporta recuentos, versión y plataforma en local. Sin subir datos."
     ],
+    "Snapshot mismatch. Verify the input ID on each worker." => [
+        "快照不匹配。请在各执行端核对输入快照 ID。",
+        "快照不匹配。請在各執行端核對輸入快照 ID。",
+        "スナップショットが一致しません。各ワーカーの入力 ID を確認してください。",
+        "스냅샷이 일치하지 않습니다. 각 워커에서 입력 ID를 확인하세요.",
+        "La instantánea no coincide. Comprueba el ID de entrada en cada equipo."
+    ],
+    "No compatible grant for pinned inputs" => [
+        "没有与指定输入匹配的授权",
+        "沒有與指定輸入匹配的授權",
+        "指定した入力に対応する許可がありません",
+        "지정한 입력과 일치하는 권한이 없습니다",
+        "No hay autorización compatible con las entradas fijadas"
+    ],
 }

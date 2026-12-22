@@ -147,9 +147,9 @@ pub(super) async fn review(
         return Ok(Answer::Pipeline(plan.id.clone()));
     }
     let preview = pipeline::preview(dev, plan).await?;
-    if preview["budget"]["status"] == "insufficient" {
+    if let Some(title) = pipelines::blocked(&preview) {
         return Ok(Answer::Page(
-            ui_text!("Insufficient grant budget").into(),
+            title.into(),
             pipelines::review(plan, &preview, fleet),
         ));
     }
