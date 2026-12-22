@@ -861,3 +861,57 @@ fn a_busy_worker_does_not_give_one_grant_two_independent_budgets() -> Result<()>
     assert_eq!(selection.choices["s1"][0].remaining, Some(1));
     Ok(())
 }
+
+#[test]
+fn busy_targets_preserve_feasible_placements_across_two_chains() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dev = Device::open(&tmp.path().join("controller"))?;
+    let (mut snapshot, targets) = fixture(3, 1);
+    // Two uses of the busy worker's grant. Only one root and the other
+    // chain's dependent stage require that worker to be idle.
+    let busy = snapshot.nodes.get_mut(&targets[0].device).unwrap();
+    busy.capabilities["resources"]["load_1m"] = json!(8);
+    let Lookup::Script(grant) = busy.grants.values_mut().next().unwrap() else {
+        unreachable!()
+    };
+    grant.max_runs = Some(2);
+    grant.remaining_runs = Some(2);
+    let mut stages: Vec<_> = (0..4).map(|i| stage(i, &targets)).collect();
+    stages[2].needs = vec!["s0".into()];
+    stages[3].needs = vec!["s1".into()];
+    stages[0].requires.max_load_per_cpu = Some(0.25);
+    stages[3].requires.max_load_per_cpu = Some(0.25);
+
+    for code in 0..7usize.pow(4) {
+        let mut masks = configure(&mut stages, &targets, code);
+        let mut left = [2, 1, 1, 0];
+        let best = optimum(&masks, left);
+        let selection = select(
+            &dev,
+            &snapshot,
+            "lab",
+            stages.iter(),
+            &BTreeMap::new(),
+            BTreeMap::new(),
+            2,
+        );
+        assert_eq!(json!(selection.budget)["shortfall"], 4 - best, "{code}");
+        // Fix every current choice and exhaustively complete the remaining
+        // stages as if load had subsided. No earlier choice may strand a use.
+        let mut picked = 0;
+        for (stage, mask) in stages.iter().zip(&mut masks) {
+            let Some(c) = selection.choices[&stage.id].iter().find(|c| c.eligible) else {
+                continue;
+            };
+            let target = targets.iter().position(|t| t == &c.target).unwrap();
+            assert!(target != 0 || stage.requires.max_load_per_cpu.is_none());
+            assert_ne!(*mask & (1 << target), 0);
+            assert!(left[target] > 0);
+            left[target] -= 1;
+            *mask = 0;
+            picked += 1;
+        }
+        assert_eq!(picked + optimum(&masks, left), best, "{code}");
+    }
+    Ok(())
+}
