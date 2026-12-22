@@ -128,6 +128,7 @@ impl Remote {
         let mut next = worker.call("pilot.submit", json!(call)).await;
         let mut pause = Duration::from_millis(150);
         let mut reconnects = 0;
+        let mut subscribed = false;
         loop {
             match next {
                 Ok(v) => {
@@ -135,6 +136,21 @@ impl Remote {
                     match v["state"].as_str() {
                         Some("finished") => {
                             return Ok(serde_json::from_value(v["outcome"].clone())?);
+                        }
+                        Some("pending") if !subscribed => {
+                            subscribed = true;
+                            // An interrupted wait never resubmits the call.
+                            let _ = tokio::time::timeout_at(
+                                deadline,
+                                crate::delegation::wait_ready(worker, &call.id),
+                            )
+                            .await?;
+                            next = tokio::time::timeout_at(
+                                deadline,
+                                worker.call("pilot.result", json!({"id":call.id})),
+                            )
+                            .await?;
+                            continue;
                         }
                         Some("pending") => {}
                         _ => bail!("unknown outcome"),

@@ -171,3 +171,99 @@ fn committed_work_continues_without_quorum() {
 fn revoked_grant_blocks_already_queued_work() {
     disconnect(false, true)
 }
+
+#[test]
+fn asynchronous_admission_respects_both_run_and_pool_limits() {
+    for (mode, pool, per_device) in [("offline", 4, 2), ("offline", 2, 4), ("online", 2, 4)] {
+        let root = tempfile::tempdir().unwrap();
+        let mut node = Device::new(root.path(), "worker");
+        node.serve_with(&["--slots", &format!("cpu={pool}")]);
+        let script = root.path().join("work.sh");
+        let log = root.path().join("events");
+        fs::write(
+            &script,
+            format!(
+                r#"set -eu
+echo "start $1" >> '{log}'
+sleep 0.12
+echo "$1" > "$SUNDANCER_OUTPUT_DIR/value.txt"
+echo "end $1" >> '{log}'
+"#,
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        ok(
+            &node.home,
+            &[
+                "grant",
+                "add",
+                "--mission",
+                "batch",
+                "--peer",
+                &node.id,
+                "--id",
+                "limited",
+                "--script",
+                script.to_str().unwrap(),
+                "--interpreter",
+                "/bin/sh",
+                "--pool",
+                "cpu",
+                "--arg",
+                "1..8",
+                "--max-runs",
+                "8",
+                "--output",
+                "value.txt",
+                "--timeout",
+                "15",
+            ],
+        );
+        let target = format!("{}:limited", node.id);
+        let dest = root.path().join("results");
+        let cap = per_device.to_string();
+        let mut args = vec![
+            "matrix",
+            "run",
+            "--id",
+            "capped",
+            "--mission",
+            "batch",
+            "--target",
+            &target,
+            "--param",
+            "n=1..8",
+            "--expect",
+            "value.txt",
+            "--concurrency",
+            "4",
+            "--per-device",
+            &cap,
+            "--into",
+            dest.to_str().unwrap(),
+        ];
+        if mode == "offline" {
+            args.push("--offline");
+        }
+        let result = json(&node.home, &args);
+        assert_eq!(result["valid"], 8, "{result}");
+        assert_eq!(result["attempts"], 8);
+        let mut active = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut peak = 0;
+        let events = fs::read_to_string(log).unwrap();
+        for line in events.lines() {
+            let (event, id) = line.split_once(' ').unwrap();
+            match event {
+                "start" => assert!(seen.insert(id) && active.insert(id)),
+                "end" => assert!(active.remove(id)),
+                _ => panic!("unexpected event {line}"),
+            }
+            peak = peak.max(active.len());
+        }
+        assert_eq!(seen.len(), 8);
+        assert!(active.is_empty());
+        assert_eq!(peak, 2, "{mode} pool={pool} run={per_device}\n{events}");
+    }
+}

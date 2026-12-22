@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Check links and first-run examples
         run: python3 -B dev/check_docs.py
+      - name: Check benchmark accounting and acceptance limits
+        run: python3 -B dev/v1/test_bench.py
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
@@ -37,6 +39,9 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo +stable doc --workspace --locked --no-deps
       - run: cargo +stable test --workspace --locked
+      - name: Check scheduler objectives against exhaustive assignments
+        if: runner.os == 'Linux'
+        run: cargo +stable test --locked -p sundancer-runtime --lib bench_ -- --ignored --nocapture --test-threads=1
       - run: cargo +stable build --locked -p sundancer-cli
       - name: Exercise MCP with two isolated workers
         run: python3 -B examples/agent.py target/debug/sundancer

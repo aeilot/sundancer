@@ -27,6 +27,7 @@ fn workflows() -> Value {
     let routes = json!({"type":"object","additionalProperties":{"type":"string"},
         "description":"EndpointId to HOST:PORT, for devices LAN discovery cannot find"});
     let offline = json!({"type":"boolean","description":"Queue the current stage on workers. They keep running if the controller disconnects."});
+    let roi = json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Minimize the product of predicted completion time and cost. Set the fixed price per attempt in equivalent worker milliseconds. Omit to prioritize speed."});
     let retest = s(
         json!({
             "top":{"type":"integer","minimum":1,"description":"Top mean throughput inputs on the first device"},
@@ -54,14 +55,14 @@ fn workflows() -> Value {
             "each_target":{"type":"boolean"},
             "targets":{"type":"array","items":target},
             "routes":routes,
-            "offline":offline,"retest":retest,"concurrency":limit,"per_device":limit,
+            "offline":offline,"roi_attempt_ms":roi,"retest":retest,"concurrency":limit,"per_device":limit,
             "into":{"type":"string","description":"absolute results directory"}}),
             &["run","mission","params","targets","into"])},
         {"name":"start_workflow",
          "description":"Rerun a saved workflow as a new run in the background. Needs no model call.",
          "inputSchema": s(json!({
             "name":{"type":"string"},"run":{"type":"string"},
-            "offline":offline,"retest":retest,"concurrency":limit,"per_device":limit,
+            "offline":offline,"roi_attempt_ms":roi,"retest":retest,"concurrency":limit,"per_device":limit,
             "into":{"type":"string"},"repeats":{"type":"integer","minimum":1},
             "routes":routes}), &["name","run","into"])}
     ])
@@ -77,6 +78,7 @@ fn err(id: &Value, code: i64, message: &str) -> Value {
 
 pub async fn serve(dev: &Device, read_only: bool, allow_agents: bool) -> Result<()> {
     let tools = catalog::tools(read_only);
+    let remote = sundancer_runtime::harness::Connections::new(dev, 1);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
     while let Some(line) = lines.next_line().await? {
@@ -124,7 +126,7 @@ pub async fn serve(dev: &Device, read_only: bool, allow_agents: bool) -> Result<
                 if let Err(e) = catalog::check(&tools, name, &args, read_only) {
                     err(&id, -32602, &e.to_string())
                 } else {
-                    match call(dev, name, &args, allow_agents).await {
+                    match call(dev, &remote, name, &args, allow_agents).await {
                         Ok(v) => ok(
                             &id,
                             json!({"content":[{"type":"text","text":v.to_string()}],
@@ -142,6 +144,7 @@ pub async fn serve(dev: &Device, read_only: bool, allow_agents: bool) -> Result<
         stdout.write_all(format!("{reply}\n").as_bytes()).await?;
         stdout.flush().await?;
     }
+    remote.close().await;
     Ok(())
 }
 
@@ -177,6 +180,11 @@ fn settings(args: &Value) -> Result<matrix::Settings> {
     Ok(matrix::Settings {
         concurrency,
         priority: 0,
+        roi_attempt_ms: args
+            .get("roi_attempt_ms")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
         routes,
         per_device: args
             .get("per_device")
@@ -197,9 +205,7 @@ fn settings(args: &Value) -> Result<matrix::Settings> {
 
 async fn start(dev: &Device, spec: matrix::Spec, args: &Value, prefix: &str) -> Result<Value> {
     let settings = settings(args)?;
-    let approval = if (settings.offline || spec.retest.is_some())
-        && !Runs::open(dev.home())?.exists(&spec.run)?
-    {
+    let approval = if settings.needs_preview(&spec) && !Runs::open(dev.home())?.exists(&spec.run)? {
         Some(sundancer_runtime::plan::preview(dev, spec.clone(), settings.clone()).await?)
     } else {
         None
@@ -207,7 +213,13 @@ async fn start(dev: &Device, spec: matrix::Spec, args: &Value, prefix: &str) -> 
     controller::start(dev, &spec, settings, approval.as_ref(), prefix)
 }
 
-async fn call(dev: &Device, name: &str, args: &Value, allow_agents: bool) -> Result<Value> {
+async fn call(
+    dev: &Device,
+    remote: &sundancer_runtime::harness::Connections<'_>,
+    name: &str,
+    args: &Value,
+    allow_agents: bool,
+) -> Result<Value> {
     let home = dev.home();
     match name {
         "list_activity" => {
@@ -353,6 +365,6 @@ async fn call(dev: &Device, name: &str, args: &Value, allow_agents: bool) -> Res
             let (spec, _) = workflow::instantiate(home, &name, &run, &overrides, false)?;
             start(dev, spec, args, "workflow").await
         }
-        _ => crate::tasks::call(dev, name, args).await,
+        _ => crate::tasks::call(dev, remote, name, args).await,
     }
 }

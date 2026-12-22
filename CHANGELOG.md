@@ -4,7 +4,9 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
-- Pipelines can rearrange tentative choices to fit more ready stages within grant budgets. They prioritize downstream dependencies on a tie and verify completed tasks as soon as the worker signals an exit.
+- Pipelines can rearrange tentative choices to fit more stages within grant budgets, including preserving the only usable grant for a later dependency. They prioritize downstream dependencies on a tie and verify completed tasks as soon as the worker signals an exit.
+- Matrix and workflow runs can opt into [ROI scheduling](docs/scheduler.md) with `--roi`. MCP accepts the corresponding `roi_attempt_ms` price. Multi-slot workers can acknowledge queued work while starting earlier tasks.
+- Pipelines and MCP direct tasks reuse recently authenticated connections. Workers still check membership and grants for every operation. Analysis stages can request a completion notification before fetching the original receipt.
 - Shared matrices use recent matching receipts to estimate how much work each device can finish. Fixed per-device comparisons keep their original allocation. Run the [local benchmarks](dev/v1/bench.py) to compare verified output, completion time and resource use.
 
 ## [1.4.0](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)

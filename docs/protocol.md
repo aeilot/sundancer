@@ -33,7 +33,7 @@
 
 `queued` 表示节点已持久接单。请求也可能直接返回 `starting`、`running` 或终态。执行端按 `(peer, mission_id, attempt_id)` 去重。同一请求重放读取原状态，修改任务、grant 或参数返回 `CONFLICT`。新 Attempt 在同一写事务中核算执行预算，重放不重复计数。计划允许的明确失败或不完整结果才能进入下一次尝试。
 
-已有 Raft 组的 Mission 不允许直接 `task.submit`。控制端通过本机私有通道提出 `mission.assign`，必要时转发给 Leader。多数派提交后由目标 Worker 本地应用并检查 grant。提交成功不等于执行端已接单。目标设备已知拒绝时会保留拒绝原因。
+已有 Raft 组的 Mission 不允许直接 `task.submit` 或 `task.enqueue`。控制端通过本机私有通道提出 `mission.assign`，必要时转发给 Leader。多数派提交后由目标 Worker 本地应用并检查 grant。提交成功不等于执行端已接单。目标设备已知拒绝时会保留拒绝原因。
 
 `task.submit` 和 `mission.assign` 均支持可选的 `queue`，例如 `{"run":"first","slots":1}`。目标 Worker 按原发送者、Mission 和运行限制本机并行数。相同尝试 ID 不允许更换队列，同一队列不允许更改额度。`task.status` 回传队列信息，控制器核对任务、尝试、参数、授权和额度后再计算接单进度。普通请求可省略此字段。
 
@@ -50,6 +50,7 @@
 | `review.status` | `id` | 仅原发送者及原成员版本可读。已批准状态会重新检查授权。网络没有批准接口 |
 | `grant.list`、`grant.describe` | 空对象或 `mission_id, grant_id` | 仅列出调用方有效的脚本权限，含参数、摘要、输出、剩余次数及到期时间，隐藏主机路径 |
 | `task.submit` | 见上例 | 仅限直接分派，不能创建或扩大 grant |
+| `task.enqueue` | 与 `task.submit` 相同 | 同样的授权、去重、预算和准入规则。记录尝试后即可回复，Worker 异步启动。旧端明确返回 `UNSUPPORTED` 时可用同一 ID 改发 `task.submit` |
 | `task.list` | 可选 `mission, offset` | 1.1 新增。按接单倒序返回调用方仍有权限查看的单任务，每页最多 50 项。返回 `tasks` 和可为空的 `next_offset` |
 | `task.status`、`task.cancel` | `mission_id, attempt_id` | 只操作属于请求方的 Attempt，检查授权和当前状态 |
 | `event.subscribe` | `mission_id, source_id, after_seq` | `source_id` 是该请求方的 Attempt ID。首次从 0 开始，重连提交本地游标 |
@@ -59,6 +60,7 @@
 | `pilot.offer` | `mission_id, agent, scope?` | 单独授权后可读剩余次数、窗口和可选的 `installed` 可执行文件提示。不会启动模型 |
 | `pilot.submit` | `id, grant_id, mission_id, agent, question, brief, handoff, timeout_secs, scope?` | 一次分析或规划，按用途单独授权，先登记预算。分析 `brief` 上限 48 KiB，规划清单上限 32 KiB，问题上限 4096 字节，超时上限 600 秒 |
 | `pilot.result` | `id` | 在授权有效期内读取原回执。状态为 `pending`、`finished` 或 `unknown`。不启动推理 |
+| `pilot.wait` | `id` | 对已有调用等待至多 4 秒，检查当前成员和授权，返回 `id, ready`。收到通知、旧端不支持或连接中断时仍按原 ID 查询 `pilot.result`。通知不能作为完成证据 |
 
 Raft 复用节点控制流。`raft.append`、`raft.vote`、`raft.prevote`、`raft.snapshot` 和 `raft.transfer` 携带 `mission` 和 openraft 的 serde 结构。`mission.propose` 使用 `mission` 与 `command`，其中 `by` 必须等于已认证的直接发送者。`mission.status` 只对参与该组的节点开放。当前版本使用固定投票组。
 

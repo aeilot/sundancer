@@ -553,6 +553,33 @@ fn simultaneous_siblings_do_not_reserve_the_same_last_attempt() {
 }
 
 #[test]
+fn a_dependency_keeps_the_last_use_of_its_only_grant() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    let [a, b, c] = ["a", "b", "c"].map(|grant| {
+        program_with_budget(&d, &d, grant, SCRIPT, 1);
+        json!({"device":"@local","grant":grant})
+    });
+    let graph = json!({"id":"dependent","mission":"lab","parallelism":2,"stages":[
+        {"id":"root","targets":[a,b,c],"expect":["data.txt"]},
+        {"id":"middle","targets":[a,b],"needs":["root"],"expect":["data.txt"]},
+        {"id":"last","targets":[b],"needs":["middle"],"expect":["data.txt"]}
+    ]});
+    let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(preview["stages"]["root"]["preferred"]["grant"], "c");
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "dependent");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    for (stage, grant) in [("root", "c"), ("middle", "a"), ("last", "b")] {
+        let attempts = result["stages"][stage]["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["target"]["grant"], grant);
+        assert_eq!(attempts[0]["receipt"]["verified"], true);
+    }
+}
+
+#[test]
 fn a_single_slot_preserves_a_feasible_assignment_across_dispatches() {
     let tmp = tempdir().unwrap();
     let mut d = Device::new(tmp.path(), "controller");

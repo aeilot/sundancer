@@ -32,6 +32,10 @@ pub fn start(
         );
         let existing = runs.settings(run)?;
         ensure!(
+            existing.roi_attempt_ms == settings.roi_attempt_ms,
+            "cannot change the ROI objective on resume"
+        );
+        ensure!(
             existing.into == settings.into.canonicalize()?,
             "results directory changed"
         );

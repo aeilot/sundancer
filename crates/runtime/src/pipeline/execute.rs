@@ -10,7 +10,7 @@ use crate::{
 use anyhow::Context;
 use serde_json::json;
 use std::sync::Arc;
-use sundancer_beacon::{Dial, wire::Failure};
+use sundancer_beacon::wire::Failure;
 use sundancer_pilot::{Outcome, Status, quota::Quota};
 
 const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
@@ -28,6 +28,7 @@ pub(super) enum Next {
 
 pub(super) struct Dispatch<'a> {
     pub dev: &'a Device,
+    pub connections: &'a crate::harness::Connections<'a>,
     pub db: &'a Pipelines,
     pub pipeline: &'a Pipeline,
     pub stage: &'a Stage,
@@ -37,7 +38,7 @@ pub(super) struct Dispatch<'a> {
 
 impl Dispatch<'_> {
     pub async fn step(&self, a: &mut Attempt) -> Next {
-        let connection = Harness::connect(self.dev, &a.target.device, Dial::default()).await;
+        let connection = self.connections.open(&a.target.device, None).await;
         let Ok(h) = connection else {
             return if self.fresh {
                 Next::Unsent
@@ -55,20 +56,33 @@ impl Dispatch<'_> {
         };
         // Subscribe once on the acknowledged connection. A lost stream,
         // older worker or controller restart goes back to status by ID.
-        if self.fresh
-            && self.stage.analysis.is_none()
-            && matches!(result, Ok(Next::Poll(None)))
-            && let Ok(id) = crate::harness::attempt(&a.id)
-        {
-            return Next::Poll(Some(crate::events::Watch::start(
-                Arc::new(h.worker),
+        if self.fresh && matches!(result, Ok(Next::Poll(None))) {
+            if let Some(q) = &self.stage.analysis {
+                return Next::Poll(Some(crate::events::Watch::analyst(
+                    h.worker,
+                    a.id.clone(),
+                    q.timeout_secs,
+                    self.wake.clone(),
+                )));
+            }
+            let Ok(id) = crate::harness::attempt(&a.id) else {
+                return Next::Review("invalid direct task id");
+            };
+            // Event streams run independently of control requests. A pilot
+            // long poll above keeps its own connection until it completes.
+            let watch = crate::events::Watch::start(
+                h.worker.clone(),
                 &self.pipeline.spec.mission,
                 &id,
                 0,
                 self.wake.clone(),
-            )));
+            );
+            h.release();
+            return Next::Poll(Some(watch));
         }
-        h.close().await;
+        if result.is_ok() {
+            h.release();
+        }
         match result {
             Ok(next) => next,
             Err(e) if e.downcast_ref::<Failure>().is_some_and(|f| !f.retryable) => {

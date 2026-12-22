@@ -99,10 +99,8 @@ async fn connection(mut stream: TcpStream, token: &str, ctx: Arc<crate::Context>
         } else if req.method.starts_with("mission.") {
             handle(&ctx.groups, &req.method, req.params).await
         } else {
-            tokio::task::spawn_blocking(move || {
-                ctx.control(&ctx.dev.id().to_string(), &req.method, req.params)
-            })
-            .await?
+            let peer = ctx.dev.id().to_string();
+            ctx.request(peer, req.method, req.params).await
         };
         match result {
             Ok(v) => json!({"ok": v}),

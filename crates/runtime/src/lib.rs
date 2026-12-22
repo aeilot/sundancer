@@ -229,7 +229,7 @@ struct Context {
 }
 
 impl Context {
-    fn submit(&self, peer: &str, req: Submit) -> Result<Value> {
+    fn submit(&self, peer: &str, req: Submit, defer_launch: bool) -> Result<Value> {
         let attempt = AttemptRef {
             mission_id: req.mission_id.clone(),
             attempt_id: req.attempt_id.clone(),
@@ -238,21 +238,26 @@ impl Context {
             // Replicated missions must never bypass the quorum via task.submit.
             bail!(Refusal("DENIED"));
         }
-        let queued = req.queue.is_some();
+        let queued = defer_launch || req.queue.is_some();
         // Reuse the connection, never a transaction or authorization decision.
         let mut ledger = Ledger::open(self.dev.home())?;
-        self.enqueue(&mut ledger, peer, req)?;
+        let record = self.enqueue(&mut ledger, peer, req)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
         if queued || !matches!(self.admit(&ledger), Ok(false)) {
             self.groups.ready.notify_one();
+        }
+        if queued && record.phase == "queued" && record.inputs.is_none() {
+            // The committed row already confirms this exact request. No
+            // progress, provenance or artifact data is read through this path.
+            return Ok(view(&record, Some("queued"), None, None));
         }
         self.status(&mut ledger, peer, attempt, false)
     }
 
     /// Check a request against this device's grants and record it, once.
     /// Used for direct submissions and for committed Mission assignments.
-    fn enqueue(&self, ledger: &mut Ledger, peer: &str, req: Submit) -> Result<()> {
+    fn enqueue(&self, ledger: &mut Ledger, peer: &str, req: Submit) -> Result<ledger::Attempt> {
         ids(&[
             &req.mission_id,
             &req.task_id,
@@ -278,8 +283,7 @@ impl Context {
         if grant.snapshot.is_none() {
             ledger.argv(&grant, &req.args, None)?;
         }
-        ledger.accept(peer, &req)?;
-        Ok(())
+        ledger.accept(peer, &req)
     }
 
     /// Start waiting attempts while their pools have room: highest priority
@@ -472,6 +476,13 @@ impl Context {
         Ok(status)
     }
 
+    async fn request(self: Arc<Self>, peer: String, method: String, value: Value) -> Result<Value> {
+        if method == "pilot.wait" {
+            return delegation::wait(self, peer, value).await;
+        }
+        spawn_blocking(move || self.control(&peer, &method, value)).await?
+    }
+
     fn control(&self, peer: &str, method: &str, value: Value) -> Result<Value> {
         if self.dev.member(peer).is_err() {
             bail!(Refusal("DENIED"));
@@ -483,7 +494,7 @@ impl Context {
             }
             "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
             "pilot.offer" | "pilot.submit" | "pilot.result" => {
-                delegation::handle(&self.dev, peer, method, value)
+                delegation::handle(self, peer, method, value)
             }
             "snapshot.manifest" => sharing::describe(&self.dev, peer, value),
             "grant.describe" => {
@@ -511,7 +522,9 @@ impl Context {
                 Ok(json!(grants))
             }
             "task.list" => harness::list(&self.dev, peer, value),
-            "task.submit" => self.submit(peer, params(value)?),
+            "task.submit" | "task.enqueue" => {
+                self.submit(peer, params(value)?, method == "task.enqueue")
+            }
             "task.status" | "task.cancel" => {
                 let req = params(value)?;
                 self.status(
@@ -604,7 +617,7 @@ pub async fn serve(
                 let ctx = ctx.clone();
                 scans.spawn_blocking(move || {
                     let Ok(mut ledger) = Ledger::open(ctx.dev.home()) else { return true };
-                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(&mut ledger, by, req));
+                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(&mut ledger, by, req).map(drop));
                     let waiting = ctx.admit(&ledger);
                     !matches!((retry,waiting), (Ok(false),Ok(false)))
                 });
@@ -675,12 +688,10 @@ async fn handle(ctx: Arc<Context>, session: Session) -> Result<()> {
             reply(&mut tx, &frame, session.max).await?;
             continue;
         }
-        let worker = ctx.clone();
-        let who = peer.clone();
-        let value = spawn_blocking(move || worker.control(&who, &req.method, req.params))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r);
+        let value = ctx
+            .clone()
+            .request(peer.clone(), req.method, req.params)
+            .await;
         let frame = match value {
             Ok(result) => wire::success(&id, result),
             Err(err) => wire::failure(&id, code(&err)),

@@ -334,6 +334,70 @@ printf 'private log\n'
     assert_eq!(call(&ctl, "list_tasks", target)["tasks"], json!([]));
 }
 
+#[tokio::test]
+async fn pooled_connections_recheck_live_programs_grants_and_membership() {
+    let root = tempdir().unwrap();
+    let mut ctl = Device::new(root.path(), "ctl");
+    let mut worker = Device::new(root.path(), "worker");
+    ctl.serve();
+    worker.join(&ctl);
+    worker.serve();
+    let script = root.path().join("check.sh");
+    fs::write(&script, "exit 0\n").unwrap();
+    ok(
+        &worker.home,
+        &[
+            "grant",
+            "add",
+            "--id",
+            "check",
+            "--mission",
+            "ci",
+            "--peer",
+            &ctl.id,
+            "--script",
+            script.to_str().unwrap(),
+            "--interpreter",
+            "/bin/sh",
+            "--max-runs",
+            "1",
+        ],
+    );
+    let dev = sundancer_beacon::Device::open(&ctl.home).unwrap();
+    let pool = sundancer_runtime::harness::Connections::new(&dev, 1);
+    let route = Some(worker.addr.clone());
+    let first = pool.open(&worker.id, route.clone()).await.unwrap();
+    assert_eq!(
+        first.programs().await.unwrap()["programs"][0]["grant"],
+        "check"
+    );
+    first.release();
+    assert!(pool.open(&ctl.id, route.clone()).await.is_err());
+    ok(&worker.home, &["grant", "revoke", "check"]);
+    let second = pool.open(&worker.id, route.clone()).await.unwrap();
+    assert_eq!(second.programs().await.unwrap()["programs"], json!([]));
+    second.release();
+    let third = pool.open(&worker.id, route.clone()).await.unwrap();
+    let refused = third
+        .start("ci", "blocked", "check", vec![])
+        .await
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("DENIED"));
+    drop(third);
+    assert!(
+        Ledger::open(&worker.home)
+            .unwrap()
+            .queued()
+            .unwrap()
+            .is_empty()
+    );
+    let last = pool.open(&worker.id, route.clone()).await.unwrap();
+    last.release();
+    ok(&ctl.home, &["fleet", "remove", &worker.id]);
+    assert!(pool.open(&worker.id, route).await.is_err());
+    pool.close().await;
+}
+
 #[test]
 fn shared_files_are_paged_verified_and_scoped_to_the_granted_peer() {
     let dir = tempdir().unwrap();
