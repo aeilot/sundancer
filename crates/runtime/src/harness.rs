@@ -30,7 +30,7 @@ pub fn validate_task(task: &str) -> Result<()> {
     Ok(())
 }
 
-fn attempt(task: &str) -> Result<String> {
+pub(crate) fn attempt(task: &str) -> Result<String> {
     validate_task(task)?;
     Ok(format!("direct-{task}-1"))
 }

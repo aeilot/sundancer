@@ -9,13 +9,14 @@ use crate::{
 };
 use anyhow::Context;
 use serde_json::json;
+use std::sync::Arc;
 use sundancer_beacon::{Dial, wire::Failure};
 use sundancer_pilot::{Outcome, Status, quota::Quota};
 
 const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
 
 pub(super) enum Next {
-    Poll,
+    Poll(Option<crate::events::Watch>),
     Offline,
     Unsent,
     Success,
@@ -31,6 +32,7 @@ pub(super) struct Dispatch<'a> {
     pub pipeline: &'a Pipeline,
     pub stage: &'a Stage,
     pub fresh: bool,
+    pub wake: &'a Arc<tokio::sync::Notify>,
 }
 
 impl Dispatch<'_> {
@@ -51,6 +53,21 @@ impl Dispatch<'_> {
         } else {
             self.task(&h, a, stop).await
         };
+        // Subscribe once on the acknowledged connection. A lost stream,
+        // older worker or controller restart goes back to status by ID.
+        if self.fresh
+            && self.stage.analysis.is_none()
+            && matches!(result, Ok(Next::Poll(None)))
+            && let Ok(id) = crate::harness::attempt(&a.id)
+        {
+            return Next::Poll(Some(crate::events::Watch::start(
+                Arc::new(h.worker),
+                &self.pipeline.spec.mission,
+                &id,
+                0,
+                self.wake.clone(),
+            )));
+        }
         h.close().await;
         match result {
             Ok(next) => next,
@@ -90,7 +107,7 @@ impl Dispatch<'_> {
         let state = receipt["state"].as_str().unwrap_or("unknown").to_owned();
         a.state = state.clone();
         if receipt["terminal"] != true {
-            return Ok(Next::Poll);
+            return Ok(Next::Poll(None));
         }
         if let Some(prior) = &a.receipt
             && (prior["state"] != receipt["state"] || prior["artifacts"] != receipt["artifacts"])
@@ -252,7 +269,7 @@ impl Dispatch<'_> {
         }
         a.state = result["state"].as_str().unwrap_or("unknown").to_owned();
         match a.state.as_str() {
-            "pending" => return Ok(Next::Poll),
+            "pending" => return Ok(Next::Poll(None)),
             "finished" => {}
             _ => return Ok(Next::Review("unconfirmed agent outcome")),
         }

@@ -12,6 +12,10 @@ use std::{
 use tempfile::tempdir;
 
 fn program(worker: &Device, ctl: &Device, grant: &str, body: &str) -> Value {
+    program_with_budget(worker, ctl, grant, body, 3)
+}
+
+fn program_with_budget(worker: &Device, ctl: &Device, grant: &str, body: &str, runs: u32) -> Value {
     let script = worker.home.join(format!("{grant}.sh"));
     fs::write(&script, body).unwrap();
     json(
@@ -32,7 +36,7 @@ fn program(worker: &Device, ctl: &Device, grant: &str, body: &str) -> Value {
             "--output",
             "data.txt",
             "--max-runs",
-            "3",
+            &runs.to_string(),
         ],
     )
 }
@@ -546,4 +550,32 @@ fn simultaneous_siblings_do_not_reserve_the_same_last_attempt() {
         "spare"
     );
     assert_eq!(result["stages"]["d"]["candidates"][0]["eligible"], false);
+}
+
+#[test]
+fn a_single_slot_preserves_a_feasible_assignment_across_dispatches() {
+    let tmp = tempdir().unwrap();
+    let mut d = Device::new(tmp.path(), "controller");
+    d.serve();
+    let [a, b, c] = ["a", "b", "c"].map(|grant| {
+        program_with_budget(&d, &d, grant, SCRIPT, 1);
+        json!({"device":"@local","grant":grant})
+    });
+    let graph = json!({"id":"serial","mission":"lab","parallelism":1,"stages":[
+        {"id":"first","targets":[a,c],"expect":["data.txt"]},
+        {"id":"second","targets":[a,b],"expect":["data.txt"]},
+        {"id":"third","targets":[a,b],"expect":["data.txt"]}
+    ]});
+    let preview = input(&d, &["pipeline", "preview", "-"], &graph);
+    assert_eq!(preview["stages"]["first"]["preferred"]["grant"], "c");
+    assert!(ok(&d.home, &["job", "list"]).is_empty());
+    input(&d, &["pipeline", "start", "-"], &graph);
+    let result = finish(&d, "serial");
+    assert_eq!(result["state"], "succeeded", "{result}");
+    for (stage, grant) in [("first", "c"), ("second", "a"), ("third", "b")] {
+        let attempts = result["stages"][stage]["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["target"]["grant"], grant);
+        assert_eq!(attempts[0]["receipt"]["verified"], true);
+    }
 }

@@ -52,7 +52,7 @@ The [system overview](concepts.md) explains which machine stores each record, wh
 | 操作单任务 | [客户端接入](mcp.zh-CN.md#连接客户端) · [第二台设备](mcp.zh-CN.md#使用第二台设备) · [恢复与撤销](mcp.zh-CN.md#恢复与撤销) |
 | 运行实验 | [终端操作](tui.md) · [工作空间与 Mission](mission.md) · [工作流与复测](workflow.md) |
 | 分工与授权 | [工程架构](architecture.md) · [网络与配对](network.md) · [权限边界](permissions.md) |
-| 调度与恢复 | [队列与优先级](scheduler.md) · [状态与共识](state.md) · [快照与文件](vfs.md) |
+| 调度与恢复 | [队列与优先级](scheduler.md) · [调度与系统基准](benchmarks.md) · [状态与共识](state.md) · [快照与文件](vfs.md) |
 | 模型调用 | [只让 Master agent 规划](tui.md#只让-master-agent-规划) · [Agent 选择](pilot.md) · [判断额度状态](quota.md#如何判断额度状态) |
 | 工程参考 | [通信协议](protocol.md) · [数据模型与迁移](data-model.md) · [验收手册](acceptance.md) |
 
@@ -61,6 +61,7 @@ The [system overview](concepts.md) explains which machine stores each record, wh
 Read the [contribution guide](../CONTRIBUTING.md) for prerequisites, focused tests and pull requests. Run `python3 -B dev/check_docs.py` from the repository root to check local links and examples.
 
 - [Mission chat](../dev/v1/chat.py) and [pipeline acceptance](../dev/v1/pipeline.py) exercise approvals, dependent tasks, scoped analysis and recovery. [Nearby pairing](../dev/v1/nearby.py) uses two real terminals on an isolated multicast LAN.
+- [Loopback benchmarks](../dev/v1/bench.py) compare verified throughput and resource use against a reference binary. See the [methodology in Chinese](benchmarks.md) for exact scheduling checks and pricing assumptions.
 - [MCP demo](../examples/agent.py) runs two isolated workers. The [cross-system lab](../dev/v1/mcp.py) replays the documented requests from a native controller against a Linux container.
 - [First-run lab](../dev/m6/first_run.py) reads the manual experiment commands from the guide shipped with each archive.
 - [Terminal acceptance](../dev/v1/terminal.py) exercises real approvals, refusal, recovery and replay with fixed model responses.

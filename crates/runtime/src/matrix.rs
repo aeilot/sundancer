@@ -2,6 +2,8 @@
 //! dispatch attempts under a concurrency cap, retry clear failures with a new
 //! attempt, and collect one verified result per task. Every decision is a
 //! rule; no model is involved. State is kept in SQLite so a run can resume.
+mod placement;
+
 use crate::{
     Submit,
     client::{self, Worker},
@@ -905,6 +907,7 @@ struct Runner<'a> {
     watches: HashMap<String, crate::events::Watch>,
     wake: Arc<tokio::sync::Notify>,
     fallback: HashSet<String>,
+    online: placement::Online,
 }
 
 impl Runner<'_> {
@@ -989,22 +992,30 @@ impl Runner<'_> {
         self.finish(row, "refused", None, Some(code), None)
     }
 
-    fn apply(&self, row: &Row, status: &Value) -> Result<()> {
+    /// Return true only after validating the manifest and durably entering
+    /// collection. A failed transfer can then resume against the same attempt.
+    fn apply(&self, row: &Row, status: &Value) -> Result<bool> {
         let run = &self.spec.run;
         let state = status["state"].as_str().unwrap_or("unknown");
         let exit = status["exit_code"].as_i64();
         self.runs
             .observe(run, &row.attempt, status.get("progress"), None)?;
         if !terminal(state) {
-            if state == row.state {
-                return Ok(());
+            if state != row.state {
+                self.runs.set_attempt(run, &row.attempt, state, exit)?;
             }
-            return self.runs.set_attempt(run, &row.attempt, state, exit);
+            // Start subscriptions on the next pass without waiting
+            // for a poll. The normal pass still limits offline queue watches.
+            if matches!(row.state.as_str(), "submitting" | "committed") {
+                self.wake.notify_one();
+            }
+            return Ok(false);
         }
         match state {
             "succeeded" => {
                 let Ok(files) = client::artifacts(status) else {
-                    return self.refuse(row, "invalid artifact manifest");
+                    self.refuse(row, "invalid artifact manifest")?;
+                    return Ok(false);
                 };
                 if let Some(missing) = self
                     .spec
@@ -1020,7 +1031,9 @@ impl Runner<'_> {
                         None,
                     )
                 } else {
-                    self.runs.set_attempt(run, &row.attempt, "collecting", exit)
+                    self.runs
+                        .set_attempt(run, &row.attempt, "collecting", exit)?;
+                    return Ok(true);
                 }
             }
             "failed" | "timed_out" => self.finish(row, state, exit, Some(state), None),
@@ -1032,7 +1045,8 @@ impl Runner<'_> {
                 Some("outcome unknown, check the worker"),
                 None,
             ),
-        }
+        }?;
+        Ok(false)
     }
 
     async fn submit(&self, worker: &Worker, row: &Row, req: Submit) -> Result<Value> {
@@ -1119,7 +1133,6 @@ impl Runner<'_> {
     /// a connection error, or a change in authorization.
     fn progress(&mut self, worker: &Arc<Worker>, row: &Row) -> Result<bool> {
         if self.fallback.contains(&row.attempt)
-            || !matches!(**worker, Worker::Remote(_))
             || !matches!(
                 row.state.as_str(),
                 "starting" | "running" | "queued" | "accepted"
@@ -1236,8 +1249,9 @@ impl Runner<'_> {
                     self.refuse(row, "mismatched attempt")?;
                     return Ok(Outcome::Wait);
                 }
-                if row.state != "collecting" {
-                    self.apply(row, &status)?;
+                // Reuse the authorized terminal status in this pass. After
+                // interruption, a collecting row receives a fresh status.
+                if row.state != "collecting" && !self.apply(row, &status)? {
                     return Ok(Outcome::Wait);
                 }
                 if status["state"] != "succeeded" {
@@ -1246,6 +1260,7 @@ impl Runner<'_> {
                 }
                 match self.collect(&worker, row, &status).await {
                     Ok(receipt) => {
+                        self.learn(&receipt);
                         self.finish(row, "valid", None, None, Some(receipt))?;
                         return Ok(Outcome::Wait);
                     }
@@ -1259,10 +1274,12 @@ impl Runner<'_> {
                     Err(e) => e,
                 }
             }
+            Err(e) if row.state == "committed" && failure_code(&e) == Some("NOT_FOUND") => {
+                return Ok(Outcome::Wait);
+            }
             Err(e) => e,
         };
         match failure_code(&err) {
-            Some("NOT_FOUND") if row.state == "committed" => Ok(Outcome::Wait),
             Some(code @ ("BUSY" | "NOT_READY" | "NO_QUORUM")) => {
                 self.runs.observe(run, &row.attempt, None, Some(code))?;
                 Ok(Outcome::Wait)
@@ -1302,6 +1319,7 @@ impl Runner<'_> {
         &self,
         load: &HashMap<String, usize>,
         used: &HashMap<String, u32>,
+        allocation: &[usize],
     ) -> Result<Option<(String, String, u32)>> {
         let depleted = |id: &str| {
             !self.spec.each_target
@@ -1331,7 +1349,16 @@ impl Runner<'_> {
                         .is_none_or(|cap| load.get(&t.device).copied().unwrap_or(0) < cap)
             })
             .collect();
-        choices.sort_by_key(|(_, t)| load.get(&t.device).copied().unwrap_or(0));
+        choices.sort_by_key(|(i, t)| {
+            let queued = load.get(&t.device).copied().unwrap_or(0);
+            // Balance the initial launches. If a planned worker goes down,
+            // available alternatives can still take the rest of the queue.
+            (
+                allocation.get(*i).is_some_and(|&limit| queued >= limit),
+                queued,
+                self.online.estimate(&t.device),
+            )
+        });
         for (i, target) in choices {
             let lane = self
                 .spec
@@ -1349,6 +1376,14 @@ impl Runner<'_> {
 
     async fn run(&mut self) -> Result<Summary> {
         let run = self.spec.run.clone();
+        let service_ms =
+            if self.settings.offline && !self.spec.each_target && self.spec.targets.len() > 1 {
+                self.runs
+                    .paired_timings(&self.spec, &self.programs)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         loop {
             // Monitor the head of each offline queue. Farther queued tasks
             // have already been acknowledged and need no per-task stream yet.
@@ -1371,15 +1406,22 @@ impl Runner<'_> {
                 *load.entry(row.device.clone()).or_default() += 1;
             }
             let mut used = self.reservations()?;
+            let allocation = self.preload(&load, &used, &service_ms)?;
+            let mut defer = None;
             loop {
                 if (!self.settings.offline && active.len() >= self.settings.concurrency)
                     || self.runs.paused(&run)?
                 {
                     break;
                 }
-                let Some((device, task, ordinal)) = self.pick_target(&load, &used)? else {
+                let Some((device, task, ordinal)) = self.pick_target(&load, &used, &allocation)?
+                else {
                     break;
                 };
+                defer = self.defer(&device, &load)?;
+                if defer.is_some() {
+                    break;
+                }
                 let attempt = self.runs.begin(&run, &task, ordinal, &device)?;
                 let row = Row {
                     attempt,
@@ -1433,7 +1475,7 @@ impl Runner<'_> {
             };
             tokio::select! {
                 _=self.wake.notified()=>{},
-                _=tokio::time::sleep(interval)=>{},
+                _=tokio::time::sleep(defer.unwrap_or(interval).min(interval))=>{},
             }
         }
     }
@@ -1510,6 +1552,7 @@ pub async fn run(dev: &Device, spec: Spec, settings: Settings) -> Result<Summary
         watches: HashMap::new(),
         wake: Arc::new(tokio::sync::Notify::new()),
         fallback: HashSet::new(),
+        online: placement::Online::default(),
     };
     runner.run().await
 }
@@ -1607,6 +1650,204 @@ mod tests {
                 grant: "g1".into(),
             }],
         }
+    }
+
+    fn runner(dev: &Device, spec: Spec) -> Result<Runner<'_>> {
+        let mut runs = Runs::open(dev.home())?;
+        runs.prepare(&spec)?;
+        Ok(Runner {
+            dev,
+            settings: Settings::for_run(dev, &spec.run),
+            spec,
+            runs,
+            replicated: false,
+            programs: BTreeMap::new(),
+            sessions: HashMap::new(),
+            down_until: HashMap::new(),
+            watches: HashMap::new(),
+            wake: Arc::new(tokio::sync::Notify::new()),
+            fallback: HashSet::new(),
+            online: placement::Online::default(),
+        })
+    }
+
+    fn with_history(dev: &Device) -> Result<Runner<'_>> {
+        let mut spec = spec();
+        spec.params[1].1.truncate(2); // Two parameters, two values each, two repeats.
+        spec.targets.push(Target {
+            device: dev.id().to_string(),
+            grant: "g1".into(),
+        });
+        let mut runner = runner(dev, spec.clone())?;
+        let program: plan::ProgramInfo = serde_json::from_value(json!({
+            "grant":"g1", "mission":"m1", "digest":"a".repeat(64), "args":[],
+            "expires_ms":i64::MAX, "remaining_runs":8, "pool":"cpu",
+            "os":"linux", "arch":"x86_64", "backend":"native", "sandbox":false
+        }))?;
+        for t in &spec.targets {
+            runner.programs.insert(t.device.clone(), program.clone());
+        }
+        let mut prior = spec.clone();
+        prior.run = "history".into();
+        prior.each_target = true;
+        runner.runs.prepare(&prior)?;
+        for (i, target) in spec.targets.iter().enumerate() {
+            for arg in 0..2 {
+                let task = format!("d{}-c00{arg}-r1", i + 1);
+                let attempt = runner.runs.begin("history", &task, 1, &target.device)?;
+                runner
+                    .runs
+                    .set_attempt("history", &attempt, "valid", Some(0))?;
+                runner.runs.set_task("history", &task, "valid", None)?;
+                let receipt = Receipt {
+                    device: target.device.clone(),
+                    program: program.clone(),
+                    inputs: Value::Null,
+                    artifacts: vec![],
+                    elapsed_ms: Some([100, 400][i]),
+                    collected_ms: now_ms(),
+                };
+                runner.runs.db.execute(
+                    "INSERT INTO run_receipts VALUES ('history',?1,?2,?3)",
+                    params![task, attempt, serde_json::to_string(&receipt)?],
+                )?;
+            }
+            if i == 0 {
+                assert!(
+                    runner
+                        .runs
+                        .paired_timings(&spec, &runner.programs)?
+                        .is_empty()
+                );
+            }
+        }
+        Ok(runner)
+    }
+
+    #[test]
+    fn online_only_defers_a_short_backlog_for_a_healthy_faster_worker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut runner = with_history(&dev)?;
+        let fast = runner.spec.targets[0].device.clone();
+        let slow = runner.spec.targets[1].device.clone();
+        let load = HashMap::from([(fast.clone(), 1)]);
+        let attempt = runner.runs.begin("bench", "c000-r1", 1, &fast)?;
+        runner
+            .runs
+            .set_attempt("bench", &attempt, "running", None)?;
+        assert_eq!(runner.defer(&slow, &load)?, None);
+        let mut receipt = Receipt {
+            device: fast.clone(),
+            program: runner.programs[&fast].clone(),
+            inputs: Value::Null,
+            artifacts: vec![],
+            elapsed_ms: Some(100),
+            collected_ms: now_ms(),
+        };
+        runner.learn(&receipt);
+        assert_eq!(runner.online.estimate(&fast), None);
+        receipt.device = slow.clone();
+        receipt.elapsed_ms = Some(400);
+        runner.learn(&receipt);
+        assert_eq!(runner.online.estimate(&fast), Some(100));
+        assert_eq!(runner.defer(&slow, &load)?, None); // Seven tasks still pending.
+        runner.runs.db.execute(
+            "UPDATE run_tasks SET state='valid' WHERE run='bench' AND position BETWEEN 1 AND 5",
+            [],
+        )?;
+        assert!(runner.defer(&slow, &load)?.is_some());
+        runner
+            .down_until
+            .insert(fast.clone(), Instant::now() + Duration::from_secs(10));
+        assert_eq!(runner.defer(&slow, &load)?, None);
+        runner.down_until.clear();
+        runner
+            .runs
+            .db
+            .execute("UPDATE run_attempts SET updated_ms=0 WHERE run='bench'", [])?;
+        assert_eq!(runner.defer(&slow, &load)?, None);
+        receipt.program.max_runs = Some(1);
+        runner.learn(&receipt);
+        assert_eq!(runner.online.estimate(&fast), None);
+        Ok(())
+    }
+
+    #[test]
+    fn offline_queue_uses_only_recent_paired_timings_within_grants() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut runner = with_history(&dev)?;
+        runner.settings.offline = true;
+        let spec = runner.spec.clone();
+        let times = runner.runs.paired_timings(&spec, &runner.programs)?;
+        assert_eq!(times, [100, 400]);
+        let fast = &spec.targets[0].device;
+        let slow = &spec.targets[1].device;
+        let mut load = HashMap::new();
+        let allocation = runner.preload(&load, &HashMap::new(), &times)?;
+        for _ in 0..8 {
+            let (device, _, _) = runner
+                .pick_target(&load, &HashMap::new(), &allocation)?
+                .unwrap();
+            *load.entry(device).or_default() += 1;
+        }
+        assert_eq!((load[fast], load[slow]), (7, 1));
+        let used = HashMap::from([(fast.clone(), 8)]);
+        assert_eq!(
+            runner
+                .pick_target(&HashMap::new(), &used, &allocation)?
+                .unwrap()
+                .0,
+            *slow
+        );
+        let mut changed = runner.programs.clone();
+        changed.get_mut(fast).unwrap().expires_ms -= 1;
+        assert!(runner.runs.paired_timings(&spec, &changed)?.is_empty());
+        runner.runs.db.execute(
+            "UPDATE run_receipts SET receipt=json_set(receipt,'$.collected_ms',0)
+            WHERE task='d1-c000-r1'",
+            [],
+        )?;
+        assert!(
+            runner
+                .runs
+                .paired_timings(&spec, &runner.programs)?
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn new_work_wakes_once_and_only_a_valid_manifest_enters_collection() -> Result<()> {
+        use futures_util::FutureExt;
+
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let runner = runner(&dev, spec())?;
+        let device = &runner.spec.targets[0].device;
+        runner.runs.begin("bench", "c000-r1", 1, device)?;
+        runner.runs.begin("bench", "c000-r2", 1, device)?;
+        let rows = runner.runs.active("bench")?;
+        let running = json!({"state":"running"});
+        assert!(!runner.apply(&rows[0], &running)?);
+        assert!(runner.wake.notified().now_or_never().is_some());
+        let rows = runner.runs.active("bench")?;
+        assert!(!runner.apply(&rows[0], &running)?);
+        assert!(runner.wake.notified().now_or_never().is_none());
+
+        let mut done = json!({"state":"succeeded","exit_code":0,"artifacts":[]});
+        assert!(!runner.apply(&rows[1], &done)?);
+        done["artifacts"] = json!([{"name":"result.csv","artifact_id":"a","size":1,
+            "digest":"a".repeat(64)}]);
+        assert!(runner.apply(&rows[0], &done)?);
+        let reopened = Runs::open(dev.home())?;
+        let active = reopened.active("bench")?;
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].attempt, rows[0].attempt);
+        assert_eq!(active[0].state, "collecting");
+        assert_eq!(reopened.next_pending("bench", None)?.unwrap().2, 2);
+        Ok(())
     }
 
     #[test]

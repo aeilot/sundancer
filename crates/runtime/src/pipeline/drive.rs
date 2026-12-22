@@ -18,10 +18,13 @@ async fn place(dev: &Device, p: &mut Pipeline, stop: bool) -> BTreeSet<String> {
         *reservations.entry(target.device.clone()).or_default() += 1;
         slots = slots.saturating_sub(1);
     }
-    let ready = p.spec.stages.iter().filter(|s| {
-        !stop
-            && slots > 0
-            && matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
+    let ordered = if stop || slots == 0 {
+        Vec::new()
+    } else {
+        schedule::ordered(&p.spec)
+    };
+    let ready = ordered.into_iter().filter(|s| {
+        matches!(p.stages[&s.id].state, Phase::Pending | Phase::Waiting)
             && s.needs
                 .iter()
                 .all(|id| p.stages[id].state == Phase::Succeeded)
@@ -107,7 +110,7 @@ fn update(progress: &mut Progress, max_attempts: usize, attempt: Attempt, next: 
             Phase::Running,
             "awaiting the original worker, no new attempt",
         ),
-        Next::Poll => (Phase::Running, "waiting for the worker receipt"),
+        Next::Poll(_) => (Phase::Running, "waiting for the worker receipt"),
         Next::Success => (Phase::Succeeded, "receipt verified"),
         Next::Cancelled => (Phase::Cancelled, "cancelled"),
         Next::Review(reason) => (Phase::NeedsReview, reason),
@@ -123,10 +126,35 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
     let db = Pipelines::open(dev.home())?;
     let _lease = db.controller(id)?;
     let mut p = db.get(id)?;
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let mut watches = BTreeMap::<String, crate::events::Watch>::new();
     let mut pause = Duration::from_millis(200);
     while !p.state.terminal() {
         let before = serde_json::to_vec(&p.stages)?;
-        let fresh = place(dev, &mut p, db.cancelling(id)?).await;
+        let cancelling = db.cancelling(id)?;
+        watches.retain(|id, watch| {
+            // Terminal events only trigger a full receipt check. Never
+            // release a dependency based on a progress notification.
+            if cancelling {
+                return false;
+            }
+            loop {
+                match watch.read() {
+                    Ok(None) => return true,
+                    Ok(Some(e)) if !crate::terminal(&e.state) => {
+                        p.stages
+                            .get_mut(id)
+                            .unwrap()
+                            .attempts
+                            .last_mut()
+                            .unwrap()
+                            .state = e.state;
+                    }
+                    _ => return false,
+                }
+            }
+        });
+        let fresh = place(dev, &mut p, cancelling).await;
         if !fresh.is_empty() {
             db.checkpoint(&mut p)?;
         }
@@ -134,7 +162,7 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
             p.spec
                 .stages
                 .iter()
-                .filter(|s| p.stages[&s.id].state == Phase::Running)
+                .filter(|s| p.stages[&s.id].state == Phase::Running && !watches.contains_key(&s.id))
                 .map(|s| async {
                     let mut a = p.stages[&s.id].attempts.last().unwrap().clone();
                     let dispatch = Dispatch {
@@ -143,6 +171,7 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
                         pipeline: &p,
                         stage: s,
                         fresh: fresh.contains(&s.id),
+                        wake: &wake,
                     };
                     let next = dispatch.step(&mut a).await;
                     (&s.id, s.max_attempts, a, next)
@@ -152,17 +181,36 @@ pub async fn drive(dev: &Device, id: &str) -> Result<Pipeline> {
         .collect()
         .await;
         let stop = db.cancelling(id)?;
-        for (id, max, attempt, next) in updates {
+        let mut completed = false;
+        let mut submitted = false;
+        for (id, max, attempt, mut next) in updates {
+            if let Next::Poll(watch) = &mut next {
+                if let Some(watch) = watch.take() {
+                    watches.insert(id.clone(), watch);
+                } else {
+                    submitted |= fresh.contains(id);
+                }
+            }
             update(p.stages.get_mut(id).unwrap(), max, attempt, next, stop);
+            completed |= p.stages[id].state.terminal();
         }
         if before != serde_json::to_vec(&p.stages)? || !fresh.is_empty() {
             db.checkpoint(&mut p)?;
-            pause = Duration::from_millis(200);
+            // A finished sibling can release a slot or unlock a dependency.
+            // Do not sleep between waves. Only fresh acknowledgements get
+            // a short first poll, never a failed or ambiguous submission.
+            if completed && p.stages.values().any(|s| s.state == Phase::Pending) {
+                continue;
+            }
+            pause = Duration::from_millis(if submitted { 100 } else { 200 });
         } else {
             pause = (pause * 2).min(Duration::from_secs(5));
         }
         if !p.state.terminal() {
-            sleep(pause).await;
+            tokio::select! {
+                _ = wake.notified() => {}
+                _ = sleep(pause) => {}
+            }
         }
     }
     Ok(p)

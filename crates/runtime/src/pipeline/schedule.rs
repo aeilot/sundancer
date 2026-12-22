@@ -4,7 +4,7 @@ use super::*;
 use crate::{client::Worker, delegation::Offer, plan::ProgramInfo};
 use futures_util::{StreamExt, stream};
 use serde_json::json;
-use std::time::Duration;
+use std::{fmt::Write as _, time::Duration};
 use sundancer_beacon::{Dial, wire::Failure};
 use sundancer_pilot::{
     Window,
@@ -313,60 +313,161 @@ fn assess(
 fn score_load(c: &mut Candidate, node: &Value, reserved: usize) {
     c.pressure = pressure(node, reserved);
     c.rank.3 = c.pressure.map_or(u32::MAX, |v| (v * 1000.) as u32);
-    c.reason = format!(
-        "grant valid, {} CPUs, load and queue per CPU {}{}",
-        node["parallelism"]
-            .as_u64()
-            .map_or("unknown".to_owned(), |n| n.to_string()),
-        c.pressure
-            .map_or("unknown".to_owned(), |n| format!("{n:.3}")),
-        c.quota
-            .as_ref()
-            .map_or(String::new(), |q| format!(", quota {q}"))
-    );
+    let mut reason = String::with_capacity(80);
+    reason.push_str("grant valid, ");
+    if let Some(cpus) = node["parallelism"].as_u64() {
+        write!(reason, "{cpus}").unwrap();
+    } else {
+        reason.push_str("unknown");
+    }
+    reason.push_str(" CPUs, load and queue per CPU ");
+    if let Some(load) = c.pressure {
+        write!(reason, "{load:.3}").unwrap();
+    } else {
+        reason.push_str("unknown");
+    }
+    if let Some(quota) = &c.quota {
+        reason.push_str(", quota ");
+        reason.push_str(quota);
+    }
+    c.reason = reason;
 }
 
-/// First serve ready stages with the fewest live choices. Otherwise a
-/// flexible stage listed first can take the only grant a sibling can use.
-/// The preview and the controller use the same reservation logic.
+/// Label the graph from its sinks back to its roots. Each bit represents
+/// a labelled successor (at most 32 stages). The most urgent successor
+/// breaks a tie first, then the next most urgent, and so on. Taking sinks
+/// in reverse input order preserves declaration order on exact ties.
+pub(super) fn ordered(spec: &Spec) -> Vec<&Stage> {
+    let mut children = BTreeMap::<_, (usize, u32)>::new();
+    for stage in &spec.stages {
+        for dep in &stage.needs {
+            children.entry(dep).or_default().0 += 1;
+        }
+    }
+    let mut pending: Vec<_> = spec.stages.iter().rev().collect();
+    let mut order = Vec::with_capacity(pending.len());
+    while !pending.is_empty() {
+        // A validated DAG always has a stage with zero unlabelled children.
+        let i = (0..pending.len())
+            .min_by_key(|&i| children.get(&pending[i].id).copied().unwrap_or_default())
+            .unwrap();
+        let stage = pending.remove(i);
+        for dep in &stage.needs {
+            let (unlabelled, labels) = children.get_mut(dep).unwrap();
+            *unlabelled -= 1;
+            *labels |= 1 << order.len();
+        }
+        order.push(stage);
+    }
+    order.reverse();
+    order
+}
+
+/// First take the best free grant. Only when a stage would otherwise be
+/// stranded, look for an augmenting path through *tentative* reservations.
+/// A failed search leaves every earlier choice unchanged.
+fn reserve(
+    i: usize,
+    plans: &[(&str, Vec<Candidate>)],
+    selected: &mut [Option<Target>],
+    seen: &mut [bool],
+) -> bool {
+    seen[i] = true;
+    let choices = plans[i].1.iter().filter(|c| c.eligible);
+    for c in choices.clone() {
+        if c.remaining.is_none_or(|n| {
+            n as usize > selected.len()
+                || selected
+                    .iter()
+                    .flatten()
+                    .filter(|&t| t == &c.target)
+                    .count()
+                    < n as usize
+        }) {
+            selected[i] = Some(c.target.clone());
+            return true;
+        }
+    }
+    for c in choices {
+        for other in (0..selected.len()).rev() {
+            if !seen[other]
+                && selected[other].as_ref() == Some(&c.target)
+                && reserve(other, plans, selected, seen)
+            {
+                selected[i] = Some(c.target.clone());
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Serve the least flexible stages first. When a grant could run out, plan
+/// for the entire ready set before truncating dispatch to this round's slots.
 pub(super) fn assign(
     snapshot: &Snapshot,
     mut plans: Vec<(&str, Vec<Candidate>)>,
-    mut reservations: BTreeMap<String, usize>,
-    mut slots: usize,
+    reservations: BTreeMap<String, usize>,
+    slots: usize,
 ) -> BTreeMap<String, Vec<Candidate>> {
     plans.sort_by_key(|(_, choices)| choices.iter().filter(|c| c.eligible).count());
-    let mut grants = BTreeMap::<_, u32>::new();
-    let mut result = BTreeMap::new();
-    for (id, mut choices) in plans {
-        if slots == 0 {
+    let tight = plans.iter().any(|(_, choices)| {
+        choices
+            .iter()
+            .any(|c| c.eligible && c.remaining.is_some_and(|n| (n as usize) < plans.len()))
+    });
+    let mut selected = Vec::<Option<Target>>::with_capacity(plans.len());
+    let mut filled = 0;
+    for i in 0..plans.len() {
+        if filled == slots && !tight {
             break;
         }
+        let choices = &mut plans[i].1;
         for c in choices.iter_mut().filter(|c| c.eligible) {
             let device = &c.target.device;
-            let node = &snapshot.nodes[device].capabilities;
-            score_load(
-                c,
-                node,
-                reservations.get(device).copied().unwrap_or_default(),
-            );
-            let key = (c.target.device.clone(), c.target.grant.clone());
-            if let Some(left) = c.remaining
-                && grants.get(&key).copied().unwrap_or_default() >= left
-            {
-                c.eligible = false;
-                c.reason = "budget reserved for another ready stage".into();
-                c.retryable = true;
-            }
+            let reserved = reservations.get(device).copied().unwrap_or_default()
+                + selected
+                    .iter()
+                    .flatten()
+                    .filter(|t| &t.device == device)
+                    .count();
+            score_load(c, &snapshot.nodes[device].capabilities, reserved);
         }
         choices.sort_by_key(|c| c.rank);
-        if let Some(c) = choices.iter().find(|c| c.eligible) {
-            *grants
-                .entry((c.target.device.clone(), c.target.grant.clone()))
-                .or_default() += 1;
-            *reservations.entry(c.target.device.clone()).or_default() += 1;
-            slots -= 1;
+        selected.push(None);
+        if reserve(i, &plans, &mut selected, &mut [false; MAX_STAGES]) {
+            filled += 1;
         }
+    }
+
+    let mut result = BTreeMap::new();
+    let mut available = slots;
+    for ((id, mut choices), pick) in plans.into_iter().zip(&selected) {
+        if available == 0 {
+            break;
+        }
+        if tight {
+            for c in choices.iter_mut().filter(|c| c.eligible) {
+                if pick.as_ref() != Some(&c.target)
+                    && let Some(left) = c.remaining
+                    && selected
+                        .iter()
+                        .flatten()
+                        .filter(|&t| t == &c.target)
+                        .count()
+                        >= left as usize
+                {
+                    c.eligible = false;
+                    c.reason = "budget reserved for another ready stage".into();
+                    c.retryable = true;
+                }
+            }
+        }
+        debug_assert_eq!(
+            choices.iter().find(|c| c.eligible).map(|c| &c.target),
+            pick.as_ref()
+        );
+        available -= usize::from(pick.is_some());
         result.insert(id.to_owned(), choices);
     }
     result
@@ -404,9 +505,8 @@ pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
     spec.validate(dev)?;
     let snapshot = observe(dev, &spec.mission, spec.stages.iter()).await;
     let mut stages = BTreeMap::new();
-    let ready = spec
-        .stages
-        .iter()
+    let ready = ordered(spec)
+        .into_iter()
         .filter(|s| s.needs.is_empty())
         .map(|stage| {
             (
@@ -444,6 +544,9 @@ pub async fn preview(dev: &Device, spec: &Spec) -> Result<Value> {
         json!({"spec":spec,"stages":stages,"max_agent_calls":calls,"max_task_attempts":tasks,"started":false}),
     )
 }
+
+#[cfg(test)]
+mod bench;
 
 #[cfg(test)]
 mod tests {

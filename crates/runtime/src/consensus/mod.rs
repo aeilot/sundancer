@@ -435,7 +435,7 @@ impl Groups {
 
     /// Hand committed assignments addressed to this device to local admission.
     /// Each is checked against this device's grants for the assigning device.
-    pub fn dispatch(&self, enqueue: impl Fn(&str, Submit) -> Result<()>) -> Result<bool> {
+    pub fn dispatch(&self, mut enqueue: impl FnMut(&str, Submit) -> Result<()>) -> Result<bool> {
         let mut retry = false;
         let me = self.me().0;
         for group in self.all() {

@@ -4,6 +4,9 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+- Pipelines can rearrange tentative choices to fit more ready stages within grant budgets. They prioritize downstream dependencies on a tie and verify completed tasks as soon as the worker signals an exit.
+- Shared matrices use recent matching receipts to estimate how much work each device can finish. Fixed per-device comparisons keep their original allocation. Run the [local benchmarks](dev/v1/bench.py) to compare verified output, completion time and resource use.
+
 ## [1.4.0](https://github.com/aeilot/sundancer/releases/tag/v1.4.0)
 
 See the [upgrade guide for 1.3](docs/distribution.md#upgrade-from-13) and [one conversation across your devices](docs/pipelines.md).

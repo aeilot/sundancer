@@ -22,6 +22,7 @@ pub use supervisor::{Spec, launch, supervise};
 pub struct Store {
     db: Connection,
     root: PathBuf,
+    on_exit: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -216,7 +217,18 @@ impl Store {
             }
             tx.commit()?;
         }
-        Ok(Self { db, root })
+        Ok(Self {
+            db,
+            root,
+            on_exit: None,
+        })
+    }
+
+    /// Receive a hint from the reaper of each new supervisor launched through
+    /// this handle. A replay or restart can miss the hint. Always recheck status.
+    pub fn with_exit_hook(mut self, hook: impl Fn(String) + Send + Sync + 'static) -> Self {
+        self.on_exit = Some(std::sync::Arc::new(hook));
+        self
     }
 
     fn path(&self, id: &str) -> Result<PathBuf> {

@@ -222,6 +222,7 @@ struct Context {
     launch: Launch,
     options: Options,
     groups: Arc<consensus::Groups>,
+    exits: tokio::sync::broadcast::Sender<Arc<str>>,
     // One admission pass at a time, so two requests cannot both take the
     // last slot of a pool.
     admission: Mutex<()>,
@@ -238,18 +239,20 @@ impl Context {
             bail!(Refusal("DENIED"));
         }
         let queued = req.queue.is_some();
-        self.enqueue(peer, req)?;
+        // Reuse the connection, never a transaction or authorization decision.
+        let mut ledger = Ledger::open(self.dev.home())?;
+        self.enqueue(&mut ledger, peer, req)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
-        if queued || !matches!(self.admit(), Ok(false)) {
+        if queued || !matches!(self.admit(&ledger), Ok(false)) {
             self.groups.ready.notify_one();
         }
-        self.status(peer, attempt, false)
+        self.status(&mut ledger, peer, attempt, false)
     }
 
     /// Check a request against this device's grants and record it, once.
     /// Used for direct submissions and for committed Mission assignments.
-    fn enqueue(&self, peer: &str, req: Submit) -> Result<()> {
+    fn enqueue(&self, ledger: &mut Ledger, peer: &str, req: Submit) -> Result<()> {
         ids(&[
             &req.mission_id,
             &req.task_id,
@@ -268,7 +271,6 @@ impl Context {
         {
             bail!(Refusal("INVALID_ARGUMENT"));
         }
-        let mut ledger = Ledger::open(self.dev.home())?;
         let grant = ledger.authorize(&self.dev, peer, &req.mission_id, &req.grant_id)?;
         if !grant.admits(&req.args) {
             bail!(Refusal("DENIED"));
@@ -284,11 +286,13 @@ impl Context {
     /// first, then arrival order. Authorization is checked again at launch.
     /// Running attempts are never stopped to make room.
     /// Returns true if there is work still waiting for a slot or launch.
-    fn admit(&self) -> Result<bool> {
+    fn admit(&self, ledger: &Ledger) -> Result<bool> {
         let mut waiting = false;
         let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
-        let ledger = Ledger::open(self.dev.home())?;
-        let store = Store::open(self.dev.home())?;
+        let exits = self.exits.clone();
+        let store = Store::open(self.dev.home())?.with_exit_hook(move |job| {
+            let _ = exits.send(job.into());
+        });
         let mut busy: BTreeMap<String, usize> = BTreeMap::new();
         let mut running = BTreeMap::new();
         for a in ledger.launched()? {
@@ -337,7 +341,7 @@ impl Context {
                 waiting = true;
                 continue;
             }
-            match self.start(&ledger, &store, &q, &grant) {
+            match self.start(ledger, &store, &q, &grant) {
                 Ok(()) => {
                     ledger.set_phase(&q.job, "queued", "launched")?;
                     *busy.entry(grant.pool).or_default() += 1;
@@ -409,12 +413,17 @@ impl Context {
         Ok(())
     }
 
-    fn status(&self, peer: &str, req: AttemptRef, cancel: bool) -> Result<Value> {
+    fn status(
+        &self,
+        ledger: &mut Ledger,
+        peer: &str,
+        req: AttemptRef,
+        cancel: bool,
+    ) -> Result<Value> {
         ids(&[&req.mission_id, &req.attempt_id])?;
         // Serialize cancellation with admission. Otherwise an admission pass
         // can launch a job from its queue snapshot after we mark it cancelled.
         let admission = cancel.then(|| self.admission.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut ledger = Ledger::open(self.dev.home())?;
         let mut record = match ledger.attempt(peer, &req.mission_id, &req.attempt_id) {
             Ok(record) => record,
             Err(e) if code(&e) == "NOT_FOUND" => {
@@ -503,8 +512,15 @@ impl Context {
             }
             "task.list" => harness::list(&self.dev, peer, value),
             "task.submit" => self.submit(peer, params(value)?),
-            "task.status" => self.status(peer, params(value)?, false),
-            "task.cancel" => self.status(peer, params(value)?, true),
+            "task.status" | "task.cancel" => {
+                let req = params(value)?;
+                self.status(
+                    &mut Ledger::open(self.dev.home())?,
+                    peer,
+                    req,
+                    method == "task.cancel",
+                )
+            }
             _ => bail!(Refusal("UNSUPPORTED")),
         }
     }
@@ -554,6 +570,7 @@ pub async fn serve(
         launch,
         options,
         groups,
+        exits: tokio::sync::broadcast::Sender::new(256),
         admission: Mutex::new(()),
     });
     tokio::spawn(control::serve(control, token, ctx.clone()));
@@ -563,28 +580,32 @@ pub async fn serve(
     // commit. Only a non-empty queue needs fast polling for newly free slots.
     // Keep expensive snapshot preparation off the connection accept loop.
     let mut next_scan = tokio::time::Instant::now();
+    let mut exits = ctx.exits.subscribe();
+    let mut waiting = false;
     let mut scans = JoinSet::new();
     loop {
         tokio::select! {
             Some(_) = active.join_next(), if !active.is_empty() => {}
             Some(scanned) = scans.join_next(), if !scans.is_empty() => {
-                let interval = if matches!(scanned, Ok(false)) {
-                    RECONCILE_INTERVAL
-                } else {
-                    ADMISSION_TICK
-                };
+                waiting = !matches!(scanned, Ok(false));
+                let interval = if waiting { ADMISSION_TICK } else { RECONCILE_INTERVAL };
                 next_scan = tokio::time::Instant::now() + interval;
             }
             _ = async {
                 tokio::select! {
                     _ = ctx.groups.ready.notified() => {}
+                    _ = exits.recv(), if waiting => {}
                     _ = tokio::time::sleep_until(next_scan) => {}
                 }
             }, if scans.is_empty() => {
+                // One scan reconciles every released slot, including exits
+                // that happened during the previous scan.
+                exits = ctx.exits.subscribe();
                 let ctx = ctx.clone();
                 scans.spawn_blocking(move || {
-                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(by, req));
-                    let waiting = ctx.admit();
+                    let Ok(mut ledger) = Ledger::open(ctx.dev.home()) else { return true };
+                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(&mut ledger, by, req));
+                    let waiting = ctx.admit(&ledger);
                     !matches!((retry,waiting), (Ok(false),Ok(false)))
                 });
             }

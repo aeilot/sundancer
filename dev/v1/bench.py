@@ -1,0 +1,212 @@
+"""Benchmark a native release on disposable loopback fleets. No live providers."""
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+from random import Random
+from statistics import geometric_mean, median
+import subprocess
+import tempfile
+
+
+SCHEMA = "sundancer-bench-v1"
+ROOT = Path(__file__).resolve().parents[2]
+EXPECTED = {"system": 2, "chat": 2, "leaves-first": 8, "chain-first": 8, "online": 8, "offline": 8, "local": 8}
+SUITES = {"all": tuple(EXPECTED), "system": ("system",), "chat": ("chat",),
+          "pipeline": ("leaves-first", "chain-first"), "matrix": ("online", "offline", "local")}
+# Illustrative resource units. The fixed attempt charge also covers sub-ms jobs.
+PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 1.0,
+          "cache_write_1k": 1.0, "output_1k": 1.0}
+
+
+def cost(row, prices):
+    tokens = sum(row.get(f"{k}_tokens", 0) * prices[f"{k}_1k"]
+                 for k in ("input", "cached_input", "cache_write", "output"))
+    return row["attempts"] * prices["attempt"] + (row["worker_ms"] * prices["worker_s"] + tokens) / 1000
+
+
+def ideal_matrix(label, scale, prices):
+    """Exhaust the synthetic sleep-only model, ignoring all coordination overhead."""
+    if label == "local":
+        splits = [(100 * scale, 200 * scale)]
+    else:
+        splits = [(max(n * 100, (8 - n) * 400) * scale, (n * 100 + (8 - n) * 400) * scale)
+                  for n in range(9)]
+    return min(t for t, _ in splits), min(
+        t * cost(dict(attempts=8, worker_ms=work), prices) for t, work in splits)
+
+
+def summarize(label, rows, prices, budget=None, deadline=None, scale=1):
+    if not rows:
+        raise ValueError(f"missing samples for {label}")
+    for row in rows:
+        if (row["verified"] != EXPECTED[label] or row["attempts"] != row["verified"]
+                or row["model_calls"] != (3 if label == "chat" else 0)):
+            raise ValueError(f"{label} has missing results or unexpected attempts")
+        if label == "chat" and (row["reported_calls"] != row["model_calls"] or row["total_tokens"] != 4500
+                                or [row[f"{k}_tokens"] for k in ("input", "cached_input", "cache_write", "output")]
+                                != [2800, 1000, 0, 700]):
+            raise ValueError("inconsistent provider usage")
+        if (any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in row.values())
+                or not row["wall_ms"]
+                or not 0 < cost(row, prices) < math.inf):
+            raise ValueError(f"{label} needs finite metrics, positive time and positive cost")
+    times = sorted(r["wall_ms"] for r in rows)
+    costs = [cost(r, prices) for r in rows]
+    ms, units = median(times), median(costs)
+    result = dict(n=len(rows), median={k: median(r[k] for r in rows) for k in rows[0]},
+                  min_ms=times[0], max_ms=times[-1],
+                  p95_ms=times[math.ceil(len(times) * .95) - 1] if len(times) >= 20 else None,
+                  cost=units, max_cost=max(costs), within_budget=budget is None or max(costs) <= budget,
+                  within_deadline=deadline is None or max(times) <= deadline,
+                  verified_per_s=EXPECTED[label] * 1000 / ms, verified_per_unit=EXPECTED[label] / units)
+    if label in SUITES["matrix"]:
+        floor, best_product = ideal_matrix(label, scale, prices)
+        if any(r["ideal_ms"] != floor for r in rows):
+            raise ValueError("incompatible matrix workload")
+        result["ideal_throughput_fraction"] = floor / ms
+        result["ideal_roi_fraction"] = math.sqrt(best_product / (ms * units))
+    return result
+
+
+def relative(current, reference):
+    """Equally weight verified throughput and verified output per cost unit."""
+    return 100 * math.sqrt((current["verified_per_s"] / reference["verified_per_s"])
+                           * (current["verified_per_unit"] / reference["verified_per_unit"]))
+
+
+def roi_interval(rows, reference, prices):
+    """Resample complete trials so cost and latency within a trial stay paired."""
+    if min(len(rows), len(reference)) < 20:
+        return None
+    rng = Random(0)
+    current, baseline = ([(r["wall_ms"], cost(r, prices)) for r in group] for group in (rows, reference))
+
+    def product(group):
+        times, units = zip(*rng.choices(group, k=len(group)))
+        return median(times) * median(units)
+
+    scores = sorted(100 * math.sqrt(product(baseline) / product(current)) for _ in range(1000))
+    return [scores[24], scores[974]]
+
+
+def compare(summary, reference, max_cost_ratio=None, min_speedup=None):
+    summary["speedup"] = summary["verified_per_s"] / reference["verified_per_s"]
+    summary["cost_ratio"] = summary["cost"] / reference["cost"]
+    if max_cost_ratio is not None and summary["cost_ratio"] > max_cost_ratio:
+        summary["within_budget"] = False
+    if min_speedup is not None and summary["speedup"] < min_speedup:
+        summary["within_deadline"] = False
+    if summary["within_budget"] and summary["within_deadline"]:
+        summary["roi"] = relative(summary, reference)
+
+
+def trials(suite, repeats, scale):
+    from bench_chat import measure_chat
+    from bench_policy import matrix_trials, pipeline_trials
+    from bench_system import measure_system
+
+    for label, run in [("system", measure_system), ("chat", measure_chat)]:
+        if suite in ("all", label):
+            for _ in range(repeats + 1):
+                with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+                    yield label, run(Path(tmp))
+    if suite in ("all", "pipeline"):
+        with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+            yield from pipeline_trials(Path(tmp), repeats)
+    if suite in ("all", "matrix"):
+        with tempfile.TemporaryDirectory(prefix="sd-bench-") as tmp:
+            yield from matrix_trials(Path(tmp), repeats, scale)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/sundancer")
+    parser.add_argument("--suite", choices=SUITES, default="all")
+    parser.add_argument("--repeats", type=int, default=5, help="measured runs per case after one warm-up")
+    parser.add_argument("--matrix-scale", type=int, choices=[1, 5, 10], default=1, help="multiply matrix job durations")
+    parser.add_argument("--out", type=Path, help="write aggregate metrics and individual samples as JSON")
+    parser.add_argument("--baseline", type=Path, help="score against matching samples from an earlier JSON report")
+    parser.add_argument("--prices", type=Path, help=f"JSON cost overrides, defaults {PRICES}")
+    parser.add_argument("--max-cost", type=float, help="fail if any measured run exceeds this many cost units")
+    parser.add_argument("--max-ms", type=float, help="fail if any measured run exceeds this duration")
+    parser.add_argument("--max-cost-ratio", type=float, help="limit each median cost relative to the baseline")
+    parser.add_argument("--min-speedup", type=float, help="require this throughput ratio in every case")
+    args = parser.parse_args()
+    if not __debug__ or args.repeats < 1:
+        parser.error("enable Python assertions and specify positive repeats")
+    if any(v is not None and not 0 < v < math.inf for v in
+           (args.max_cost, args.max_ms, args.max_cost_ratio, args.min_speedup)):
+        parser.error("limits must be positive and finite")
+    if not args.baseline and (args.max_cost_ratio or args.min_speedup):
+        parser.error("relative limits require --baseline")
+    prices = PRICES.copy()
+    if args.prices:
+        overrides = json.loads(args.prices.read_text())
+        if not isinstance(overrides, dict):
+            parser.error("expected a JSON object of prices")
+        prices.update(overrides)
+    if prices.keys() != PRICES.keys() or not all(type(x) in (int, float) and 0 <= x < math.inf for x in prices.values()):
+        parser.error("expected finite nonnegative prices with known keys")
+    if not prices["attempt"] and not prices["worker_s"] and args.suite != "chat":
+        parser.error("a script workload needs a nonzero attempt or worker price")
+    binary = args.binary.resolve(strict=True)
+    os.environ["SUNDANCER_NATIVE_BIN"] = str(binary)
+    host = dict(os=platform.system(), arch=platform.machine(), cpus=os.cpu_count())
+    report = dict(schema=SCHEMA, host=host, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                  version=subprocess.check_output([binary, "--version"], text=True).strip(),
+                  matrix_scale=args.matrix_scale, prices=prices, max_cost=args.max_cost, max_ms=args.max_ms,
+                  max_cost_ratio=args.max_cost_ratio, min_speedup=args.min_speedup,
+                  warmup={}, samples=defaultdict(list), summary={})
+    references = {}
+    if args.baseline:
+        baseline = json.loads(args.baseline.read_text())
+        if (baseline.get("schema") != SCHEMA or baseline.get("host") != host
+                or baseline.get("matrix_scale") != args.matrix_scale
+                or not set(SUITES[args.suite]).issubset(baseline.get("samples", {}))):
+            parser.error("incompatible baseline workload or host")
+        if args.out and args.out.resolve() == args.baseline.resolve():
+            parser.error("choose a different path for the new report")
+        report["baseline_sha256"] = baseline["binary_sha256"]
+        for label in SUITES[args.suite]:
+            references[label] = summarize(label, baseline["samples"][label], prices, scale=args.matrix_scale)
+    for label, row in trials(args.suite, args.repeats, args.matrix_scale):
+        if label not in report["warmup"]:
+            report["warmup"][label] = row
+            continue
+        report["samples"][label].append(row)
+        print(f"{label:13} {len(report['samples'][label]):2}  {row['wall_ms']:8.1f} ms  "
+              f"{row['verified']} verified  {cost(row, prices):.3f} units", flush=True)
+    print("case           median ms   cost    verified/s   verified/unit    ROI")
+    for label in SUITES[args.suite]:
+        rows = report["samples"][label]
+        assert len(rows) == args.repeats
+        s = report["summary"][label] = summarize(label, rows, prices, args.max_cost, args.max_ms, args.matrix_scale)
+        if references:
+            compare(s, references[label], args.max_cost_ratio, args.min_speedup)
+        score = "-"
+        if not s["within_budget"]:
+            score = "OVER BUDGET"
+        elif not s["within_deadline"]:
+            score = "OVER TIME"
+        elif references:
+            s["roi_interval_95"] = roi_interval(rows, baseline["samples"][label], prices)
+            score = f"{s['roi']:.1f}"
+        print(f"{label:13} {s['median']['wall_ms']:9.1f} {s['cost']:7.3f} "
+              f"{s['verified_per_s']:11.2f} {s['verified_per_unit']:15.2f}   {score}")
+    passed = all(s["within_budget"] and s["within_deadline"] for s in report["summary"].values())
+    if passed and references:
+        report["roi"] = geometric_mean(s["roi"] for s in report["summary"].values())
+        print(f"Geometric mean ROI {report['roi']:.1f} (reference 100)")
+    if args.out:
+        args.out.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    if not passed:
+        raise SystemExit("Cost or time limit exceeded")
+
+
+if __name__ == "__main__":
+    main()

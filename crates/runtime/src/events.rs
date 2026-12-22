@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior::Immediate, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
-use sundancer_beacon::{SendStream, Session, now_ms, reply, wire};
+use sundancer_beacon::{SendStream, now_ms, reply, wire};
 use tokio::{
     sync::{Notify, mpsc},
     task::{JoinHandle, spawn_blocking},
@@ -116,7 +116,9 @@ fn read_changes(ctx: &Context, peer: &str, s: &Subscription) -> Result<(Vec<Even
     ensure!(s.after_seq >= 0, Refusal("INVALID_ARGUMENT"));
     // Status verifies the current roster, requester, mission, grant and expiry
     // before a new view or any persisted history is made visible.
+    let mut ledger = Ledger::open(ctx.dev.home())?;
     let status = ctx.status(
+        &mut ledger,
         peer,
         AttemptRef {
             mission_id: s.mission_id.clone(),
@@ -125,7 +127,7 @@ fn read_changes(ctx: &Context, peer: &str, s: &Subscription) -> Result<(Vec<Even
         false,
     )?;
     let job = Ledger::job_id(peer, &s.mission_id, &s.source_id);
-    Ledger::open(ctx.dev.home())?.changes(&job, s.after_seq, &status)
+    ledger.changes(&job, s.after_seq, &status)
 }
 
 fn sample_after(previous: Duration, changed: bool) -> Duration {
@@ -141,6 +143,41 @@ async fn send(tx: &mut SendStream, v: &Value, max: usize) -> Result<()> {
     Ok(())
 }
 
+// Subscribe before reading status. Losing a hint (lag, restart or a
+// supervisor launched by an earlier node) only delays the next check.
+async fn wait_exit(exits: &mut tokio::sync::broadcast::Receiver<Arc<str>>, job: &str) {
+    while let Ok(id) = exits.recv().await {
+        if id.as_ref() == job {
+            break;
+        }
+    }
+}
+
+/// The private control socket carries one reply per connection. Long-poll
+/// the same authorized journal as a remote subscription, one event at a
+/// time. An older local worker returns UNSUPPORTED and falls back to status.
+pub(crate) async fn local(ctx: Arc<Context>, value: Value) -> Result<Value> {
+    let query: Subscription = params(value)?;
+    let peer = ctx.dev.id().to_string();
+    let job = Ledger::job_id(&peer, &query.mission_id, &query.source_id);
+    let mut exits = ctx.exits.subscribe();
+    let started = Instant::now();
+    let mut delay = Duration::from_millis(250);
+    loop {
+        let (worker, who, s) = (ctx.clone(), peer.clone(), query.clone());
+        let (events, ended) = spawn_blocking(move || read_changes(&worker, &who, &s)).await??;
+        if let Some(event) = events.first() {
+            return Ok(json!(event));
+        }
+        ensure!(!ended, Refusal("CURSOR_EXPIRED"));
+        let Some(left) = HEARTBEAT.checked_sub(started.elapsed()) else {
+            return Ok(Value::Null);
+        };
+        let _ = timeout(left.min(delay), wait_exit(&mut exits, &job)).await;
+        delay = sample_after(delay, false);
+    }
+}
+
 pub(crate) async fn serve(
     ctx: Arc<Context>,
     peer: String,
@@ -152,6 +189,8 @@ pub(crate) async fn serve(
         Ok(s) => s,
         Err(e) => return reply(&mut tx, &wire::failure(&req.id, code(&e)), max).await,
     };
+    let job = Ledger::job_id(&peer, &s.mission_id, &s.source_id);
+    let mut exits = ctx.exits.subscribe();
     let mut first = true;
     let mut sent = Instant::now();
     let mut delay = Duration::from_millis(250);
@@ -194,43 +233,52 @@ pub(crate) async fn serve(
         }
         tokio::select! {
             _ = tx.stopped()=> return Ok(()),
+            _ = wait_exit(&mut exits, &job) => {}
             _ = tokio::time::sleep(delay)=>{}
         }
     }
 }
 
 async fn listen(
-    session: &Session,
-    s: Subscription,
+    worker: &Worker,
+    mut s: Subscription,
     tx: &mpsc::Sender<Result<Event>>,
     wake: &Notify,
 ) -> Result<()> {
-    let (header, mut rx) = session
-        .request(wire::EVENTS, "event.subscribe", json!(s))
-        .await?;
-    ensure!(
-        header["mission_id"] == s.mission_id && header["source_id"] == s.source_id,
-        Refusal("INTEGRITY")
-    );
-    let Some(id) = header["subscription_id"].as_str() else {
-        bail!(Refusal("INTEGRITY"));
+    let mut remote = if let Worker::Remote(session) = worker {
+        let (header, rx) = session
+            .request(wire::EVENTS, "event.subscribe", json!(s))
+            .await?;
+        ensure!(
+            header["mission_id"] == s.mission_id && header["source_id"] == s.source_id,
+            Refusal("INTEGRITY")
+        );
+        let id = header["subscription_id"]
+            .as_str()
+            .ok_or(Refusal("INTEGRITY"))?;
+        Some((rx, session.max, id.to_owned()))
+    } else {
+        None
     };
-    let mut last = s.after_seq;
     loop {
-        let frame = timeout(IO_TIMEOUT, wire::read(&mut rx, session.max)).await??;
-        let payload = wire::response(frame, id)?;
+        let payload = if let Some((rx, max, id)) = &mut remote {
+            let frame = timeout(IO_TIMEOUT, wire::read(rx, *max)).await??;
+            wire::response(frame, id)?
+        } else {
+            worker.call("event.wait", json!(s)).await?
+        };
         if payload.is_null() {
             continue;
         }
         let event: Event = serde_json::from_value(payload)?;
-        if event.seq <= last {
+        if event.seq <= s.after_seq {
             continue;
         }
         ensure!(
-            event.snapshot || event.seq == last + 1,
+            event.snapshot || event.seq == s.after_seq + 1,
             "out of order progress"
         );
-        last = event.seq;
+        s.after_seq = event.seq;
         let ended = terminal(&event.state);
         if tx.send(Ok(event)).await.is_err() {
             return Ok(());
@@ -262,9 +310,7 @@ impl Watch {
         };
         let (tx, rx) = mpsc::channel(16);
         let task = tokio::spawn(async move {
-            if let Worker::Remote(session) = &*worker
-                && let Err(e) = listen(session, query, &tx, &wake).await
-            {
+            if let Err(e) = listen(&worker, query, &tx, &wake).await {
                 let _ = tx.send(Err(e)).await;
                 wake.notify_one();
             }

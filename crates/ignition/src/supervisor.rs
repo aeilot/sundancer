@@ -161,10 +161,14 @@ pub fn launch(store: &Store, spec: &Spec, mut supervisor: Command) -> Result<Job
         .context("launch supervisor")?;
     let mut pipe = child.stdout.take().context("missing supervisor pipe")?;
     // Long-lived Workers must reap completed supervisors, including on error.
+    let on_exit = store.on_exit.clone().map(|hook| (hook, spec.id.clone()));
     thread::Builder::new()
         .name("ignition-reaper".into())
         .spawn(move || {
             let _ = child.wait();
+            if let Some((hook, id)) = on_exit {
+                hook(id);
+            }
         })?;
     let mut ready = [0];
     let n = poll(

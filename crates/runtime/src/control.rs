@@ -94,6 +94,8 @@ async fn connection(mut stream: TcpStream, token: &str, ctx: Arc<crate::Context>
                 json!({"endpoint":ctx.dev.id().to_string(),"pid":std::process::id(),
                 "version":env!("CARGO_PKG_VERSION"),"nearby_pairing":true}),
             )
+        } else if req.method == "event.wait" {
+            crate::events::local(ctx, req.params).await
         } else if req.method.starts_with("mission.") {
             handle(&ctx.groups, &req.method, req.params).await
         } else {
