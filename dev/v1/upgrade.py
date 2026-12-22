@@ -1,4 +1,4 @@
-"""Upgrade a 0.1.0, 1.0.0, 1.1.0, 1.2.0 or 1.3.0 installation using local archives in disposable homes."""
+"""Test upgrades from 0.1.0 and 1.0.0 through 1.4.0 using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib

@@ -1,0 +1,166 @@
+"""Exercise the documented daily examples with isolated identities and real subprocesses."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from pipeline import NATIVE, ROOT, native, peer, serve, until
+
+EXAMPLES = ROOT / "examples"
+
+
+def daily(env, *args):
+    return json.loads(subprocess.check_output(
+        [sys.executable, "-B", EXAMPLES / "daily.py", *args],
+        env=dict(env, SUNDANCER_BIN=str(NATIVE)), timeout=40))
+
+
+def submit(env, plan):
+    def pipeline(*args, data=None):
+        return json.loads(native(env, "pipeline", *args, data=data))
+
+    raw = json.dumps(plan)
+    preview = pipeline("preview", "-", data=raw)
+    assert preview["budget"]["status"] == "sufficient", preview
+    assert preview["max_agent_calls"] == 0
+    job = pipeline("start", "-", data=raw)["job"]
+
+    def done():
+        record = pipeline("status", plan["id"])
+        if record["state"] in ("pending", "waiting", "running"):
+            return None
+        assert record["state"] == "succeeded", record
+        return record
+
+    record = until(done, "completed daily run", timeout=150)
+    assert pipeline("start", "-", data=raw)["job"] == job, "reopen dispatched a new job"
+    for stage in record["stages"].values():
+        attempt, = stage["attempts"]
+        assert attempt["receipt"]["verified"] and attempt["receipt"]["exit_code"] == 0
+
+
+def environment(root):
+    return dict(HOME=str(root), SUNDANCER_HOME=str(root / "controller"), PATH=os.environ["PATH"])
+
+
+def suites(root):
+    # An empty Python suite must not produce a passing receipt.
+    project = root / "project"
+    tests = project / "tests"
+    tests.mkdir(parents=True)
+    env = dict(os.environ, SUNDANCER_OUTPUT_DIR=str(root), CARGO_TARGET_DIR=str(root / "target"))
+
+    def run(suite):
+        return subprocess.run(["/bin/sh", EXAMPLES / "ci.sh", suite], cwd=root, env=env,
+                              capture_output=True, text=True, timeout=45)
+
+    assert run("python").returncode != 0 and not (root / "ci.json").exists()
+    (tests / "test_add.py").write_text("import unittest\nclass Add(unittest.TestCase):\n"
+                                       "    def test_add(self): self.assertEqual(1+2, 3)\n")
+    check = run("python")
+    assert check.returncode == 0 and "Ran 1 test" in check.stderr, check
+    assert json.loads((root / "ci.json").read_text())["suite"] == "python"
+    (project / "src").mkdir()
+    (project / "src/lib.rs").write_text("#[test] fn add() { assert_eq!(1+2,3); }\n")
+    (project / "Cargo.toml").write_text('[package]\nname="probe"\nversion="1.0.0"\nedition="2021"\n')
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=project, env=env, check=True, timeout=20)
+    check = run("cargo")
+    assert check.returncode == 0 and "1 passed" in check.stdout, check
+    assert json.loads((root / "ci.json").read_text())["suite"] == "cargo"
+    print("PASS  Python and offline Cargo suites. Empty Python test discovery rejected.")
+
+
+def ci(root, container):
+    env = environment(root)
+    with peer(root, container) as (address, remote, script), serve(env):
+        controller = native(env, "node", "id")
+        station = remote("node", "id")
+        invite = remote("fleet", "invite", "--for", controller)
+        native(env, "fleet", "join", "--via", address, "--no-mdns", data=invite + "\n")
+        examples = Path(script).parent
+        snap = json.loads(remote("snapshot", "create", "--file", f"ci.sh={examples}/ci.sh",
+                                 "--file", f"project/squares.sh={examples}/squares.sh",
+                                 "--file", f"project/tests/check.sh={examples}/ci-tests.sh"))["id"]
+        share = json.loads(remote("snapshot", "share", snap, "--peer", controller))["id"]
+        pulled = json.loads(native(env, "snapshot", "pull", "--from", station,
+                                   "--share", share, "--via", address, "--no-mdns"))
+        assert pulled["snapshot"] == snap and pulled["downloaded_objects"] == 3, pulled
+        remote("snapshot", "revoke", share)
+        for run in (lambda *args: native(env, *args), remote):
+            assert json.loads(run("snapshot", "verify", snap, "--exact"))["verified"] == 3
+            run("grant", "add", "--mission", "ci", "--id", "ci", "--peer", controller,
+                "--snapshot", snap, "--run", "ci.sh", "--interpreter", "/bin/sh",
+                "--arg", "shell", "--output", "ci.json", "--max-runs", "1", "--timeout", "60")
+        system = "linux" if container or sys.platform != "darwin" else "macos"
+        plan = daily(env, "ci", "daily-ci", snap, "--peer", station, "--suite", "shell", "--peer-os", system)
+        submit(env, plan)
+        journal = root / "journal"
+        for _ in range(2):
+            report = daily(env, "verify", plan["id"], "--journal", journal)
+            assert report["attempts"] == report["workers"] == 2
+        daily(env, "note", journal, "route")
+        counts = daily(env, "summary", journal)
+        assert counts["verified"] == {"ci": 1} and counts["interventions"] == {"route": 1}
+        contents = "".join(file.read_text() for file in journal.iterdir())
+        assert not any(secret in contents for secret in (station, controller, share, snap, str(root)))
+        print("PASS  Identical snapshot on two workers. One attempt each. Verified CI outputs and journal.",
+              report["platforms"])
+
+
+def retrieval(root):
+    import numpy as np
+
+    env = environment(root)
+    rng = np.random.default_rng(150)
+    # The three queries select rows on opposite sides of the GPU block boundary.
+    corpus = rng.standard_normal((5137, 64)).astype("<f4")
+    queries = corpus[[0, 4095, 5136]].copy()
+    for name, value in (("queries", queries), ("corpus", corpus)):
+        np.save(root / name, value, allow_pickle=False)
+    with serve(env):
+        owner = native(env, "node", "id")
+        snap = json.loads(native(env, "snapshot", "create", "--file", f"retrieval.py={EXAMPLES}/retrieval.py",
+                                 "--file", f"queries.npy={root}/queries.npy",
+                                 "--file", f"corpus.npy={root}/corpus.npy"))["id"]
+        native(env, "grant", "add", "--mission", "retrieval", "--id", "retrieval", "--peer", owner,
+               "--snapshot", snap, "--run", "retrieval.py", "--interpreter", sys.executable,
+               "--arg", "1..10", "--output", "matches.json", "--max-runs", "1", "--timeout", "120")
+        vendor = "apple" if sys.platform == "darwin" else "nvidia"
+        plan = daily(env, "retrieval", "daily-gpu", snap, "--peer", "@local", "--gpu", vendor)
+        submit(env, plan)
+        report = daily(env, "verify", plan["id"])
+        saved = json.loads(native(env, "pipeline", "read", plan["id"], "search", "matches.json"))
+        assert hashlib.sha256(saved["content"].encode()).hexdigest() == saved["digest"]
+        actual = json.loads(saved["content"])
+        def normalize(a):
+            return a / np.linalg.norm(a, axis=1, keepdims=True)
+
+        scores = normalize(queries) @ normalize(corpus).T
+        assert len(actual["matches"]) == len(scores)
+        for row, matches in zip(scores, actual["matches"]):
+            ids = [m["row"] for m in matches]
+            assert ids == np.argsort(-row)[:5].tolist(), ids
+            np.testing.assert_allclose([m["cosine"] for m in matches], row[ids], atol=1e-5)
+        print("PASS  3 queries over 5137 vectors. Every top-5 row and score agreed with NumPy.",
+              report["platforms"])
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--linux", action="store_true", help="Use the Linux Docker worker")
+    mode.add_argument("--gpu", action="store_true", help="Require NumPy, PyTorch and Metal or CUDA")
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="sundancer-daily-") as tmp:
+        if options.gpu:
+            retrieval(Path(tmp))
+        else:
+            if not options.linux:
+                suites(Path(tmp))
+            ci(Path(tmp), options.linux)

@@ -53,6 +53,8 @@ jobs:
       - run: python3 -B dev/v1/backends.py
       - run: python3 -B dev/v1/scripts.py
       - run: python3 -B dev/v1/workspace.py
+      - run: python3 -B dev/v1/recovery.py
+      - run: python3 -B dev/v1/daily.py
       - run: python3 -B dev/v1/language.py
       - run: python3 -B dev/v1/streaming.py
       - run: python3 -B dev/v1/restart.py
@@ -90,6 +92,15 @@ jobs:
           echo "CC_$key=musl-gcc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_$(echo "$key" | tr '[:lower:]' '[:upper:]')_LINKER=musl-gcc" >> "$GITHUB_ENV"
       - run: python3 -B dev/package.py --target "$TARGET" --out kit
+      - name: Verify upgrade from the previous stable release
+        run: |
+          mkdir legacy
+          cp dev/v1/upgrade-baseline.sha256 legacy/SHA256SUMS
+          label="$(cd dev && python3 -B -c 'from install import system_label; print(system_label())')"
+          archive="sundancer-1.4.0-$label.tar.gz"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+            "https://github.com/aeilot/sundancer/releases/download/v1.4.0/$archive" -o "legacy/$archive"
+          python3 -B dev/v1/upgrade.py legacy kit
       - name: Test an installation from the archive
         run: |
           python3 -B kit/install.py kit/*.tar.gz --prefix "$RUNNER_TEMP/test-install"
