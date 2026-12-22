@@ -10,11 +10,24 @@ case "$1" in
 import sys
 import unittest
 
+
+class Result(unittest.TextTestResult):
+    # A platform may discover every test and skip the entire suite.
+    passed = False
+
+    def addSuccess(self, test):
+        self.passed = True
+        super().addSuccess(test)
+
+
 suite = unittest.defaultTestLoader.discover("tests")
 if suite.countTestCases() == 0:
     sys.exit("No tests discovered")
-if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+result = unittest.TextTestRunner(verbosity=2, resultclass=Result).run(suite)
+if not result.wasSuccessful():
     sys.exit(1)
+if not result.passed:
+    sys.exit("No Python tests passed on this worker")
 PY
         ;;
     cargo)

@@ -61,10 +61,16 @@ def suites(root):
                               capture_output=True, text=True, timeout=45)
 
     assert run("python").returncode != 0 and not (root / "ci.json").exists()
+    (tests / "test_platform.py").write_text(
+        "import unittest\nclass Platform(unittest.TestCase):\n"
+        "    @unittest.skip('unsupported platform')\n"
+        "    def test_on_other_platform(self): pass\n")
+    skipped = run("python")
+    assert skipped.returncode != 0 and not (root / "ci.json").exists(), skipped
     (tests / "test_add.py").write_text("import unittest\nclass Add(unittest.TestCase):\n"
                                        "    def test_add(self): self.assertEqual(1+2, 3)\n")
     check = run("python")
-    assert check.returncode == 0 and "Ran 1 test" in check.stderr, check
+    assert check.returncode == 0 and "Ran 2 tests" in check.stderr and "skipped=1" in check.stderr, check
     assert json.loads((root / "ci.json").read_text())["suite"] == "python"
     (project / "src").mkdir()
     (project / "src/lib.rs").write_text("#[test] fn add() { assert_eq!(1+2,3); }\n")
@@ -73,7 +79,7 @@ def suites(root):
     check = run("cargo")
     assert check.returncode == 0 and "1 passed" in check.stdout, check
     assert json.loads((root / "ci.json").read_text())["suite"] == "cargo"
-    print("PASS  Python and offline Cargo suites. Empty Python test discovery rejected.")
+    print("PASS  Python and offline Cargo suites. Empty and entirely skipped Python suites rejected.")
 
 
 def ci(root, container, worker=NATIVE):
