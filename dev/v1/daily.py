@@ -74,9 +74,9 @@ def suites(root):
     print("PASS  Python and offline Cargo suites. Empty Python test discovery rejected.")
 
 
-def ci(root, container):
+def ci(root, container, worker=NATIVE):
     env = environment(root)
-    with peer(root, container) as (address, remote, script), serve(env):
+    with peer(root, container, worker) as (address, remote, script), serve(env):
         controller = native(env, "node", "id")
         station = remote("node", "id")
         invite = remote("fleet", "invite", "--for", controller)
@@ -156,11 +156,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--linux", action="store_true", help="Use the Linux Docker worker")
     mode.add_argument("--gpu", action="store_true", help="Require NumPy, PyTorch and Metal or CUDA")
+    mode.add_argument("--peer-bin", type=Path, help="Run a different release as the second local worker")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sundancer-daily-") as tmp:
         if options.gpu:
             retrieval(Path(tmp))
         else:
-            if not options.linux:
+            if not options.linux and not options.peer_bin:
                 suites(Path(tmp))
-            ci(Path(tmp), options.linux)
+            ci(Path(tmp), options.linux, options.peer_bin.resolve(strict=True) if options.peer_bin else NATIVE)

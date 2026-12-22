@@ -19,13 +19,13 @@ from lab import docker, until
 from terminal import Terminal
 
 
-def native(env, *args, data=None, timeout=30):
-    return subprocess.check_output([NATIVE, *args], env=env, text=True, input=data, timeout=timeout).strip()
+def native(env, *args, data=None, timeout=30, binary=NATIVE):
+    return subprocess.check_output([binary, *args], env=env, text=True, input=data, timeout=timeout).strip()
 
 
 @contextlib.contextmanager
-def serve(env):
-    with subprocess.Popen([NATIVE, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"],
+def serve(env, binary=NATIVE):
+    with subprocess.Popen([binary, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"],
                           env=env, stdout=subprocess.PIPE, text=True) as worker:
         try:
             yield json.loads(worker.stdout.readline())["addresses"][0]
@@ -34,11 +34,11 @@ def serve(env):
 
 
 @contextlib.contextmanager
-def peer(root, container):
+def peer(root, container, binary=NATIVE):
     if not container:
         env = dict(HOME=str(root), SUNDANCER_HOME=str(root / "peer"), PATH=os.environ["PATH"])
-        with serve(env) as address:
-            yield address, lambda *args: native(env, *args), str(ROOT / "examples/throughput.sh")
+        with serve(env, binary) as address:
+            yield address, lambda *args: native(env, *args, binary=binary), str(ROOT / "examples/throughput.sh")
         return
     try:
         docker(*COMPOSE, "up", "-d", "--wait", "arch")
