@@ -4,7 +4,7 @@ Sundancer is a distributed agent harness for computers you control. One executab
 
 ## Crates and dependencies
 
-The workspace publishes six crates at one version. Arrows point from a caller to its direct workspace dependency.
+The workspace publishes `sundancer-cli` and `sundancer-runtime` together. The other four libraries have independent repositories, CI and release schedules. [Cargo.toml](../Cargo.toml) pins their published versions. A normal build needs only this checkout and the Cargo registry. Arrows show direct Rust dependencies.
 
 ```mermaid
 flowchart TD
@@ -21,10 +21,10 @@ flowchart TD
 | --- | --- | --- |
 | [CLI](../crates/cli/README.md) | Terminal, commands, trusted local MCP process and role selection | [Live session](../crates/cli/src/live/mod.rs), [review](../crates/cli/src/live/share.rs), [MCP catalog](../crates/cli/src/mcp/catalog.rs) |
 | [Runtime](../crates/runtime/README.md) | Task admission, grants, job reconciliation, replication, planning and collection | [Harness](../crates/runtime/src/harness.rs), [ledger](../crates/runtime/src/ledger.rs), [matrix](../crates/runtime/src/matrix.rs), [pipeline](../crates/runtime/src/pipeline/drive.rs) |
-| [Beacon](../crates/beacon/README.md) | Persistent identity, membership, pairing, discovery and QUIC | [Fleet](../crates/beacon/src/fleet.rs), [transport](../crates/beacon/src/transport.rs) |
-| [Ignition](../crates/ignition/README.md) | Supervision, logs, timeouts, cancellation and local recovery | [Supervisor](../crates/ignition/src/supervisor.rs) |
-| [Strata](../crates/strata/README.md) | Content-addressed inputs, manifests, local bindings and materialization | [File operations](../crates/strata/src/lib.rs) |
-| [Pilot](../crates/pilot/README.md) | Provider invocation, typed responses, usage and quota windows | [Adapters](../crates/pilot/src/lib.rs), [quota](../crates/pilot/src/quota.rs) |
+| [Beacon](https://github.com/aeilot/sundancer-beacon) | Persistent identity, membership, pairing, discovery and QUIC | [Fleet](https://github.com/aeilot/sundancer-beacon/blob/main/src/fleet.rs), [transport](https://github.com/aeilot/sundancer-beacon/blob/main/src/transport.rs) |
+| [Ignition](https://github.com/aeilot/sundancer-ignition) | Supervision, logs, timeouts, cancellation and local recovery | [Supervisor](https://github.com/aeilot/sundancer-ignition/blob/main/src/supervisor.rs) |
+| [Strata](https://github.com/aeilot/sundancer-strata) | Content-addressed inputs, manifests, local bindings and materialization | [File operations](https://github.com/aeilot/sundancer-strata/blob/main/src/lib.rs) |
+| [Pilot](https://github.com/aeilot/sundancer-pilot) | Provider invocation, typed responses, usage and quota windows | [Adapters](https://github.com/aeilot/sundancer-pilot/blob/main/src/lib.rs), [quota](https://github.com/aeilot/sundancer-pilot/blob/main/src/quota.rs) |
 
 Runtime owns decisions that span modules. For example, Strata can identify missing objects. Runtime verifies the share and membership before asking Beacon to transfer them. The supervisor records a process exit. Runtime decides whether the expected artifacts are present and the controller verifies the downloaded bytes.
 

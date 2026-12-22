@@ -340,7 +340,7 @@ def handoff(root, mac, arch, mac_id):
     checked(arch, "agent", "allow", "--agent", "claude", "--peer", mac_id,
             "--mission", "compare", "--calls", "1")
     fixture = root / "agent"
-    events = Path(__file__).resolve().parents[2] / "crates/pilot/fixtures"
+    events = Path(__file__).resolve().parents[2] / "crates/cli/tests/fixtures"
     fixture.write_text(
         "#!/bin/sh\n"
         "echo called >> \"$HOME/calls\"\n"
@@ -393,7 +393,7 @@ def remote_plan(root, mac, arch, mac_id, proposal):
     assert (root / "calls").read_bytes() == calls
     result = dict(type="result", subtype="success", is_error=False, structured_output=proposal,
                   uuid="remote-plan-1", session_id="remote", usage=dict(input_tokens=80, output_tokens=20))
-    events = Path(__file__).resolve().parents[2] / "crates/pilot/fixtures"
+    events = Path(__file__).resolve().parents[2] / "crates/cli/tests/fixtures"
     (root / "agent").write_text(
         "#!/bin/sh\necho called >> \"$HOME/calls\"\n"
         "if [ \"$1\" = exec ]; then\n"

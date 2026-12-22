@@ -459,7 +459,7 @@ def conversation_layout(ctl, capture):
 def followup(mac, arch, root, trial, earlier, capture):
     owner = checked(mac, "node", "id")
     checked(arch, "agent", "allow", "--peer", owner, "--agent", "claude", "--mission", "math", "--calls", "1")
-    fixture = Path(__file__).resolve().parents[2] / "crates/pilot/fixtures/claude-success.jsonl"
+    fixture = Path(__file__).resolve().parents[2] / "crates/cli/tests/fixtures/claude-success.jsonl"
     messages = [json.loads(line) for line in fixture.read_text().splitlines()]
     answer = dict(summary="两台设备都已完成，8 个样本全部通过验证。",
                   findings=["每台设备分别计算 2 和 3 的平方，每个输入重复两次。",

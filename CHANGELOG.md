@@ -4,6 +4,10 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+### 1.6.0
+
+- Move Beacon, Ignition, Strata and Pilot to [independent repositories](docs/architecture.md#crates-and-dependencies). Existing library names and 1.5.0 APIs stay intact. Build the CLI and runtime against exact registry versions.
+
 ### 1.5.1
 
 - Show slash-command arguments, relevant saved IDs and compatible options while editing. See [keyboard behavior](docs/tui.md#complete-a-command).

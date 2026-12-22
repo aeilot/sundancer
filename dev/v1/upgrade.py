@@ -108,7 +108,7 @@ def test(root, legacy, current):
             # fixture before upgrading so a replay cannot hide a missing answer.
             fixture = root / "reply"
             fixture.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n"
-                               + (DEV.parent / "crates/pilot/fixtures/codex-success.jsonl").read_text()
+                               + (DEV.parent / "crates/cli/tests/fixtures/codex-success.jsonl").read_text()
                                + "\nEOF\n")
             fixture.chmod(0o700)
             env["SUNDANCER_CODEX_BIN"] = env["SUNDANCER_CLAUDE_BIN"] = str(fixture)

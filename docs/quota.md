@@ -31,11 +31,11 @@ Keep timestamps reasonably aligned across devices. Do not publish raw provider e
 
 ## Counting and selection
 
-[Provider adapters](../crates/pilot/src/lib.rs) normalize ordinary input, cached input, cache writes and output. For Codex, cache reads and writes are included in total input and separated during normalization. Claude reports them separately. Reasoning tokens can be a subset of output. Avoid adding a component a second time. A partial or invalid event cannot justify a precise total.
+[Provider adapters](https://github.com/aeilot/sundancer-pilot/blob/main/src/lib.rs) normalize ordinary input, cached input, cache writes and output. For Codex, cache reads and writes are included in total input and separated during normalization. Claude reports them separately. Reasoning tokens can be a subset of output. Avoid adding a component a second time. A partial or invalid event cannot justify a precise total.
 
 A local model override never creates a new account pool. When two devices use the same subscription, configure the same explicit `SUNDANCER_CODEX_POOL` or `SUNDANCER_CLAUDE_POOL` on both before launching the controller and workers. Use a non-secret label. Sharing a label helps associate observations. It does not synchronize logins or provide a distributed provider-side reservation.
 
-The [quota store](../crates/pilot/src/quota.rs) drops known exhausted pools from automatic selection and prefers confirmed availability to unknown status. For small requests, a nearer reset with sufficient headroom can take precedence. Manual agent selection constrains the candidates. An ambiguous network outcome remains unresolved. Inspect the recorded call before authorizing further work.
+The [quota store](https://github.com/aeilot/sundancer-pilot/blob/main/src/quota.rs) drops known exhausted pools from automatic selection and prefers confirmed availability to unknown status. For small requests, a nearer reset with sufficient headroom can take precedence. Manual agent selection constrains the candidates. An ambiguous network outcome remains unresolved. Inspect the recorded call before authorizing further work.
 
 ## Failure handling
 

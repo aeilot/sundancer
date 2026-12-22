@@ -1,6 +1,6 @@
 # Runtime
 
-Runtime coordinates approved tasks and workflows across devices. [Beacon](../beacon/README.md) handles identity and QUIC. [Ignition](../ignition/README.md) keeps local processes alive. [Strata](../strata/README.md) pins input files. [Pilot](../pilot/README.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell, terminal UI and MCP server.
+Runtime coordinates approved tasks and workflows across devices. [Beacon](../../docs/components/beacon.md) handles identity and QUIC. [Ignition](../../docs/components/ignition.md) keeps local processes alive. [Strata](../../docs/components/strata.md) pins input files. [Pilot](../../docs/components/pilot.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell, terminal UI and MCP server.
 
 ## Mission chat and pipelines
 
@@ -161,7 +161,7 @@ For shared runs the controller can estimate service times from recent receipts f
 
 With `--expect benchmark.json --top 2 --retest 3`, a single worker or an `--each-target` comparison adds one stage. The first device ranks complete inputs by descending mean throughput, preserving matrix order on ties. All devices repeat those winners three times. Missing, inconsistent or altered initial evidence blocks selection. Reconnect the original controller between stages. A saved workflow keeps the rule. Replays recompute the winners and require fresh capacity. Set `--offline` on each run where you want it.
 
-- **Inputs.** Use `--snapshot baseline --run bench.sh` in place of `--script` for a private input view. Snapshots can be [shared without external data](../strata/README.md). Missing inputs or a mismatched pinned external checksum block launch.
+- **Inputs.** Use `--snapshot baseline --run bench.sh` in place of `--script` for a private input view. Snapshots can be [shared without external data](../../docs/components/strata.md). Missing inputs or a mismatched pinned external checksum block launch.
 - **Expansion.** The first parameter varies slowest. A shared sweep assigns each task once across eligible devices. `--each-target` creates a complete lane per worker. The first target is the comparison baseline. `--concurrency` limits active attempts for the run, `--per-device` limits each worker.
 - **Queues.** A worker with `node serve --slots gpu=1` admits one job at a time from that pool. Unlisted pools have no configured limit. Priority and then arrival order determine the next job. A higher-priority replay can promote queued direct work. Running jobs are never preempted. Grants are rechecked at launch.
 - **Recovery.** Run IDs pin the matrix and result directory. Each attempt gets a stable ID before transmission. A disconnected controller resumes the same attempt. Only a confirmed failure, timeout or missing expected output can trigger a new attempt within `--max-attempts`. Unknown outcomes, cancellations and authorization refusals require review.
@@ -185,7 +185,7 @@ sundancer workflow run quick --id next --repeats 2 --into results-next
 
 This example requires enough remaining grant budget. When the original grant is spent, approve a replacement such as `gpu-v2` for the same mission on each saved device. Run `/run quick x2 --grant gpu-v2` to review it interactively or add `--grant gpu-v2` to `sundancer workflow run`. Selecting a grant never creates one. Workflows store versioned matrix specifications, including targets and grant references. They carry no process state, authorization, session or completion markers. Overrides affect only the current run unless saved with `--keep`.
 
-See [Pilot](../pilot/README.md) for agent selection, quota reads and handoff. For a trusted agent session, see the [MCP catalog](../../docs/mcp.md#tool-reference). Jobs outlive the calling session. The tools themselves never start a model.
+See [Pilot](../../docs/components/pilot.md) for agent selection, quota reads and handoff. For a trusted agent session, see the [MCP catalog](../../docs/mcp.md#tool-reference). Jobs outlive the calling session. The tools themselves never start a model.
 
 ## Results and protocol
 

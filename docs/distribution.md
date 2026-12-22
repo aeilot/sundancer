@@ -187,7 +187,7 @@ python3 -B dev/distribute.py --input "target/release-$version" --tag "v$version"
 
 Test each package in a clean installation prefix or container and compare the installed binary with its input archive. Upload the resulting files alongside the six original assets. After publication, copy the release's `sundancer.rb` to `Formula/sundancer.rb` in the project tap. Check that a fresh Homebrew install passes `brew test aeilot/tap/sundancer`. The two checksum lists cover separate files so the original CI manifest stays intact.
 
-Check the registry packages from a clean tagged checkout before publishing. The six crates use matching versions. Update both `workspace.package.version` and the pinned dependencies in `workspace.dependencies` together.
+Check the registry packages from a clean tagged checkout before publishing. Update `workspace.package.version` and the exact `sundancer-runtime` requirement together. Publish the runtime before the CLI. The four [standalone libraries](architecture.md#crates-and-dependencies) keep their own versions. Release library changes in the respective repositories first, then update the affected registry pins and review Cargo.lock in this checkout.
 
 ```sh
 cargo publish --workspace --locked --dry-run

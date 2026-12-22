@@ -1,4 +1,6 @@
-# Ignition
+# Ignition in Sundancer
+
+For the standalone library, Rust example and issue tracker, see [sundancer-ignition](https://github.com/aeilot/sundancer-ignition).
 
 Ignition runs trusted foreground programs on one machine. A separate supervisor owns each job, drains its output, rotates logs and records exit evidence in SQLite. The execution library has no model, network or scheduler dependency.
 
@@ -85,4 +87,4 @@ If a supervisor is killed before committing an outcome, reconciliation records `
 
 Use foreground programs. Recovery across logout, power loss, host restart or detached daemons is outside the guarantee. Logs drain for at most 250 ms after main-process exit. Background descendants that inherit pipes and filesystem failures can leave incomplete logs.
 
-Run `cargo test --workspace --locked` on macOS or Linux. See [worker recovery](../cli/tests/worker.rs), [CLI behavior](../cli/tests/jobs.rs), [store migrations](tests/store.rs) and the [data model](../../docs/data-model.md).
+Run `cargo test --workspace --locked` on macOS or Linux. See [worker recovery](../../crates/cli/tests/worker.rs), [CLI behavior](../../crates/cli/tests/jobs.rs), [store migrations](https://github.com/aeilot/sundancer-ignition/blob/main/tests/store.rs) and the [data model](../data-model.md).

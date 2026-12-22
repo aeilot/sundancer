@@ -1,8 +1,10 @@
-# Pilot
+# Pilot in Sundancer
 
-If you already have an agent session and want it to call Sundancer, use the [MCP server](../../docs/mcp.md). Pilot covers the other direction, when Sundancer asks a selected CLI for a decision.
+For the standalone library, Rust example and issue tracker, see [sundancer-pilot](https://github.com/aeilot/sundancer-pilot).
 
-Pilot asks an installed Codex, Claude Code, Gemini CLI or OpenCode client for a decision. Use [backend and model selection](../../docs/pilot.md) to check local and delegated roles. The CLI owns its login. Pilot reads structured events, records reported token counts and keeps recent quota observations. Waiting for a job never starts an agent.
+If you already have an agent session and want it to call Sundancer, use the [MCP server](../mcp.md). Pilot covers the other direction, when Sundancer asks a selected CLI for a decision.
+
+Pilot asks an installed Codex, Claude Code, Gemini CLI or OpenCode client for a decision. Use [backend and model selection](../pilot.md) to check local and delegated roles. The CLI owns its login. Pilot reads structured events, records reported token counts and keeps recent quota observations. Waiting for a job never starts an agent.
 
 ## Local decisions
 
@@ -45,11 +47,11 @@ For the square example, review the generated source. If it accepts integers 1 th
 /run five
 ```
 
-To request review of the same draft on another paired device, enter `/send squares @arch n=1..5 --draft DRAFT_ID`. The recipient chooses its own interpreter and independently approves the source. For inputs that span several files, [share a snapshot](../strata/README.md#share-with-another-device).
+To request review of the same draft on another paired device, enter `/send squares @arch n=1..5 --draft DRAFT_ID`. The recipient chooses its own interpreter and independently approves the source. For inputs that span several files, [share a snapshot](strata.md#share-with-another-device).
 
 ## Hand off to another device
 
-This continues the [CPU walkthrough](../../docs/quick-start.md). The mission is `compare` and the run is `first`. For the [GPU walkthrough](../runtime/README.md#two-machine-setup), use `ffn` and `trial` instead. Run `sundancer node id` on each device to get its complete ID. Set `MAC` on the workstation to the Mac's ID, and `ARCH` on the Mac to the workstation's ID.
+This continues the [CPU walkthrough](../quick-start.md). The mission is `compare` and the run is `first`. For the [GPU walkthrough](../../crates/runtime/README.md#two-machine-setup), use `ffn` and `trial` instead. Run `sundancer node id` on each device to get its complete ID. Set `MAC` on the workstation to the Mac's ID, and `ARCH` on the Mac to the workstation's ID.
 
 On the workstation, allow the Mac one Claude Code analysis call within the next hour. The worker needs access to its own logged-in CLI.
 
@@ -105,4 +107,4 @@ Token use comes from CLI events, independently of subscription percentages. The 
 
 On macOS with `sandbox-exec` and both CLIs on PATH, build Sundancer and run `python3 dev/m6/cli.py` from the repository root. The test gives each CLI an empty home and restricts connections to a local server. The fixed replies exercise structured drafts, cache accounting and a handoff after an HTTP 429. The next request skips the exhausted CLI. Drafts stay unapproved. A separate test pairs two temporary workers over loopback QUIC. A Codex plan starts four samples of a known script after confirmation. Claude Code on the second worker handles analysis without receiving the original files. Both analyses leave the attempt count at four. The replies and token counts are synthetic.
 
-See the [fixtures](fixtures/README.md), [handoff tests](../cli/tests/agent.rs), [local analysis tests](../cli/tests/pilot.rs), [Codex App Server reference](https://learn.chatgpt.com/docs/app-server) and [Claude status-line documentation](https://code.claude.com/docs/en/statusline).
+See the [fixtures](../../crates/cli/tests/fixtures/README.md), [handoff tests](../../crates/cli/tests/agent.rs), [local analysis tests](../../crates/cli/tests/pilot.rs), [Codex App Server reference](https://learn.chatgpt.com/docs/app-server) and [Claude status-line documentation](https://code.claude.com/docs/en/statusline).

@@ -109,6 +109,15 @@ sundancer
 
 ## 项目资源
 
+CLI 和运行时使用四个独立的 Rust 库。每个仓库都提供可运行的示例，并在 macOS 和 Linux 上单独测试。
+
+| 库 | 用途 |
+| --- | --- |
+| [Beacon](https://github.com/aeilot/sundancer-beacon) | 管理设备身份、配对审批和 QUIC 直连 |
+| [Strata](https://github.com/aeilot/sundancer-strata) | 按内容寻址存储文件，生成经过校验的工作副本 |
+| [Pilot](https://github.com/aeilot/sundancer-pilot) | 调用编码 Agent 的 CLI，解析事件并记录用量 |
+| [Ignition](https://github.com/aeilot/sundancer-ignition) | 持久化本地任务、监督进程和控制日志大小 |
+
 - [文档索引](docs/README.md) · [架构](docs/architecture.md) · [故障排查](docs/troubleshooting.md)
 - [安装和升级](docs/distribution.md) · [变更记录](CHANGELOG.md) · [获取帮助](SUPPORT.md)
 - [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密报告漏洞](SECURITY.md)

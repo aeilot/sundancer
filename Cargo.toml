@@ -1,17 +1,16 @@
 [workspace]
-members = ["crates/beacon", "crates/cli", "crates/ignition", "crates/runtime", "crates/strata",
-    "crates/pilot"]
+members = ["crates/cli", "crates/runtime"]
 resolver = "3"
 
 [workspace.package]
-version = "1.5.1"
+version = "1.6.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/aeilot/sundancer"
 
 [workspace.dependencies]
-sundancer-beacon = { path = "crates/beacon", version = "=1.5.0" }
-sundancer-ignition = { path = "crates/ignition", version = "=1.5.0" }
-sundancer-pilot = { path = "crates/pilot", version = "=1.5.0" }
-sundancer-strata = { path = "crates/strata", version = "=1.5.0" }
-sundancer-runtime = { path = "crates/runtime", version = "=1.5.1" }
+sundancer-beacon = "=1.5.0"
+sundancer-ignition = "=1.5.0"
+sundancer-pilot = "=1.5.0"
+sundancer-strata = "=1.5.0"
+sundancer-runtime = { path = "crates/runtime", version = "=1.6.0" }

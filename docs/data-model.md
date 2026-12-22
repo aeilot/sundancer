@@ -42,7 +42,7 @@ IDs use 1–64 ASCII letters, digits, underscores and hyphens. Replaying an ID a
 
 A supervisor keeps `jobs/<key>/supervisor.lock`. Uppercase letters in a directory key have a `~` prefix for case-insensitive volumes. The `cancel` file stores intent. `wake.fifo` wakes the supervisor. Recheck state under the lock before acting. A stale PID is insufficient evidence. After exit, a busy SQLite writer makes the supervisor keep the lock, timestamp and exit evidence while retrying the final write. `job wait` waits for release. Losing the supervisor before that transaction can leave an unknown outcome.
 
-Each output stream normally retains its current 8 MiB segment and the previous `.log.1`. `logs.lock` coordinates rotation and readers. The terminal record reports dropped bytes and write failures. Store required outputs separately. Live metrics read CPU time, RSS and optional `progress.json` without appending heartbeat events. The final update can include `elapsed_ms`, `cpu_ms`, `peak_rss_bytes` and `progress_json`. [Script progress](../crates/ignition/README.md#reporting-progress) does not authorize retries.
+Each output stream normally retains its current 8 MiB segment and the previous `.log.1`. `logs.lock` coordinates rotation and readers. The terminal record reports dropped bytes and write failures. Store required outputs separately. Live metrics read CPU time, RSS and optional `progress.json` without appending heartbeat events. The final update can include `elapsed_ms`, `cpu_ms`, `peak_rss_bytes` and `progress_json`. [Script progress](components/ignition.md#reporting-progress) does not authorize retries.
 
 ## Membership, grants and execution
 

@@ -1,6 +1,6 @@
 # Snapshots and data placement
 
-[Sundancer Strata](../crates/strata/README.md) records the inputs available to an attempt. A snapshot describes files. It cannot restore a running process, an open file descriptor or a model session. It requires no FUSE mount. The [runtime](../crates/runtime/src/sharing.rs) controls access over the network.
+[Sundancer Strata](components/strata.md) records the inputs available to an attempt. A snapshot describes files. It cannot restore a running process, an open file descriptor or a model session. It requires no FUSE mount. The [runtime](../crates/runtime/src/sharing.rs) controls access over the network.
 
 ## Choose what to copy
 
@@ -14,13 +14,13 @@ Keep producers idle while capturing multiple inputs. External entries are symbol
 
 ## Reproduce an input on another worker
 
-1. Follow the [creation example](../crates/strata/README.md#create-a-snapshot) and inspect `sundancer snapshot show baseline`. A name cannot be rebound to different content.
-2. Check the recipient's identity and issue a [time-limited share](../crates/strata/README.md#share-with-another-device). A share is scoped to that peer and membership revision for 1 to 86,400 seconds.
+1. Follow the [creation example](components/strata.md#create-a-snapshot) and inspect `sundancer snapshot show baseline`. A name cannot be rebound to different content.
+2. Check the recipient's identity and issue a [time-limited share](components/strata.md#share-with-another-device). A share is scoped to that peer and membership revision for 1 to 86,400 seconds.
 3. On the receiver, use `snapshot pull` with the full source device ID, the share ID and local paths for any external data. The receiver fetches the portable manifest and up to four missing objects concurrently. It reuses verified objects and resumes partial downloads. External paths and external bytes stay on the source.
 4. Compare the portable `manifest` identifiers. Different local bindings can produce different local snapshot IDs. Run `sundancer snapshot verify baseline --exact` on the execution host to require digests for every input. Use that host's local ID when [pinning a pipeline stage](pipelines.md).
 5. Review the interpreter, entry point, inputs and output list. Sign off on the execution grant separately. The [daily CI procedure](daily.md#run-the-same-tests-on-two-machines) demonstrates matching source on two machines. Each attempt starts from a fresh materialization.
 
-A snapshot accepts up to 10,000 entries and 1 GiB of copied data. The serialized portable share manifest is limited to 192 KiB. Logical names use ASCII letters, digits, `_`, `-`, `.` and `/`. Hidden components, case collisions, duplicate names and file/directory conflicts fail validation. See [manifest validation](../crates/strata/src/manifest.rs) and [transfer tests](../crates/cli/tests/snapshots.rs).
+A snapshot accepts up to 10,000 entries and 1 GiB of copied data. The serialized portable share manifest is limited to 192 KiB. Logical names use ASCII letters, digits, `_`, `-`, `.` and `/`. Hidden components, case collisions, duplicate names and file/directory conflicts fail validation. See [manifest validation](https://github.com/aeilot/sundancer-strata/blob/main/src/manifest.rs) and [transfer tests](../crates/cli/tests/snapshots.rs).
 
 ## Read a single shared object
 

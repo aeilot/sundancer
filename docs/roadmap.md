@@ -93,7 +93,7 @@ Evaluate Windows, browser and mobile clients against the same identity, approval
 
 | Foundation | Current reference | Representative verification |
 | --- | --- | --- |
-| M1. Supervised local processes | [Ignition](../crates/ignition/README.md) | [Worker restart](../crates/cli/tests/worker.rs), [job identity](../crates/cli/tests/jobs.rs) |
+| M1. Supervised local processes | [Ignition](components/ignition.md) | [Worker restart](../crates/cli/tests/worker.rs), [job identity](../crates/cli/tests/jobs.rs) |
 | M2. Pairing and scoped access | [Network](network.md) | [Membership](../crates/cli/tests/fleet.rs), [isolated network](../dev/m2/demo.sh) |
 | M3. Snapshots and matrix placement | [Inputs](vfs.md), [scheduling](scheduler.md) | [Matrix recovery](../crates/cli/tests/matrix.rs), [snapshot transfer](../crates/cli/tests/snapshots.rs) |
 | M4. Replicated mission decisions | [State](state.md) | [Partition](../dev/m6/partition.py), [authorization](../crates/cli/tests/mission.rs) |

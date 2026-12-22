@@ -7,7 +7,7 @@ Start with the smallest example that shows the problem. A single device, a fresh
 | First run or pairing | [Walkthrough](docs/quick-start.md) · [中文快速开始](README.zh-CN.md#快速开始) |
 | Worker unreachable, missing approval or stalled run | [Troubleshooting](docs/troubleshooting.md) |
 | Understanding samples, retries or ratios | [Worked experiment](docs/experiments.md) |
-| Unknown quota or failed handoff | [Pilot and usage accounting](crates/pilot/README.md#quota-and-accounting) |
+| Unknown quota or failed handoff | [Pilot and usage accounting](docs/components/pilot.md#quota-and-accounting) |
 | Migration or rollback | [Upgrade guide](docs/distribution.md#upgrade-from-14) |
 | Possible permission bypass or data exposure | [Report privately](SECURITY.md) |
 | Conduct or harassment | [Code of conduct](CODE_OF_CONDUCT.md#raising-a-concern) |

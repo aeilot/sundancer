@@ -1,6 +1,6 @@
 # Node protocol for Sundancer 1.5
 
-The Beacon protocol major version remains 1. Use the same release on both devices when possible. The [MCP server](mcp.md) and the [local JSON Lines worker](../crates/ignition/README.md#local-worker) expose different interfaces to trusted local callers. A remote request can reference only a registered grant. See the [network guide](network.md) and [stored records](data-model.md).
+The Beacon protocol major version remains 1. Use the same release on both devices when possible. The [MCP server](mcp.md) and the [local JSON Lines worker](components/ignition.md#local-worker) expose different interfaces to trusted local callers. A remote request can reference only a registered grant. See the [network guide](network.md) and [stored records](data-model.md).
 
 ## Establish a connection
 

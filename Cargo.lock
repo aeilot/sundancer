@@ -3433,6 +3433,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sundancer-beacon"
 version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a8e4d9dfdabeb74b934d692bcd24da06f9af74721dea81780f2f18b2b610978"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3445,13 +3447,12 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "swarm-discovery",
- "tempfile",
  "tokio",
 ]
 
 [[package]]
 name = "sundancer-cli"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3474,6 +3475,8 @@ dependencies = [
 [[package]]
 name = "sundancer-ignition"
 version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c32f559ea10356671dc32fb1672ca7fb3ed65b9dbaff1328130143c311259fd"
 dependencies = [
  "anyhow",
  "nix",
@@ -3482,13 +3485,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "signal-hook",
- "tempfile",
  "uuid",
 ]
 
 [[package]]
 name = "sundancer-pilot"
 version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "445bd52b137cefad440b64eef845c08f67cee8b91c0849d56e79a8c8b420d96c"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3501,7 +3505,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-runtime"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3526,6 +3530,8 @@ dependencies = [
 [[package]]
 name = "sundancer-strata"
 version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e995cb0ea7f4ace50a2e793c4967db001d58a2ebe7ab8931c604c3a030d25aa5"
 dependencies = [
  "anyhow",
  "nix",

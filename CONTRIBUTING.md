@@ -10,11 +10,19 @@ A small reproduction, an improvement to a confusing command or a test of a failu
 | --- | --- |
 | Terminal, CLI commands, MCP, controller launch | [CLI](crates/cli/README.md) and [integration tests](crates/cli/tests) |
 | Direct tasks, shared files or client access | [Tool catalog](crates/cli/src/mcp/catalog.rs), [runtime](crates/runtime/src/harness.rs) and [harness tests](crates/cli/tests/harness.rs) |
-| Discovery, pairing, roster and direct transport | [Beacon](crates/beacon/README.md) |
-| Local jobs, supervisors, progress and logs | [Ignition](crates/ignition/README.md) |
+| Discovery, pairing, roster and direct transport | [Beacon](https://github.com/aeilot/sundancer-beacon) |
+| Local jobs, supervisors, progress and logs | [Ignition](https://github.com/aeilot/sundancer-ignition) |
 | Grants, sweeps, queues, consensus, reports and recovery | [Runtime](crates/runtime/README.md) |
-| Snapshots, file identity and local data bindings | [Strata](crates/strata/README.md) |
-| Agent adapters, usage and handoff | [Pilot](crates/pilot/README.md) and [sanitized fixtures](crates/pilot/fixtures/README.md) |
+| Snapshots, file identity and local data bindings | [Strata](https://github.com/aeilot/sundancer-strata) |
+| Agent adapters, usage and handoff | [Pilot](https://github.com/aeilot/sundancer-pilot) and [sanitized fixtures](crates/cli/tests/fixtures/README.md) |
+
+Beacon, Ignition, Strata and Pilot each have their own repository. Send library changes there. To test a local checkout without changing the committed registry pin, use a temporary patch and review any lockfile changes before committing.
+
+```sh
+cargo test --workspace --config 'patch.crates-io.sundancer-strata.path="../sundancer-strata"'
+```
+
+The local version must satisfy the exact constraint in [Cargo.toml](Cargo.toml). Keep integration tests and CLI fixtures here. Update the pinned dependency only after its release is available.
 
 See [how a run travels through the system](docs/concepts.md) for the boundaries between these components.
 

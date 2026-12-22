@@ -1,6 +1,8 @@
-# Beacon
+# Beacon in Sundancer
 
-Beacon gives a Sundancer device a persistent identity and connects it directly to other trusted devices. It handles discovery, pairing and authenticated QUIC sessions. [Runtime](../runtime/README.md) decides whether a particular task, file transfer or agent request is allowed.
+For the standalone library, Rust example and issue tracker, see [sundancer-beacon](https://github.com/aeilot/sundancer-beacon).
+
+Beacon gives a Sundancer device a persistent identity and connects it directly to other trusted devices. It handles discovery, pairing and authenticated QUIC sessions. [Runtime](../../crates/runtime/README.md) decides whether a particular task, file transfer or agent request is allowed.
 
 ## Identify a device
 
@@ -14,7 +16,7 @@ sundancer node discover --seconds 3
 
 The first command prints the local public endpoint ID. Discovery shows candidates on the network. Compare the **full ID** using a channel you trust before approving membership. Names such as `@arch` are local shortcuts and an IP address can change.
 
-In [interactive pairing](../../docs/quick-start.md#pair-once), open `/pair` on both devices, select the owner on the joining device and verify both IDs before confirming. Only the owner can admit a new member. Nearby approval expires in five minutes and never creates a grant. Use **M** for manual invitations. A shell invitation made with `fleet invite --for ID` preapproves that specific identity. Always exchange invitations privately and enter them at the receiving prompt. Never paste them into an issue, script or shell argument.
+In [interactive pairing](../quick-start.md#pair-once), open `/pair` on both devices, select the owner on the joining device and verify both IDs before confirming. Only the owner can admit a new member. Nearby approval expires in five minutes and never creates a grant. Use **M** for manual invitations. A shell invitation made with `fleet invite --for ID` preapproves that specific identity. Always exchange invitations privately and enter them at the receiving prompt. Never paste them into an issue, script or shell argument.
 
 ## Connect without multicast
 
@@ -39,12 +41,12 @@ A successful `/route @arch HOST:7400` also refreshes the route. Runs without an 
 
 The fleet owner signs changes to the membership roster. Peers apply the latest valid roster they have received. A disconnected worker may still have an older view. Removing a member invalidates outstanding invitations. A device that leaves and rejoins needs fresh grants.
 
-Membership, script grants, snapshot shares and agent grants have separate lifetimes. Keep the device home private. Copying a home onto another active machine duplicates its identity. See the [security policy](../../SECURITY.md) and [recovery guide](../../docs/troubleshooting.md#a-worker-is-unreachable).
+Membership, script grants, snapshot shares and agent grants have separate lifetimes. Keep the device home private. Copying a home onto another active machine duplicates its identity. See the [security policy](../../SECURITY.md) and [recovery guide](../troubleshooting.md#a-worker-is-unreachable).
 
 ## Implementation and tests
 
-- [Fleet state](src/fleet.rs) and [schema](src/fleet.sql) store membership, invitations and routes.
-- [Transport](src/transport.rs) handles discovery, dialing and session setup. [Wire framing](src/wire.rs) bounds protocol messages.
-- [Protocol reference](../../docs/protocol.md) describes the pairing and node streams.
+- [Fleet state](https://github.com/aeilot/sundancer-beacon/blob/main/src/fleet.rs) and [schema](https://github.com/aeilot/sundancer-beacon/blob/main/src/fleet.sql) store membership, invitations and routes.
+- [Transport](https://github.com/aeilot/sundancer-beacon/blob/main/src/transport.rs) handles discovery, dialing and session setup. [Wire framing](https://github.com/aeilot/sundancer-beacon/blob/main/src/wire.rs) bounds protocol messages.
+- [Protocol reference](../protocol.md) describes the pairing and node streams.
 
 Run `cargo test --locked -p sundancer-beacon` for unit tests and `cargo test --locked -p sundancer-cli --test fleet` for real loopback processes. [Network partition tests](../../dev/m6/partition.py) require Docker Compose and a compatible Linux build.

@@ -83,7 +83,7 @@ Use `sundancer matrix resume RUN_ID` to resume work. A job ID belongs to a local
 
 The [MCP server](src/mcp.rs) shares its [direct task](src/tasks.rs) and [pipeline](src/pipeline.rs) operations with the CLI. Its [catalog](src/mcp/catalog.rs) governs discovery and dispatch. The [tool reference](../../docs/mcp.md#tool-reference) covers 21 tools, 14 of them available in read-only mode. Starting work can consume grant budget and create persistent background jobs. Analysis stages require `mcp --allow-agents` and a matching worker grant. Reading results can return file contents. Connect only a trusted client.
 
-The [local worker protocol](../ignition/README.md#local-worker) can launch native commands directly. Keep its standard streams private. It is distinct from the [network worker](../beacon/README.md), which checks remote callers through the runtime.
+The [local worker protocol](../../docs/components/ignition.md#local-worker) can launch native commands directly. Keep its standard streams private. It is distinct from the [network worker](../../docs/components/beacon.md), which checks remote callers through the runtime.
 
 ## Development
 

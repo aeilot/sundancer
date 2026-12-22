@@ -109,6 +109,15 @@ To evaluate [daily reliability](docs/roadmap.md), keep a [field journal](docs/da
 
 ## Project resources
 
+The CLI and runtime use four independent Rust libraries. Each repository includes a runnable example and its own macOS and Linux checks.
+
+| Library | Use it for |
+| --- | --- |
+| [Beacon](https://github.com/aeilot/sundancer-beacon) | Device identities, approved pairing and direct QUIC sessions |
+| [Strata](https://github.com/aeilot/sundancer-strata) | Content-addressed files and verified working copies |
+| [Pilot](https://github.com/aeilot/sundancer-pilot) | Coding agent CLI adapters, event parsing and usage records |
+| [Ignition](https://github.com/aeilot/sundancer-ignition) | Persistent local jobs, process supervision and bounded logs |
+
 - [Guides and reference](docs/README.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Install and upgrade](docs/distribution.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md)
 - [Contributing and tests](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Private vulnerability reports](SECURITY.md)

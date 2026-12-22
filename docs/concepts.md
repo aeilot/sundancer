@@ -96,4 +96,4 @@ An external agent uses Sundancer as an MCP server. That client controls its own 
 
 Pilot can make a planning, drafting or analysis request after approval. A remote CLI requires a separate grant for the relevant scope. Each CLI keeps its login on its own device. A follow-up may include the displayed question and summary. Read the excerpt before sharing it.
 
-The scheduler, queue, result verifier and recovery logic run without a model. A request can consume quota even when usage is missing from a response. See [quota accounting](../crates/pilot/README.md#quota-and-accounting).
+The scheduler, queue, result verifier and recovery logic run without a model. A request can consume quota even when usage is missing from a response. See [quota accounting](components/pilot.md#quota-and-accounting).

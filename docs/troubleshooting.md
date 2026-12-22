@@ -97,7 +97,7 @@ A followed direct task retries status reads with a bounded delay after a transpo
 
 Confirm the worker is awake and serving in the expected home. Run `/doctor` on each end. The check contacts workers without launching a model or experiment. The command `sundancer doctor --no-mdns` skips discovery, so a new peer without a saved route can appear unreachable.
 
-If multicast is unavailable, use a known private address and the worker's current UDP port. With a fixed port of 7400 and a paired device named `@arch`, enter `/route @arch HOST:7400` on the controller. It verifies the peer before updating the cache. A run with an explicit fixed `--route` still uses that original address. See [network setup](../crates/beacon/README.md#connect-without-multicast).
+If multicast is unavailable, use a known private address and the worker's current UDP port. With a fixed port of 7400 and a paired device named `@arch`, enter `/route @arch HOST:7400` on the controller. It verifies the peer before updating the cache. A run with an explicit fixed `--route` still uses that original address. See [network setup](components/beacon.md#connect-without-multicast).
 
 A failed or expired invitation should be replaced with a fresh private invitation. Check full device IDs on both sides. If the peer is already paired, repair the route first.
 
@@ -125,7 +125,7 @@ Recheck the original files with `sundancer matrix report RUN_ID`. Adding `--writ
 
 Open `/setup` to check installation and sign-in. A CLI can be signed in before it reports any quota windows. The status check sends no prompt to a model.
 
-Check `requests.attempts`, `reported`, `unreported` and `unresolved` in `sundancer quota show`. A missing usage event does not mean the request was free. Check the CLI login and the grant for the requested planning or analysis scope on the device that owns the CLI. For an uncertain remote call, inspect `sundancer agent result --help` before submitting a second request. [Pilot](../crates/pilot/README.md#quota-and-accounting) explains shared pools and reset windows.
+Check `requests.attempts`, `reported`, `unreported` and `unresolved` in `sundancer quota show`. A missing usage event does not mean the request was free. Check the CLI login and the grant for the requested planning or analysis scope on the device that owns the CLI. For an uncertain remote call, inspect `sundancer agent result --help` before submitting a second request. [Pilot](components/pilot.md#quota-and-accounting) explains shared pools and reset windows.
 
 ## Stop a job or revoke access
 

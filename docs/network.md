@@ -1,6 +1,6 @@
 # Network and device membership
 
-[Beacon](../crates/beacon/README.md) uses the same QUIC application protocol on a private LAN and on an existing routed network such as Tailscale. Sundancer has no SSH requirement, public device directory or hosted relay. The endpoint starts with iroh's minimal configuration and disables iroh relays. The underlying network can still use its own relay.
+[Beacon](components/beacon.md) uses the same QUIC application protocol on a private LAN and on an existing routed network such as Tailscale. Sundancer has no SSH requirement, public device directory or hosted relay. The endpoint starts with iroh's minimal configuration and disables iroh relays. The underlying network can still use its own relay.
 
 A device persists its private identity locally. The authenticated endpoint ID identifies the peer. A nickname, hostname or address only helps locate it. Changing networks leaves ownership, mission membership and grants unchanged.
 
@@ -50,7 +50,7 @@ An MCP client connects over local stdio. There is no public MCP listening port. 
 
 Pairing and node traffic have separate ALPN identifiers. Control calls, event subscriptions and binary object transfers use separate streams. A worker persists acceptance before replying. An ambiguous timeout requires reconciliation by ID. An expired event cursor requires a fresh authorized view. No model is needed for reconnection.
 
-Check the following conditions when changing [transport](../crates/beacon/src/transport.rs) or the [protocol](protocol.md).
+Check the following conditions when changing [transport](https://github.com/aeilot/sundancer-beacon/blob/main/src/transport.rs) or the [protocol](protocol.md).
 
 * Pair without internet connectivity. Then test a network with multicast disabled and an explicit route.
 * Confirm denial for expired, replayed and wrong-identity invitations. Check that an unrelated third member cannot read an unshared file.

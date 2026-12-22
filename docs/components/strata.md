@@ -1,6 +1,8 @@
-# Strata
+# Strata in Sundancer
 
-Strata pins files for direct tasks and repeatable experiments. It stores scripts and configuration by SHA-256, creates a private writable view for each attempt, and keeps external data in place. It has no network dependency. Runtime manages sharing and permissions. A controller can read selected copied objects through [MCP](../../docs/mcp.md#use-a-second-machine) with an explicit share.
+For the standalone library, Rust example and issue tracker, see [sundancer-strata](https://github.com/aeilot/sundancer-strata).
+
+Strata pins files for direct tasks and repeatable experiments. It stores scripts and configuration by SHA-256, creates a private writable view for each attempt, and keeps external data in place. It has no network dependency. Runtime manages sharing and permissions. A controller can read selected copied objects through [MCP](../mcp.md#use-a-second-machine) with an explicit share.
 
 ## Create a snapshot
 
@@ -40,10 +42,10 @@ sundancer snapshot verify baseline
 
 Use `--via HOST:PORT --no-mdns` when no route is cached and multicast is unavailable. Downloads resume from partial files and reuse verified cached objects. External locations are removed from the portable manifest. External bytes are never transferred by the snapshot service. Rebinding a different absolute path changes the device-local snapshot ID. Compare the portable `manifest` ID across devices.
 
-The source owner can stop new reads with `sundancer snapshot revoke "$SHARE"`. Existing copies remain on the receiver. A share grants no execution rights. The receiving user must review the entry point and approve it separately. Use `--snapshot baseline --run bench.sh` with `--interpreter /bin/sh` in [the execution grant](../runtime/README.md#matrices-and-queues).
+The source owner can stop new reads with `sundancer snapshot revoke "$SHARE"`. Existing copies remain on the receiver. A share grants no execution rights. The receiving user must review the entry point and approve it separately. Use `--snapshot baseline --run bench.sh` with `--interpreter /bin/sh` in [the execution grant](../../crates/runtime/README.md#matrices-and-queues).
 
 ## Limits and integrity
 
 Logical paths use ASCII letters, digits, underscores, hyphens, dots and slash separators. Hidden components, ambiguous casing, duplicates and file/directory collisions are rejected. A snapshot holds at most 10,000 entries and 1 GiB of copied inputs. The portable share manifest must fit within 192 KiB.
 
-The snapshot ID derives from sorted entries. A label cannot move to different content. Strata checks the manifest and the materialized bytes, and publishes a new view only after all required inputs pass. See the [library tests](src/manifest.rs) and [two-node acceptance test](../cli/tests/snapshots.rs).
+The snapshot ID derives from sorted entries. A label cannot move to different content. Strata checks the manifest and the materialized bytes, and publishes a new view only after all required inputs pass. See the [library tests](https://github.com/aeilot/sundancer-strata/blob/main/src/manifest.rs) and [two-node acceptance test](../../crates/cli/tests/snapshots.rs).
