@@ -605,6 +605,12 @@ pub enum GrantCmd {
         /// Only expose this output file to the controller. Repeatable.
         #[arg(long = "output")]
         outputs: Vec<String>,
+        /// Allow the named device to receive this listed result as a pipeline input.
+        #[arg(long = "export", value_name = "OUTPUT=DEVICE", requires = "outputs")]
+        exports: Vec<String>,
+        /// Require a verified file from this device and grant. The limit is in bytes.
+        #[arg(long = "input", value_name = "AS=DEVICE/GRANT/OUTPUT/MAX_BYTES")]
+        imports: Vec<String>,
         /// Total permitted attempts over this grant's lifetime, including retries.
         #[arg(long)]
         max_runs: Option<u32>,
@@ -798,6 +804,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             let launch: sundancer_runtime::Launch = Arc::new(crate::jobs::start_with_env);
             let options = sundancer_runtime::Options {
                 slots: slots.into_iter().collect(),
+                no_mdns,
             };
             return sundancer_runtime::serve(dev, listener, launch, options, |dev, listener| {
                 let mut out = io::stdout().lock();
@@ -1145,6 +1152,8 @@ pub(super) fn grant_request(
         interpreter,
         args,
         outputs,
+        exports,
+        imports,
         max_runs,
         timeout,
         ttl,
@@ -1182,10 +1191,45 @@ pub(super) fn grant_request(
             max_runs,
         },
     )?;
-    match execution.resolve(fallback)? {
-        Some(target) => preview.in_guest(target),
-        None => Ok(preview),
+    let preview = match execution.resolve(fallback)? {
+        Some(target) => preview.in_guest(target)?,
+        None => preview,
+    };
+    if exports.is_empty() && imports.is_empty() {
+        return Ok(preview);
     }
+    use sundancer_runtime::inputs::{Export, Import, Policy};
+    let fleet = crate::fleet::Fleet::read(dev)?;
+    let mut policy = Policy::default();
+    for rule in exports {
+        let (name, recipient) = rule
+            .split_once('=')
+            .context("expected --export OUTPUT=DEVICE")?;
+        let device = fleet.resolve(recipient)?;
+        policy.exports.push(Export {
+            artifact: name.into(),
+            member_rev: dev.member(&device)?,
+            device,
+        });
+    }
+    for rule in imports {
+        const USAGE: &str = "expected --input AS=DEVICE/GRANT/OUTPUT/MAX_BYTES";
+        let (alias, origin) = rule.split_once('=').context(USAGE)?;
+        let parts = origin.split('/').collect::<Vec<_>>();
+        let [source, grant, name, limit] = parts.as_slice() else {
+            bail!(USAGE)
+        };
+        let device = fleet.resolve(source)?;
+        policy.imports.push(Import {
+            member_rev: dev.member(&device)?,
+            device,
+            alias: alias.into(),
+            grant: (*grant).into(),
+            artifact: (*name).into(),
+            max_bytes: limit.parse().context(USAGE)?,
+        });
+    }
+    preview.with_file_policy(dev, policy)
 }
 
 fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {

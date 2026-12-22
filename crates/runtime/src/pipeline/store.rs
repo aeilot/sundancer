@@ -127,6 +127,45 @@ impl Pipelines {
         self.lookup(id)?.context("unknown pipeline")
     }
 
+    /// Only an explicit resume may reopen a refused input transfer. Leave
+    /// successful parents, unknown outcomes and all unrelated failures alone.
+    /// The caller holds the launch lock. The driver polls the saved ID before
+    /// it can submit the exact same request again.
+    pub fn resume_inputs(&self, id: &str) -> Result<Pipeline> {
+        let _lease = self.controller(id)?;
+        let mut p = self.get(id)?;
+        if p.state != Phase::NeedsReview || self.cancelling(id)? {
+            return Ok(p);
+        }
+        let mut reopened = BTreeSet::new();
+        for s in schedule::ordered(&p.spec) {
+            let pending = s.needs.iter().any(|n| reopened.contains(n))
+                && s.needs
+                    .iter()
+                    .all(|n| reopened.contains(n) || p.stages[n].state == Phase::Succeeded);
+            let progress = p.stages.get_mut(&s.id).context("missing saved stage")?;
+            if progress.state == Phase::NeedsReview
+                && let Some(a) = progress.attempts.last_mut()
+                && a.state == "input_blocked"
+                && !a.bound_inputs.is_empty()
+                && a.receipt.is_none()
+            {
+                progress.state = Phase::Running;
+                progress.reason = "rechecking the original input binding".into();
+                a.state = "dispatching".into();
+                reopened.insert(s.id.clone());
+            } else if pending && progress.state == Phase::Skipped {
+                progress.state = Phase::Pending;
+                progress.reason = "waiting for dependencies".into();
+                reopened.insert(s.id.clone());
+            }
+        }
+        if !reopened.is_empty() {
+            self.checkpoint(&mut p)?;
+        }
+        Ok(p)
+    }
+
     pub fn lookup(&self, id: &str) -> Result<Option<Pipeline>> {
         let checkpoint: Option<String> = self
             .db

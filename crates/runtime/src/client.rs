@@ -131,6 +131,7 @@ impl Worker {
             Self::Remote(session) => receive(session, source, item, 0, &mut bytes).await?,
             Self::Local(dev) => {
                 let input = match source {
+                    Source::Input(_) => bail!("pipeline transfers cannot be read inline"),
                     Source::Result(mission) => local_result(dev, mission, item)?,
                     Source::Snapshot(share) => {
                         let request = crate::sharing::Fetch {
@@ -390,6 +391,7 @@ pub async fn fetch(
 pub(crate) enum Source<'a> {
     Result(&'a str),
     Snapshot(&'a str),
+    Input(&'a crate::inputs::Claim),
 }
 
 pub(crate) async fn download(
@@ -429,6 +431,7 @@ async fn receive(
     out: &mut impl Write,
 ) -> Result<()> {
     let (method, request) = match source {
+        Source::Input(claim) => ("input.fetch", json!({"claim":claim,"offset":offset})),
         Source::Result(mission) => (
             "artifact.fetch",
             json!({"mission_id":mission,"artifact_id":artifact.artifact_id,"offset":offset}),

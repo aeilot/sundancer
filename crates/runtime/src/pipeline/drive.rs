@@ -47,8 +47,7 @@ async fn place(
     if stop || slots == 0 || !any_ready {
         pending.clear();
     }
-    let snapshot =
-        schedule::observe(dev, &p.spec.mission, pending.iter().copied(), connections).await;
+    let snapshot = schedule::observe(dev, &p.spec, pending.iter().copied(), connections).await;
     let mut allocation = schedule::select(
         dev,
         &snapshot,
@@ -66,6 +65,11 @@ async fn place(
             .needs
             .iter()
             .any(|id| p.stages[id].state != Phase::Succeeded);
+        let bindings = if allocation.round.contains(&stage.id) && !waiting {
+            bindings::resolve(p, stage)
+        } else {
+            Ok(Vec::new())
+        };
         let s = p.stages.get_mut(&stage.id).unwrap();
         if let Some(choices) = allocation.choices.remove(&stage.id) {
             s.candidates = choices;
@@ -86,6 +90,11 @@ async fn place(
             s.reason = "waiting for dependencies".into();
         } else if allocation.round.contains(&stage.id) {
             if let Some(c) = s.candidates.iter().find(|c| c.eligible) {
+                let Ok(bound_inputs) = bindings else {
+                    s.state = Phase::NeedsReview;
+                    s.reason = "missing or inconsistent upstream receipt".into();
+                    continue;
+                };
                 s.state = Phase::Running;
                 s.reason = c.reason.clone();
                 s.attempts.push(Attempt {
@@ -100,6 +109,7 @@ async fn place(
                     created_ms: now_ms(),
                     receipt: None,
                     program_digest: c.program_digest.clone(),
+                    bound_inputs,
                 });
                 fresh.insert(stage.id.clone());
             } else if s.candidates.iter().any(|c| c.retryable) {
@@ -127,6 +137,10 @@ fn update(progress: &mut Progress, max_attempts: usize, attempt: Attempt, next: 
         Next::Offline => (
             Phase::Running,
             "awaiting the original worker, no new attempt",
+        ),
+        Next::WaitingForInput => (
+            Phase::Running,
+            "awaiting input on the original worker, check its route to the producer",
         ),
         Next::Poll(_) => (Phase::Running, "waiting for the worker receipt"),
         Next::Success => (Phase::Succeeded, "receipt verified"),

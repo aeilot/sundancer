@@ -1,5 +1,19 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 format_catalog! {
+    "Export   {}  →  {}" => [
+        "允许导出   {}  →  {}",
+        "允許匯出   {}  →  {}",
+        "出力を許可   {}  →  {}",
+        "내보내기 허용   {}  →  {}",
+        "Exportar   {}  →  {}"
+    ],
+    "Input   {} / {} / {}  →  {}  ·  ≤ {} bytes" => [
+        "允许输入   {} / {} / {}  →  {}  ·  ≤ {} 字节",
+        "允許輸入   {} / {} / {}  →  {}  ·  ≤ {} 位元組",
+        "入力   {} / {} / {}  →  {}  ·  ≤ {} バイト",
+        "입력   {} / {} / {}  →  {}  ·  ≤ {}바이트",
+        "Entrada   {} / {} / {}  →  {}  ·  ≤ {} bytes"
+    ],
     // containers
     "Execution   {backend}   ·   offline microVM" => [
         "执行   {backend}   ·   离线微虚拟机",

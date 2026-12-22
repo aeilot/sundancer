@@ -1,5 +1,12 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 text_catalog! {
+    "This grant requires file inputs. Use /pipeline start FILE." => [
+        "此授权需要输入文件。请使用 /pipeline start FILE。",
+        "此授權需要輸入檔案。請使用 /pipeline start FILE。",
+        "この許可には入力ファイルが必要です。/pipeline start FILE を使ってください。",
+        "이 권한에는 입력 파일이 필요합니다. /pipeline start FILE 명령을 사용하세요.",
+        "Este permiso requiere archivos de entrada. Usa /pipeline start FILE."
+    ],
     // Command arguments
     "Run every combination on each device" => [
         "每台设备运行所有组合",

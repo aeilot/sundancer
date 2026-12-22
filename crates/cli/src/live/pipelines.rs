@@ -304,6 +304,12 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
                 json!(s.args),
                 json!(s.expect)
             ));
+            for input in &s.inputs {
+                lines.push(format!(
+                    "{} / {}  →  $SUNDANCER_INPUT_DIR/{}",
+                    input.from, input.artifact, input.alias
+                ));
+            }
             if let Some(d) = &s.digest {
                 lines.push(ui_format!("Required SHA-256   {d}", d = d,));
             }

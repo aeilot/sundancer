@@ -130,7 +130,12 @@ pub(super) async fn collect(
         );
         let programs: Vec<ProgramInfo> = serde_json::from_value(data["programs"].clone())?;
         for g in programs {
-            if g.mission != mission || g.expires_ms <= now_ms() || g.remaining_runs == Some(0) {
+            // Automatic proposals cannot invent permission to exchange files.
+            if g.mission != mission
+                || g.expires_ms <= now_ms()
+                || g.remaining_runs == Some(0)
+                || !g.file_policy.imports.is_empty()
+            {
                 continue;
             }
             let target = Target {

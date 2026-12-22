@@ -17,6 +17,7 @@ pub mod events;
 pub mod execution;
 pub mod harness;
 pub mod history;
+pub mod inputs;
 mod ledger;
 pub mod matrix;
 pub mod pipeline;
@@ -188,6 +189,9 @@ fn view(
         "state": state.unwrap_or("accepted"),
         "revision": 0,
     });
+    if !record.bound_inputs.is_empty() {
+        value["bound_inputs"] = json!(record.bound_inputs);
+    }
     if let Some(queue) = &record.queue {
         value["queue"] = json!(queue);
     }
@@ -227,6 +231,8 @@ fn view(
 pub struct Options {
     /// Concurrent attempts per pool. A pool without an entry is unlimited.
     pub slots: BTreeMap<String, usize>,
+    /// Honor the worker discovery setting when pulling from an input producer.
+    pub no_mdns: bool,
 }
 
 struct Context {
@@ -241,7 +247,13 @@ struct Context {
 }
 
 impl Context {
-    fn submit(&self, peer: &str, req: Submit, defer_launch: bool) -> Result<Value> {
+    fn submit(
+        &self,
+        peer: &str,
+        req: Submit,
+        defer_launch: bool,
+        bindings: &[inputs::Binding],
+    ) -> Result<Value> {
         let attempt = AttemptRef {
             mission_id: req.mission_id.clone(),
             attempt_id: req.attempt_id.clone(),
@@ -253,7 +265,7 @@ impl Context {
         let queued = defer_launch || req.queue.is_some();
         // Reuse the connection, never a transaction or authorization decision.
         let mut ledger = Ledger::open(self.dev.home())?;
-        let (record, grant) = self.enqueue(&mut ledger, peer, req)?;
+        let (record, grant) = self.enqueue(&mut ledger, peer, req, bindings)?;
         // The attempt is durable. If admission fails now, the periodic pass
         // retries it; the caller sees `queued` and can keep asking.
         if queued || !matches!(self.admit(&ledger), Ok(false)) {
@@ -274,7 +286,19 @@ impl Context {
         ledger: &mut Ledger,
         peer: &str,
         req: Submit,
+        bindings: &[inputs::Binding],
     ) -> Result<(ledger::Attempt, ledger::Grant)> {
+        let grant = self.check_submission(ledger, peer, &req, bindings)?;
+        Ok((ledger.accept(peer, &req, bindings)?, grant))
+    }
+
+    fn check_submission(
+        &self,
+        ledger: &Ledger,
+        peer: &str,
+        req: &Submit,
+        bindings: &[inputs::Binding],
+    ) -> Result<Grant> {
         ids(&[
             &req.mission_id,
             &req.task_id,
@@ -300,7 +324,8 @@ impl Context {
         if grant.snapshot.is_none() {
             ledger.argv(&grant, &req.args, None)?;
         }
-        Ok((ledger.accept(peer, &req)?, grant))
+        grant.file_policy.admits(&self.dev, bindings)?;
+        Ok(grant)
     }
 
     /// No supervisor will signal the end of a job that never launched.
@@ -404,7 +429,7 @@ impl Context {
         grant: &Grant,
     ) -> Result<()> {
         let out = ledger.outputs(&q.job)?;
-        let work = match &grant.snapshot {
+        let mut work = match &grant.snapshot {
             Some(id) => {
                 let work = ledger.workdir(&q.job)?;
                 if !work.exists() {
@@ -423,6 +448,11 @@ impl Context {
             }
             None => None,
         };
+        if !q.bound_inputs.is_empty() {
+            let dir = ledger.workdir(&q.job)?;
+            inputs::install(&self.dev, ledger, grant, q, &dir).map_err(|_| Refusal("INTEGRITY"))?;
+            work = Some(dir);
+        }
         let mut argv = ledger.argv(grant, &q.args, work.as_deref())?;
         if grant.execution.is_some() {
             argv = vec![
@@ -522,6 +552,9 @@ impl Context {
     }
 
     async fn request(self: Arc<Self>, peer: String, method: String, value: Value) -> Result<Value> {
+        if method == "task.with-inputs" {
+            return inputs::receive(self, peer, value).await;
+        }
         if method == "pilot.wait" {
             return delegation::wait(self, peer, value).await;
         }
@@ -540,6 +573,11 @@ impl Context {
             "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
             "pilot.offer" | "pilot.submit" | "pilot.result" => {
                 delegation::handle(self, peer, method, value)
+            }
+            "input.cancel" => inputs::cancel(self, peer, params(value)?),
+            "input.authorize" => {
+                inputs::authorize_export(&self.dev, peer, &params(value)?)?;
+                Ok(json!({"authorized":true}))
             }
             "snapshot.manifest" => sharing::describe(&self.dev, peer, value),
             "grant.describe" => {
@@ -568,7 +606,7 @@ impl Context {
             }
             "task.list" => harness::list(&self.dev, peer, value),
             "task.submit" | "task.enqueue" => {
-                self.submit(peer, params(value)?, method == "task.enqueue")
+                self.submit(peer, params(value)?, method == "task.enqueue", &[])
             }
             "task.status" | "task.cancel" => {
                 let req = params(value)?;
@@ -668,7 +706,7 @@ pub async fn serve(
                 let ctx = ctx.clone();
                 scans.spawn_blocking(move || {
                     let Ok(mut ledger) = Ledger::open(ctx.dev.home()) else { return true };
-                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(&mut ledger, by, req).map(drop));
+                    let retry = ctx.groups.dispatch(|by, req| ctx.enqueue(&mut ledger, by, req, &[]).map(drop));
                     let waiting = ctx.admit(&ledger);
                     !matches!((retry,waiting), (Ok(false),Ok(false)))
                 });
@@ -718,7 +756,10 @@ async fn handle(ctx: Arc<Context>, session: Session) -> Result<()> {
             continue;
         }
         if kind == wire::ARTIFACT {
-            if !matches!(req.method.as_str(), "artifact.fetch" | "snapshot.fetch") {
+            if !matches!(
+                req.method.as_str(),
+                "artifact.fetch" | "snapshot.fetch" | "input.fetch"
+            ) {
                 reply(&mut tx, &wire::failure(&req.id, "UNSUPPORTED"), session.max).await?;
                 continue;
             }
@@ -762,20 +803,24 @@ async fn send_artifact(
     let who = peer.to_owned();
     let id = &request.id;
     let opened = spawn_blocking(move || -> Result<_> {
-        if request.method == "snapshot.fetch" {
+        if request.method == "input.fetch" {
+            let req: inputs::Fetch = params(request.params)?;
+            let opened = inputs::open(&worker.dev, &who, &req)?;
+            Ok((None, Some(req.claim), req.offset, opened))
+        } else if request.method == "snapshot.fetch" {
             let req: sharing::Fetch = params(request.params)?;
             let opened = sharing::open(&worker.dev, &who, &req)?;
-            Ok((None, req.offset, opened))
+            Ok((None, None, req.offset, opened))
         } else {
             let req: Fetch = params(request.params)?;
             let opened = worker.open(&who, &req)?;
-            Ok((Some(req.mission_id), req.offset, opened))
+            Ok((Some(req.mission_id), None, req.offset, opened))
         }
     })
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r);
-    let (mission_id, offset, (artifact, file, length, grant)) = match opened {
+    let (mission_id, input, offset, (artifact, file, length, grant)) = match opened {
         Ok(v) => v,
         Err(err) => return reply(tx, &wire::failure(id, code(&err)), max).await,
     };
@@ -797,8 +842,11 @@ async fn send_artifact(
                 mission_id.clone(),
                 grant.clone(),
             );
+            let claim = input.clone();
             spawn_blocking(move || -> Result<()> {
-                if let Some(mission) = mission {
+                if let Some(claim) = claim {
+                    inputs::authorize_export(&dev, &who, &claim)?;
+                } else if let Some(mission) = mission {
                     Ledger::open(dev.home())?.authorize(&dev, &who, &mission, &scope)?;
                 } else {
                     sharing::authorize(&dev, &who, &scope)?;

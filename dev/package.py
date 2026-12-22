@@ -30,6 +30,8 @@ FILES = {
     "examples/daily.py": "examples/daily.py",
     "examples/retrieval.py": "examples/retrieval.py",
     "examples/pipeline.json": "examples/pipeline.json",
+    "examples/file-flow.json": "examples/file-flow.json",
+    "examples/file-flow.sh": "examples/file-flow.sh",
     "examples/check.sh": "examples/check.sh",
     "examples/squares.sh": "examples/squares.sh",
     "examples/throughput.sh": "examples/throughput.sh",

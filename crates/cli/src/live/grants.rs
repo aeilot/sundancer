@@ -94,10 +94,28 @@ pub(super) fn attempt_budget(g: &ProgramInfo) -> String {
     }
 }
 
+fn file_access(policy: &sundancer_runtime::inputs::Policy) -> Vec<String> {
+    let mut lines = Vec::new();
+    for e in &policy.exports {
+        lines.push(ui_format!("Export   {}  →  {}", e.artifact, e.device));
+    }
+    for r in &policy.imports {
+        lines.push(ui_format!(
+            "Input   {} / {} / {}  →  {}  ·  ≤ {} bytes",
+            r.device,
+            r.grant,
+            r.artifact,
+            r.alias,
+            r.max_bytes
+        ));
+    }
+    lines
+}
+
 pub(super) fn details(c: &Choice) -> Vec<String> {
     let g = &c.program;
     let budget = attempt_budget(g);
-    vec![
+    let mut lines = vec![
         format!("@{}   ·   {} / {}", c.alias, g.mission, g.grant),
         format!(
             "{budget}   ·   {}",
@@ -133,7 +151,9 @@ pub(super) fn details(c: &Choice) -> Vec<String> {
         format!("SHA-256   {}", g.digest),
         ui_format!("Device   {}", c.device),
         String::new(),
-        if !available(c) {
+        if !g.file_policy.imports.is_empty() {
+            ui_text!("This grant requires file inputs. Use /pipeline start FILE.").into()
+        } else if !available(c) {
             ui_text!(
                 "No new attempts. Press A to request a new grant or L to inspect previous tasks."
             )
@@ -141,11 +161,17 @@ pub(super) fn details(c: &Choice) -> Vec<String> {
         } else {
             ui_text!("T fills an editable command. Review it separately before starting.").into()
         },
-    ]
+    ];
+    lines.splice(4..4, file_access(&g.file_policy));
+    lines
 }
 
 pub(super) fn task_draft(fleet: &Fleet, choice: &Choice) -> Result<(String, String)> {
     let g = &choice.program;
+    ensure!(
+        g.file_policy.imports.is_empty(),
+        ui_text!("This grant requires file inputs. Use /pipeline start FILE.")
+    );
     ensure!(
         fleet.resolve(&choice.alias)? == choice.device,
         ui_text!("device name changed, reopen /grants")
@@ -270,6 +296,7 @@ pub(super) fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
             }
         ),
     ];
+    lines.extend(file_access(&g.file_policy));
     if g.args.is_empty() {
         lines.push(ui_text!("Arguments   none").into());
     }

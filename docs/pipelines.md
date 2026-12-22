@@ -1,6 +1,6 @@
 # One conversation across your devices
 
-[Terminal setup](quick-start.md) · [MCP tools](mcp.md#tool-reference) · [Example plan](../examples/pipeline.json)
+[Terminal setup](quick-start.md) · [MCP tools](mcp.md#tool-reference) · [Example plan](../examples/pipeline.json) · [Pass files between stages in 1.6](pipeline-inputs.md)
 
 [Install Sundancer 1.5](distribution.md) on both devices. Run the examples from the repository root or the extracted archive directory. A **mission** groups related work, a **pipeline** is one approved graph of tasks, and a **stage** is one native task or one analysis. A mission can contain many pipelines.
 
@@ -97,7 +97,8 @@ The shell requires `--allow-agents` on `pipeline start` and `pipeline resume` fo
 | --- | --- |
 | `id`, `mission` | 1–64 ASCII letters, digits, hyphens or underscores. Use a mission without a replication group. Raft missions require committed matrix assignments. |
 | `stages`, `parallelism` | 1–32 unique stages, dependency depth at most 12. Parallelism is 1–8, default 2. A JSON file is at most 256 KiB. |
-| `needs`, `targets` | All dependencies must succeed. The scheduler picks **one** of 1–8 explicitly granted alternatives. Use separate stages to run on each device. Scripts do not inherit earlier files or text. |
+| `needs`, `targets` | All dependencies must succeed. The scheduler picks **one** of 1–8 explicitly granted alternatives. Use separate stages to run on each device. Only explicitly declared files can cross a script dependency. |
+| `inputs` (1.6) | Optional list of `{ "from": "inference", "artifact": "results.json", "as": "input.json" }` entries. Each names a direct dependency, a required output and a unique local file name. See [both grant rules and the runnable example](pipeline-inputs.md). |
 | `args`, `digest`, `expect` | Up to 32 ordered strings, an optional required script SHA-256 and up to 16 flat result names. Collection is limited to 64 MiB per stage. Use explicit output grants with chat. |
 | `requires` | Optional `snapshot`, `os`, `arch`, `min_cpus`, `min_memory_mib`, `gpu`, `runtime` and `max_load_per_cpu`. GPU values are `any`, `apple`, `nvidia`, `amd` or `intel`. Runtime values are `sh`, `bash`, `python`, `node`, `ruby`, `cargo` or `rustc`. Hardware hints are passive. Test a backend before relying on it. |
 | `max_attempts` | 1–3 per stage, default 1, at most 64 overall. A confirmed native failure or timeout, or a confirmed model quota refusal, may consume a retry. Each attempt may consume budget. |

@@ -11,7 +11,7 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Query a local embedding index on a GPU | [Retrieval](daily.md#query-an-existing-embedding-index) | The expected accelerator and top matches appear in a verified result. |
 | Discuss a project or review an agent proposal | [Terminal reference](tui.md), [agents and models](pilot.md) | A proposal remains pending until reviewed. |
 | Give a trusted client specific tools | [MCP](mcp.md) | The client sees only the intended catalog and can recover an existing task. |
-| Chain tasks or split work | [Pipelines](pipelines.md), [matrix workflows](workflow.md) | Check placement, dependencies, budgets and attempts before interpreting results. |
+| Chain tasks or split work | [Pipelines](pipelines.md), [stage inputs](pipeline-inputs.md), [matrix workflows](workflow.md) | Check placement, dependencies, budgets and attempts before interpreting results. |
 | Compare parameters and retest the best | [End-to-end experiment](experiments.md) | Verify both stages and independent measurement groups. |
 | Recover work after an interruption | [Troubleshooting](troubleshooting.md), [collection recovery](workflow.md#collection-recovery) | The original attempt supplies the result or a specific decision remains unresolved. |
 

@@ -318,6 +318,7 @@ impl Conversation {
                 .preview(dev, crate::matrix::Settings::for_run(dev, id))
                 .await?;
             stages.push(crate::pipeline::Stage {
+                inputs: Vec::new(),
                 id: if count == 1 {
                     "script".into()
                 } else {

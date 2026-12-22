@@ -178,6 +178,7 @@ fn build(
             targets.push(selected.target.clone());
         }
         stages.push(Stage {
+            inputs: Vec::new(),
             id: format!("step-{}", i + 1),
             needs: step
                 .needs

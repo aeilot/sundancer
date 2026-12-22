@@ -28,6 +28,7 @@ fn matches_snapshot(receipt: &serde_json::Value, expected: &str) -> bool {
 pub(super) enum Next {
     Poll(Option<crate::events::Watch>),
     Offline,
+    WaitingForInput,
     Unsent,
     Success,
     Cancelled,
@@ -95,6 +96,43 @@ impl Dispatch<'_> {
         }
         match result {
             Ok(next) => next,
+            Err(e)
+                if !a.bound_inputs.is_empty() && client::failure_code(&e) == Some("NOT_READY") =>
+            {
+                Next::WaitingForInput
+            }
+            Err(e)
+                if !a.bound_inputs.is_empty()
+                    && matches!(
+                        client::failure_code(&e),
+                        Some(
+                            "DENIED"
+                                | "EXPIRED"
+                                | "INTEGRITY"
+                                | "UNSUPPORTED"
+                                | "CONFLICT"
+                                | "BUDGET_EXCEEDED"
+                        )
+                    ) =>
+            {
+                Next::Review(match client::failure_code(&e) {
+                    Some("EXPIRED") => "input transfer or execution grant expired",
+                    Some("INTEGRITY") => {
+                        if a.state == "dispatching" && a.receipt.is_none() && !stop {
+                            a.state = "input_blocked".into();
+                            "input receipt or file changed, restore the original bytes and resume"
+                        } else {
+                            "input receipt or file changed, check the original attempt"
+                        }
+                    }
+                    Some("CONFLICT") => "this task ID already has a different input binding",
+                    Some("UNSUPPORTED") => "upgrade both workers for pipeline inputs",
+                    Some("BUDGET_EXCEEDED") => "consumer execution budget exhausted",
+                    _ => {
+                        "input refused, check export recipient, source grant, file name and byte limit"
+                    }
+                })
+            }
             Err(e) if e.downcast_ref::<Failure>().is_some_and(|f| !f.retryable) => {
                 Next::Review("worker refused recovery, check the pinned attempt and grant")
             }
@@ -107,18 +145,48 @@ impl Dispatch<'_> {
         // A durable queue acknowledgement still occupies a pipeline slot.
         // Successors require the verified terminal receipt below.
         let defer_launch = self.fresh && self.pipeline.spec.parallelism > 1;
-        let start = || {
+        let start = || async {
+            if !self.stage.inputs.is_empty() || !a.bound_inputs.is_empty() {
+                bindings::verify(self.db, self.pipeline, self.stage, &a.bound_inputs)
+                    .map_err(|_| crate::Refusal("INTEGRITY"))?;
+            }
             h.start_with_admission(
                 mission,
                 &a.id,
                 &a.target.grant,
                 self.stage.args.clone(),
                 defer_launch,
+                &a.bound_inputs,
             )
+            .await
         };
         let mut receipt = if self.fresh {
             start().await?
         } else if stop {
+            if a.state == "dispatching" && !a.bound_inputs.is_empty() {
+                // A missing task is inconclusive while a receiver can still
+                // be downloading. Stop admission before reporting cancellation.
+                let request = crate::inputs::Delivery {
+                    task: crate::Submit {
+                        mission_id: mission.clone(),
+                        task_id: a.id.clone(),
+                        attempt_id: crate::harness::attempt(&a.id)?,
+                        grant_id: a.target.grant.clone(),
+                        args: self.stage.args.clone(),
+                        priority: 0,
+                        queue: None,
+                    },
+                    inputs: a.bound_inputs.clone(),
+                };
+                let ack = h.worker.call("input.cancel", json!(request)).await?;
+                if ack == json!({"cancelled":true}) {
+                    a.state = "cancelled".into();
+                    return Ok(Next::Cancelled);
+                }
+                if ack != json!({"cancelled":false}) {
+                    return Ok(Next::Review("input cancellation unconfirmed"));
+                }
+            }
             h.cancel(mission, &a.id).await?
         } else {
             match h.status(mission, &a.id).await {
@@ -134,6 +202,11 @@ impl Dispatch<'_> {
                 other => other?,
             }
         };
+        if (!a.bound_inputs.is_empty() || !receipt["bound_inputs"].is_null())
+            && receipt["bound_inputs"] != json!(a.bound_inputs)
+        {
+            return Ok(Next::Review("unexpected pipeline inputs on task receipt"));
+        }
         if receipt["grant"] != a.target.grant || receipt["args"] != json!(self.stage.args) {
             return Ok(Next::Review(
                 "unexpected arguments or grant on task receipt",

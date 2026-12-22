@@ -3460,6 +3460,7 @@ dependencies = [
  "csv",
  "ratatui",
  "rpassword",
+ "rusqlite",
  "serde",
  "serde_json",
  "shlex",

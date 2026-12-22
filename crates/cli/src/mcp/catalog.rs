@@ -187,10 +187,19 @@ fn pipelines() -> Vec<Value> {
         }),
         &["question"],
     );
+    let input = object(
+        json!({
+            "from":id,"artifact":{"type":"string","maxLength":128},
+            "as":{"type":"string","maxLength":128}
+        }),
+        &["from", "artifact", "as"],
+    );
     let stage = object(
         json!({
             "id":id,"needs":{"type":"array","items":id,"uniqueItems":true,
-                "description":"Require these stages to succeed first. A script does not inherit upstream files."},
+                "description":"Require these stages to succeed first. Only explicit inputs transfer files."},
+            "inputs":{"type":"array","items":input,"maxItems":16,
+                "description":"Verified outputs of direct dependencies. Requires export permission and a bounded input grant."},
             "targets":{"type":"array","items":target,"minItems":1,"maxItems":8,
                 "description":"Alternatives for one stage. Use separate stages to run on multiple devices."},
             "requires":requirements, "max_attempts":{"type":"integer","minimum":1,"maximum":3,"default":1},

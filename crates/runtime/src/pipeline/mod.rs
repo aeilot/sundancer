@@ -2,6 +2,7 @@
 //! Each stage has a finite, operator-supplied candidate set. The controller
 //! records a placement before the first RPC and never speculates after a
 //! lost acknowledgement. Workers retain final authority over every start.
+mod bindings;
 mod drive;
 mod execute;
 mod schedule;
@@ -49,6 +50,8 @@ pub struct Stage {
     pub id: String,
     #[serde(default)]
     pub needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<Input>,
     pub targets: Vec<Target>,
     #[serde(default)]
     pub requires: Requirements,
@@ -63,6 +66,15 @@ pub struct Stage {
     /// An analysis stage is a different operation. It never submits a script.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analysis: Option<Analysis>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub from: String,
+    pub artifact: String,
+    #[serde(rename = "as")]
+    pub alias: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +254,7 @@ impl Spec {
                 stage.id
             );
         }
+        bindings::validate(self)?;
         // Iterate in waves so depth is independent of the order in the file.
         let mut done = BTreeSet::new();
         for _ in 0..MAX_DEPTH {
@@ -297,6 +310,8 @@ pub struct Attempt {
     pub created_ms: i64,
     pub state: String,
     pub program_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_inputs: Vec<crate::inputs::Binding>,
     pub receipt: Option<Value>,
 }
 

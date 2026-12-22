@@ -25,7 +25,7 @@ pub enum Command {
     },
     /// Inspect dependency state, placement decisions, attempts and verified outputs.
     Status { id: String },
-    /// Resume a stopped controller without changing any attempt IDs.
+    /// Resume a stopped controller or recheck repaired input files with the same IDs.
     Resume {
         id: String,
         #[arg(long)]
@@ -151,7 +151,7 @@ pub(crate) async fn start(dev: &Device, spec: Spec, allow_agents: bool) -> Resul
 pub(crate) fn resume(dev: &Device, id: &str, allow_agents: bool, cancel: bool) -> Result<Value> {
     let db = Pipelines::open(dev.home())?;
     let _guard = db.launch_guard(id)?;
-    let p = db.get(id)?;
+    let mut p = db.get(id)?;
     if cancel {
         if !p.state.terminal() {
             db.cancel(id)?;
@@ -161,6 +161,9 @@ pub(crate) fn resume(dev: &Device, id: &str, allow_agents: bool, cancel: bool) -
             allow_agents || !p.spec.has_agents(),
             "resuming an analysis pipeline requires --allow-agents"
         );
+        if p.state == pipeline::Phase::NeedsReview && !db.running(id)? {
+            p = db.resume_inputs(id)?;
+        }
     }
     launch(dev, &db, &p)
 }

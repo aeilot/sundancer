@@ -19,7 +19,7 @@ Each request uses a new bidirectional QUIC stream. The first byte selects the st
 | --- | --- | --- |
 | `0x01` | Control method | One result or error frame |
 | `0x02` | `event.subscribe` | Acknowledgement, then one frame per event, heartbeat or error |
-| `0x03` | `artifact.fetch` or `snapshot.fetch` | One metadata frame followed by exactly the declared raw bytes, or an error frame |
+| `0x03` | `artifact.fetch`, `snapshot.fetch` or `input.fetch` | One metadata frame followed by exactly the declared raw bytes, or an error frame |
 
 A request has `id`, `method` and `params`. A response echoes `id` and contains exactly one of `result` and `error`. The envelope ID correlates a transport exchange. Retain separate durable IDs for execution attempts and provider calls.
 
@@ -47,6 +47,10 @@ An optional `queue` such as `{"run":"first","slots":1}` binds the offline queue 
 | `review.status` | `id` | Original sender and membership revision only. Recheck an approved grant. No remote approval method. |
 | `grant.list`, `grant.describe` | Empty object or `mission_id, grant_id` | Only the caller's valid programs, argument rules, digests, outputs, capacity and expiry. Host paths are private. |
 | `task.submit`, `task.enqueue` | See above | Direct assignment to an existing grant. The same admission, replay and accounting rules apply. |
+| `task.with-inputs` | `task, inputs` | Bind a direct task to verified [stage inputs](pipeline-inputs.md). Require the caller's exact import rights before downloading. The consumer checks the entire request again at admission. |
+| `input.cancel` | `task, inputs` | Stop pending admission for the exact request, including late arrivals. If admission won the race, use normal task cancellation. |
+| `input.authorize` | `controller, mission, binding` | Check the authenticated receiver, named producer grant, current membership, successful attempt and original artifact metadata. Required even for a cache hit. |
+| `input.fetch` | `claim, offset` | Repeat the authorization check, then stream the original named bytes. The receiver verifies the complete file including any saved prefix. |
 | `task.list` | Optional `mission, offset` | Newest visible direct tasks first. Up to 50 per page with nullable `next_offset`. |
 | `task.status`, `task.cancel` | `mission_id, attempt_id` | Current authorization and ownership of the named attempt. |
 | `event.subscribe` | `mission_id, source_id, after_seq` | Authorized attempt ID as the source, cursor zero for a new reader. |

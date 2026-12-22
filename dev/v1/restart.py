@@ -44,14 +44,15 @@ def exercise(root, legacy):
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
             version = native(env, "--version", binary=legacy).split()[1]
-            assert version in ("1.3.0", "1.4.0"), version
+            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")
                 ui.exit_twice()
             previous = status()
             assert previous["version"] == version and previous["job"], previous
-            check_busy_upgrade(root, env, legacy, identity, refuse)
+            schemas = (11, 7) if version.startswith("1.5.") else (10, 6)
+            check_busy_upgrade(root, env, legacy, identity, refuse, schemas)
             assert status() == previous
         initial = run("node", "restart")
         assert initial["endpoint"] == identity and initial == status() and initial["nearby_pairing"]
@@ -106,7 +107,7 @@ def exercise(root, legacy):
                 stop(job["id"])
 
 
-def check_busy_upgrade(root, env, legacy, identity, refuse):
+def check_busy_upgrade(root, env, legacy, identity, refuse, schemas):
     """A refused restart must leave a busy worker able to read its ledger."""
     def old(*args):
         return json.loads(native(env, *args, binary=legacy))
@@ -130,17 +131,17 @@ def check_busy_upgrade(root, env, legacy, identity, refuse):
     attempt = old("task", "start", "--mission", "earlier", "--grant", "before", "--id", "held")
     try:
         until(started.exists, "legacy job to start")
-        assert (version("runtime.db"), version("runs.db")) == (10, 6)
+        assert (version("runtime.db"), version("runs.db")) == schemas
         with Terminal(env, command=[NATIVE]) as ui:
             ui.send("/restart\r")
             ui.expect("Restart local worker?")
             ui.close_sheet()
             ui.exit_twice()
-        assert (version("runtime.db"), version("runs.db")) == (10, 6), "passive refresh migrated a live home"
+        assert (version("runtime.db"), version("runs.db")) == schemas, "passive refresh migrated a live home"
         blocked = subprocess.run([NATIVE, "grant", "list"], env=env, text=True, capture_output=True, timeout=20)
         assert blocked.returncode and "sundancer restart" in blocked.stderr, blocked
         refuse("active tasks")
-        assert version("runtime.db") == 10, "refused restart migrated the active worker's ledger"
+        assert version("runtime.db") == schemas[0], "refused restart migrated the active worker's ledger"
         live = old("task", "status", "--mission", "earlier", "held")
         assert live["state"] == "running"
         assert live["attempt_id"] == attempt["attempt_id"]

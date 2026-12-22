@@ -103,6 +103,17 @@ pub struct Grant {
     pub pool: String,
     pub outputs: Vec<String>,
     pub max_runs: Option<u32>,
+    #[serde(skip_serializing_if = "crate::inputs::Policy::is_empty")]
+    pub file_policy: crate::inputs::Policy,
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    col: &str,
+) -> rusqlite::Result<T> {
+    serde_json::from_str(&row.get::<_, String>(col)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+    })
 }
 
 impl Grant {
@@ -141,6 +152,7 @@ impl Grant {
                 rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
             })?,
             max_runs: row.get("max_runs")?,
+            file_policy: from_json(row, "file_policy")?,
         })
     }
 
@@ -199,6 +211,13 @@ impl GrantPreview {
         Ok(self)
     }
 
+    /// Only a local grant preview can add explicit pipeline transfer permissions.
+    pub fn with_file_policy(mut self, dev: &Device, policy: crate::inputs::Policy) -> Result<Self> {
+        policy.validate(dev, &self.0)?;
+        self.0.file_policy = policy;
+        Ok(self)
+    }
+
     pub fn details(&self) -> &Grant {
         &self.0
     }
@@ -230,6 +249,7 @@ pub struct Attempt {
     pub priority: i64,
     pub phase: String,
     pub inputs: Option<String>,
+    pub bound_inputs: Vec<crate::inputs::Binding>,
     pub queue: Option<crate::OfflineQueue>,
 }
 
@@ -250,6 +270,7 @@ impl Attempt {
             priority: row.get("priority")?,
             phase: row.get("phase")?,
             inputs: row.get("inputs")?,
+            bound_inputs: from_json(row, "bound_inputs")?,
             queue: crate::OfflineQueue::read(row)?,
         })
     }
@@ -428,27 +449,27 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        // These queries have identical columns in 1.3, 1.4 and 1.5. An
+        // These queries have identical columns in 1.3 through 1.6. An
         // inbox refresh or a refused restart cannot upgrade a live worker.
         if access == Access::Shutdown {
             ensure!(
-                matches!(version, 10 | 11),
+                matches!(version, 10..=12),
                 "cannot check activity for runtime database version {version}. Stop the worker manually after work finishes"
             );
             return Ok(Self { db, root });
         }
-        if access == Access::Inbox && version == 10 {
+        if access == Access::Inbox && matches!(version, 10 | 11) {
             return Ok(Self { db, root });
         }
-        if version != 11 {
+        if version != 12 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (0..=11).contains(&version),
+                (0..=12).contains(&version),
                 "unsupported runtime database version {version}"
             );
-            let _lease = if (1..11).contains(&version) && access != Access::WorkerStartup {
+            let _lease = if (1..12).contains(&version) && access != Access::WorkerStartup {
                 Some(Device::listener_lease(home).context(
                     "an older worker is using this ledger. Wait for its tasks, then run sundancer restart",
                 )?)
@@ -487,6 +508,9 @@ impl Ledger {
             }
             if version < 11 {
                 tx.execute_batch(include_str!("ledger_v11.sql"))?;
+            }
+            if version < 12 {
+                tx.execute_batch(include_str!("ledger_v12.sql"))?;
             }
             tx.commit()?;
         }
@@ -610,6 +634,7 @@ impl Ledger {
             args: new.args,
             outputs: new.outputs,
             max_runs: new.max_runs,
+            file_policy: Default::default(),
             timeout_secs: new.timeout_secs,
             created_ms: now,
             expires_ms: now + new.ttl_secs as i64 * 1000,
@@ -625,6 +650,7 @@ impl Ledger {
     /// script or using an invitation after a rejoin requires a fresh review.
     pub fn approve_grant(&self, dev: &Device, preview: GrantPreview) -> Result<Grant> {
         let grant = preview.0;
+        grant.file_policy.validate(dev, &grant)?;
         ensure!(grant.expires_ms > now_ms(), "grant preview expired");
         if let Some(target) = &grant.execution {
             target.verify()?;
@@ -642,8 +668,8 @@ impl Ledger {
         }
         let inserted = self.db.execute(
             "INSERT OR IGNORE INTO grants(id,peer,member_rev,mission,interpreter,script,digest,
-             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool,outputs,max_runs,execution)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool,outputs,max_runs,execution,file_policy)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
             params![
                 grant.id,
                 grant.peer,
@@ -665,7 +691,8 @@ impl Ledger {
                     .execution
                     .as_ref()
                     .map(serde_json::to_string)
-                    .transpose()?
+                    .transpose()?,
+                serde_json::to_string(&grant.file_policy)?
             ],
         )?;
         ensure!(inserted == 1, "grant {} already exists", grant.id);
@@ -827,7 +854,12 @@ impl Ledger {
 
     /// Persist the attempt before any process starts. Replaying the same
     /// attempt returns the stored record; a changed one is a conflict.
-    pub(crate) fn accept(&mut self, peer: &str, req: &crate::Submit) -> Result<Attempt> {
+    pub(crate) fn accept(
+        &mut self,
+        peer: &str,
+        req: &crate::Submit,
+        bindings: &[crate::inputs::Binding],
+    ) -> Result<Attempt> {
         let mission = req.mission_id.as_str();
         let attempt = req.attempt_id.as_str();
         let task = req.task_id.as_str();
@@ -849,6 +881,7 @@ impl Ledger {
                     || found.grant_id != grant_id
                     || found.args != args
                     || found.queue != req.queue
+                    || found.bound_inputs != bindings
                 {
                     bail!(Refusal("CONFLICT"));
                 }
@@ -896,8 +929,8 @@ impl Ledger {
                 }
                 tx.execute(
                     "INSERT INTO attempts(peer,mission,attempt,task,grant_id,args,job,created_ms,
-                     priority,queued_ms,phase,queue_run,queue_slots)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued',?10,?11)",
+                     priority,queued_ms,phase,queue_run,queue_slots,bound_inputs)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,'queued',?10,?11,?12)",
                     params![
                         peer,
                         mission,
@@ -909,7 +942,8 @@ impl Ledger {
                         now_ms(),
                         priority,
                         req.queue.as_ref().map(|q| &q.run),
-                        req.queue.as_ref().map(|q| q.slots)
+                        req.queue.as_ref().map(|q| q.slots),
+                        serde_json::to_string(bindings)?
                     ],
                 )?;
                 Attempt {
@@ -924,6 +958,7 @@ impl Ledger {
                     priority,
                     phase: "queued".into(),
                     inputs: None,
+                    bound_inputs: bindings.to_vec(),
                     queue: req.queue.clone(),
                 }
             }
@@ -1326,11 +1361,11 @@ mod tests {
         assert_eq!(version()?, 10);
         let _next = Device::listener_lease(home)?;
         Ledger::prepare_worker(home)?;
-        assert_eq!(version()?, 11);
-        assert!(Ledger::open(home).is_ok());
-        old.pragma_update(None, "user_version", 12)?;
-        assert!(shutdown("stopped a newer worker").is_err());
         assert_eq!(version()?, 12);
+        assert!(Ledger::open(home).is_ok());
+        old.pragma_update(None, "user_version", 13)?;
+        assert!(shutdown("stopped a newer worker").is_err());
+        assert_eq!(version()?, 13);
         Ok(())
     }
 

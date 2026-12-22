@@ -6,6 +6,7 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ### 1.6.0
 
+- Pass [named, verified files](docs/pipeline-inputs.md) between script stages under explicit export and input permissions. Resume interrupted transfers with the original producing attempt and digest. [Back up the worker ledger](docs/distribution.md#upgrade-from-15) before migration to schema 12.
 - Move Beacon, Ignition, Strata and Pilot to [independent repositories](docs/architecture.md#crates-and-dependencies). Existing library names and 1.5.0 APIs stay intact. Build the CLI and runtime against exact registry versions.
 
 ### 1.5.1

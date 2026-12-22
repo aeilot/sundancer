@@ -1,8 +1,8 @@
-# Reliability strategy for 1.5
+# Reliability strategy for 1.5 and 1.6
 
 The target is one month of ordinary development from a laptop with an intermittently available workstation. A user should be able to close the terminal, return on another network and identify the work that finished, the work still in progress and the decisions that need attention. The [field procedure](daily.md) measures that outcome. A passing CI run cannot establish a month of availability.
 
-## Decisions in this release
+## Reliability decisions in 1.5
 
 | Priority | Failure the user sees | Engineering decision | Acceptance condition |
 | --- | --- | --- | --- |
@@ -58,13 +58,13 @@ At review, select the most frequent avoidable intervention by affected runs. Kee
 
 Keep raw IDs and file names in private incident notes. Share only the [diagnostic counts](troubleshooting.md#local-diagnostics) and reviewed aggregates. See [acceptance and failure drills](acceptance.md) for the exact test boundaries.
 
-## Follow-on work
+## Development in 1.6
 
 ### Explicit pipeline inputs
 
-Today `needs` orders stages. A script cannot read an upstream file through that dependency. For a current workflow, [fetch a verified output](pipelines.md#check-and-recover-a-run), include the intended file in a new [snapshot](vfs.md), then review and authorize the next plan.
+In 1.6, [explicit pipeline inputs](pipeline-inputs.md) pass verified files between workers. The [example](../examples/file-flow.json) runs a three-stage round trip with two separate owner approvals. A plain `needs` dependency continues to order work without moving files.
 
-The following fragment illustrates a **proposal** for a future plan format. Sundancer 1.5 does not accept `inputs`.
+This fragment adds a single approved input to a script stage. Sundancer 1.5 does not accept `inputs`.
 
 ```json
 {
@@ -76,14 +76,14 @@ The following fragment illustrates a **proposal** for a future plan format. Sund
 }
 ```
 
-Before implementing the proposal, define these checks at the control and worker boundaries.
+The [flow tests](../crates/cli/tests/pipeline/inputs.rs) exercise these requirements on isolated local workers. Repeat the round trip on separate computers during field testing.
 
 1. Require a direct dependency and an output listed by the producing grant. Authorize export to the exact receiving identity and authorize the consumer to read the named file with a byte ceiling. A script grant, snapshot share or pairing alone cannot imply that consent.
 2. Bind the original producing attempt, file digest and size to the consuming attempt. Check the file before dispatch and again on the receiver. Reject changed bytes, alias collisions, traversal and links. Install a complete file atomically into a fresh input directory.
 3. Preserve the binding across controller restarts. Reuse already verified bytes when recovering a transfer. A new producer attempt must never silently change the input of a reviewed or running consumer.
 4. Exercise a laptop → workstation → laptop flow with a lost connection during transfer, an expired grant, a failed digest check and a retried producer. In every refusal case, check which transfer finished and that the consumer did not launch with a substituted input.
 
-### Storage retention and other clients
+## Later work on storage retention and other clients
 
 Start with the read-only storage report. A future cleanup command should show a dry run, exclude in-flight transfers and referenced snapshots, and preserve grant consumption, attempt identities and replay protection across restarts. Its key regression should spend a one-use grant, clean eligible files, restart the worker and replay the original request. The original ID must remain recognizable, with no new use available. Never remove a ledger to make a plan runnable again.
 

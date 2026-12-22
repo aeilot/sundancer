@@ -93,15 +93,18 @@ jobs:
           echo "CC_$key=musl-gcc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_$(echo "$key" | tr '[:lower:]' '[:upper:]')_LINKER=musl-gcc" >> "$GITHUB_ENV"
       - run: python3 -B dev/package.py --target "$TARGET" --out kit
-      - name: Verify upgrade from the previous stable release
+      - name: Verify upgrades from both supported ledger schemas
         run: |
-          mkdir legacy
-          cp dev/v1/upgrade-baseline.sha256 legacy/SHA256SUMS
           label="$(cd dev && python3 -B -c 'from install import system_label; print(system_label())')"
-          archive="sundancer-1.4.0-$label.tar.gz"
-          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
-            "https://github.com/aeilot/sundancer/releases/download/v1.4.0/$archive" -o "legacy/$archive"
-          python3 -B dev/v1/upgrade.py legacy kit
+          for previous in 1.4.0 1.5.0; do
+            dir="legacy-$previous"
+            mkdir "$dir"
+            cp dev/v1/upgrade-baseline.sha256 "$dir/SHA256SUMS"
+            archive="sundancer-$previous-$label.tar.gz"
+            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+              "https://github.com/aeilot/sundancer/releases/download/v$previous/$archive" -o "$dir/$archive"
+            python3 -B dev/v1/upgrade.py "$dir" kit
+          done
       - name: Test an installation from the archive
         run: |
           python3 -B kit/install.py kit/*.tar.gz --prefix "$RUNNER_TEMP/test-install"
@@ -109,13 +112,16 @@ jobs:
           "$SUNDANCER_BIN" --version
           python3 -B examples/agent.py "$SUNDANCER_BIN"
           python3 -B dev/v1/terminal.py
-      - name: Check busy upgrades, incomplete results and pinned CI against the previous release
+      - name: Check busy upgrades, incomplete results and pinned CI across versions
         run: |
-          python3 -B kit/install.py legacy/*.tar.gz --prefix "$RUNNER_TEMP/old-worker"
           export SUNDANCER_NATIVE_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
-          python3 -B dev/v1/restart.py --legacy-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
-          python3 -B dev/v1/recovery.py --legacy-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
-          python3 -B dev/v1/daily.py --peer-bin "$RUNNER_TEMP/old-worker/bin/sundancer"
+          for previous in 1.4.0 1.5.0; do
+            prefix="$RUNNER_TEMP/old-worker-$previous"
+            python3 -B kit/install.py "legacy-$previous"/*.tar.gz --prefix "$prefix"
+            python3 -B dev/v1/restart.py --legacy-bin "$prefix/bin/sundancer"
+            python3 -B dev/v1/daily.py --peer-bin "$prefix/bin/sundancer"
+          done
+          python3 -B dev/v1/recovery.py --legacy-bin "$RUNNER_TEMP/old-worker-1.4.0/bin/sundancer"
       - name: Check discovery and both pairing decisions on an isolated LAN
         if: runner.os == 'Linux'
         run: |

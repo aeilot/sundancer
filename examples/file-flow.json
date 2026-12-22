@@ -1,0 +1,28 @@
+{
+  "id": "first-flow",
+  "mission": "files",
+  "stages": [
+    {
+      "id": "prepare",
+      "targets": [{ "device": "@local", "grant": "prepare" }],
+      "args": ["prepare"],
+      "expect": ["numbers.txt"]
+    },
+    {
+      "id": "compute",
+      "needs": ["prepare"],
+      "inputs": [{ "from": "prepare", "artifact": "numbers.txt", "as": "source.txt" }],
+      "targets": [{ "device": "@arch", "grant": "square" }],
+      "args": ["square"],
+      "expect": ["squares.txt"]
+    },
+    {
+      "id": "report",
+      "needs": ["compute"],
+      "inputs": [{ "from": "compute", "artifact": "squares.txt", "as": "values.txt" }],
+      "targets": [{ "device": "@local", "grant": "report" }],
+      "args": ["report"],
+      "expect": ["report.txt"]
+    }
+  ]
+}

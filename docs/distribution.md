@@ -113,6 +113,16 @@ The installer puts the executable in `~/.local/bin`. Change the destination with
 
 The installer copies only the executable. Unpack a verified archive for the [walkthrough and MCP demo](quick-start.md#try-the-harness), the [MIT license](../LICENSE), sample scripts and an optional accelerator verifier. You can run `./sundancer` directly in the extracted directory. Python is optional for the built-in CPU test.
 
+## Upgrade from 1.5
+
+The 1.6 development build uses worker ledger schema 12 and run schema 7. Use the [source build](#build-from-source) from the same revision on all participating devices. The package examples above refer to the published 1.5.0 release.
+
+1. Finish outstanding work and stop the controllers and workers. Make a private backup of the **whole home** on each device, including SQLite sidecars. Preserve any external inputs and collected outputs.
+2. Start the replacement build using the original home. Verify the device ID, an existing grant and its remaining uses, then inspect an old receipt. A managed restart refuses to replace a busy worker.
+3. Reissue grants only where new [file permissions](pipeline-inputs.md) are needed. Existing grants acquire no export or import rights. Older workers cannot handle these new requests.
+
+To roll back, stop all writers and restore the matching backup and executable together. Reconcile any intervening execution and spent permissions before accepting requests. Never open a migrated home with an older binary.
+
 ## Upgrade from 1.4
 
 Finish active tasks and stop workers, controllers and MCP clients. Back up each complete `SUNDANCER_HOME`, including SQLite companion files. Upgrade each machine with the same method you used to install it.
@@ -203,7 +213,7 @@ To verify an upgrade path, supply the previous and current directories of native
 
 ```sh
 python3 dev/v1/upgrade.py target/packages "target/release-$version"
-for previous in 1.0.0 1.1.0 1.2.0 1.3.0 1.4.0
+for previous in 1.0.0 1.1.0 1.2.0 1.3.0 1.4.0 1.5.0
 do
   if [ "$previous" != "$version" ]; then
     python3 dev/v1/upgrade.py "target/release-$previous" "target/release-$version"
@@ -211,7 +221,7 @@ do
 done
 ```
 
-The packaging workflow downloads the matching 1.4.0 archive for each host and uses the [pinned archive checksums](../dev/v1/upgrade-baseline.sha256). The [upgrade test](../dev/v1/upgrade.py) checks a rejected replacement, a managed worker restart, unchanged identity and grants, existing history, new results and a previously interrupted collection with no uses left. The [restart test](../dev/v1/restart.py) also holds a real previous-version job open, refuses a restart, then finishes and reads its result across the upgrade. The installer verifies bytes before replacing a binary. The application performs storage migrations when opening its stores.
+The packaging workflow downloads the matching 1.4.0 and 1.5.0 archives for each host and uses the [pinned archive checksums](../dev/v1/upgrade-baseline.sha256). The [upgrade test](../dev/v1/upgrade.py) checks a rejected replacement, a managed worker restart, unchanged identity and grants, existing history, new results and a previously interrupted collection with no uses left. The [restart test](../dev/v1/restart.py) also holds a real previous-version job open, refuses a restart, then finishes and reads its result across the upgrade. The installer verifies bytes before replacing a binary. The application performs storage migrations when opening its stores.
 
 ## Release controls
 

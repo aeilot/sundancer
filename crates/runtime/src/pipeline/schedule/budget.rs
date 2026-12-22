@@ -31,7 +31,7 @@ impl Budget {
         );
         ensure!(
             self.incompatible.is_empty(),
-            "no compatible grant for pinned inputs in {}. Nothing started. Check the script digest, snapshot and worker requirements",
+            "no compatible grant for pinned inputs in {}. Nothing started. Check the script digest, snapshot, file permissions and worker requirements",
             self.incompatible.join(", ")
         );
         Ok(())
@@ -129,7 +129,13 @@ pub(in crate::pipeline) fn select<'a>(
         let mut choices = rank(dev, snapshot, mission, stage, attempts);
         // A pinned comparison is meaningful only if every requested input
         // can run. Preserve normal best-effort scheduling for unpinned work.
-        if (stage.requires.snapshot.is_some() || stage.digest.is_some())
+        if (stage.requires.snapshot.is_some()
+            || stage.digest.is_some()
+            || snapshot.links.contains_key(&stage.id)
+            || stage
+                .targets
+                .iter()
+                .any(|target| snapshot.requires_inputs(target)))
             && !choices
                 .iter()
                 .any(|c| c.eligible || c.retryable || c.remaining == Some(0))

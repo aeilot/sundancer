@@ -155,11 +155,25 @@ fn quota(dev: &Device, pool: &str, offer: &Offer) -> Result<(u8, u32, String)> {
 #[derive(Default)]
 pub(super) struct Snapshot {
     nodes: BTreeMap<String, Node>,
+    links: BTreeMap<String, bindings::Links>,
 }
 
 struct Node {
     capabilities: Value,
     grants: BTreeMap<(String, Option<String>), Lookup>,
+}
+
+impl Snapshot {
+    fn requires_inputs(&self, target: &Target) -> bool {
+        if target.agent.is_some() {
+            return false;
+        }
+        let grant = self
+            .nodes
+            .get(&target.device)
+            .and_then(|n| n.grants.get(&(target.grant.clone(), None)));
+        matches!(grant, Some(Lookup::Script(g)) if !g.file_policy.imports.is_empty())
+    }
 }
 
 enum Lookup {
@@ -197,10 +211,11 @@ async fn lookup(worker: &Worker, mission: &str, grant: &str, agent: Option<&str>
 
 pub(super) async fn observe<'a>(
     dev: &Device,
-    mission: &str,
+    spec: &Spec,
     stages: impl Iterator<Item = &'a Stage>,
     connections: &crate::harness::Connections<'_>,
 ) -> Snapshot {
+    let mission = &spec.mission;
     let mut wanted = BTreeMap::<_, BTreeSet<_>>::new();
     for stage in stages {
         for t in &stage.targets {
@@ -243,7 +258,10 @@ pub(super) async fn observe<'a>(
     }))
     .buffer_unordered(MAX_CANDIDATES);
     futures_util::pin_mut!(probes);
-    let mut snapshot = Snapshot::default();
+    let mut snapshot = Snapshot {
+        links: bindings::links(spec),
+        ..Default::default()
+    };
     while let Some((device, result)) = probes.next().await {
         if let Ok(Ok(node)) = result {
             snapshot.nodes.insert(device, node);
@@ -255,6 +273,7 @@ pub(super) async fn observe<'a>(
 fn assess(
     dev: &Device,
     observation: &Node,
+    links: Option<&bindings::Links>,
     mission: &str,
     s: &Stage,
     t: &Target,
@@ -292,6 +311,9 @@ fn assess(
                 "script grant expired, changed or spent",
                 false,
             ));
+        }
+        if let Some(reason) = bindings::incompatible(dev, links, s, g) {
+            return Ok(Candidate::blocked(t, reason, false));
         }
         if !g.admits(&s.args)
             || (!g.outputs.is_empty() && !s.expect.iter().all(|n| g.outputs.contains(n)))
@@ -474,8 +496,15 @@ pub(super) fn rank(
             let Some(node) = snapshot.nodes.get(&target.device) else {
                 return Candidate::blocked(target, "worker unreachable or busy", true);
             };
-            assess(dev, node, mission, stage, target)
-                .unwrap_or_else(|_| Candidate::blocked(target, "cannot check quota", true))
+            assess(
+                dev,
+                node,
+                snapshot.links.get(&stage.id),
+                mission,
+                stage,
+                target,
+            )
+            .unwrap_or_else(|_| Candidate::blocked(target, "cannot check quota", true))
         })
         .collect();
     for c in &mut choices {
@@ -489,7 +518,7 @@ pub(super) fn rank(
 async fn initial(dev: &Device, spec: &Spec) -> Result<budget::Selection> {
     spec.validate(dev)?;
     let connections = crate::harness::Connections::new(dev, MAX_CANDIDATES);
-    let snapshot = observe(dev, &spec.mission, spec.stages.iter(), &connections).await;
+    let snapshot = observe(dev, spec, spec.stages.iter(), &connections).await;
     connections.close().await;
     Ok(select(
         dev,

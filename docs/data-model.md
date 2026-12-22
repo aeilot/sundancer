@@ -57,6 +57,9 @@ The [worker ledger](../crates/runtime/src/ledger.rs) is `runtime/runtime.db`. A 
 | 6–8 | `agent_grants` and `agent_calls` persist delegated authority, request digests, deadlines and outcomes. `snapshot_shares` binds an immutable snapshot to a peer revision. Earlier agent grants retain analysis scope. |
 | 9–10 | Queue run and slot limits are nullable for older attempts. `review_inbox` and `review_outbox` retain offers, membership revisions, decisions and expiry separately from execution history. |
 | [11](../crates/runtime/src/ledger_v11.sql) | `grants.execution` records the owner's execution choice. Existing grants remain native. Rebuild model tables transactionally with an optional model, keeping previous grants, revocations, scopes and spent calls. |
+| [12](../crates/runtime/src/ledger_v12.sql) | `grants.file_policy` records per-file recipients and permitted input sources. `attempts.bound_inputs` stores the original producing receipt identities and file metadata. Old rows receive no file permissions or bindings. |
+
+A receiver writes its pending request to `runtime/attempts/<job>/incoming/.binding.json` before fetching any bytes. It can resume a partial transfer for the same request. The ledger charges the attempt after verification. The task receives a fresh copy of each verified file. See [file transfer and recovery](pipeline-inputs.md#recover-the-original-transfer).
 
 The active agent-grant index permits one non-revoked grant per peer, mission, provider and scope. An unconfirmed submitted call still consumes a call. A local CLI's model selection cannot override a remote owner's policy.
 
@@ -94,7 +97,7 @@ A collection error can leave `collection_failed` with recovery `collect_existing
 
 Apply schema changes transactionally. Reject unknown newer schemas. Never discard an existing database to complete an upgrade. A worker that cannot interpret the guest execution field must refuse the schema. Preserve consumed grant uses, revoked grants, accepted attempts, replay keys, pending transfers and replicated recovery state. Revoking access cannot retract files the controller already holds.
 
-During a managed upgrade, a restart checks queued and launched work and pending model calls under a database writer lock. It can inspect ledger versions 10 and 11 without migrating them. On refusal, a 1.3 or 1.4 worker can continue using its version 10 ledger. The replacement process holds the listener lease while applying migrations before it reports readiness. Other writers cannot migrate an earlier ledger while its listener is active.
+During a managed upgrade, a restart checks queued and launched work and pending model calls under a database writer lock. It can inspect ledger versions 10 through 12 without migrating them. On refusal, a 1.3 or 1.4 worker can continue using its version 10 ledger. The replacement process holds the listener lease while applying migrations before it reports readiness. Other writers cannot migrate an earlier ledger while its listener is active.
 
 The terminal reads an older request inbox and version 6 run history in query-only mode for background display. A passive refresh and a cancelled restart leave these versions intact. Finish controllers, close older clients and take a consistent backup before any upgrade. See the [live restart drill](../dev/v1/restart.py).
 

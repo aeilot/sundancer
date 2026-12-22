@@ -145,7 +145,7 @@ Every direct tool except `list_devices` requires `device`. It accepts `@local`, 
 
 ### Activity and pipeline tools
 
-These tools operate on the controller. Use the [example graph](../examples/pipeline.json) as `spec`. See [placement and recovery](pipelines.md#placement-limits-and-recovery) for limits. Status and preview never start model calls. The private master transcript has no MCP read or approval tool.
+These tools operate on the controller. Use the [example graph](../examples/pipeline.json) as `spec`. See [placement and recovery](pipelines.md#placement-limits-and-recovery) for limits. Status and preview never start model calls. The private master transcript has no MCP read or approval tool. In 1.6 each script in a submitted plan may declare [named inputs](pipeline-inputs.md). The owners must issue compatible grants on the two workers before submission. MCP cannot approve an export or an input rule.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |

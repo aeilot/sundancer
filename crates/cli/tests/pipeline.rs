@@ -1,6 +1,8 @@
 //! Real detached controllers, loopback workers and deterministic provider
 //! transcripts. None of these tests contact a model or a user agent config.
 mod common;
+#[path = "pipeline/inputs.rs"]
+mod inputs;
 use common::*;
 use serde_json::{Value, json};
 use std::{

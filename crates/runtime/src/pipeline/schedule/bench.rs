@@ -17,6 +17,7 @@ fn fixture(n: usize, remaining: u32) -> (Snapshot, Vec<Target>) {
                 expires_ms: i64::MAX,
                 pool: "cpu".into(),
                 outputs: vec![],
+                file_policy: Default::default(),
                 max_runs: Some(remaining),
                 remaining_runs: Some(remaining),
                 os: "linux".into(),

@@ -32,6 +32,8 @@ pub struct ProgramInfo {
     pub pool: String,
     #[serde(default)]
     pub outputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "crate::inputs::Policy::is_empty")]
+    pub file_policy: crate::inputs::Policy,
     #[serde(default)]
     pub max_runs: Option<u32>,
     /// Observed capacity before this run, not a reservation.
@@ -55,6 +57,7 @@ impl From<&Grant> for ProgramInfo {
             expires_ms: g.expires_ms,
             pool: g.pool.clone(),
             outputs: g.outputs.clone(),
+            file_policy: g.file_policy.clone(),
             max_runs: g.max_runs,
             remaining_runs: None,
             os: std::env::consts::OS.into(),
@@ -165,6 +168,11 @@ pub async fn preview(dev: &Device, spec: Spec, settings: Settings) -> Result<Pla
                 && info.digest.len() == 64
                 && info.digest.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid grant response"
+        );
+        ensure!(
+            info.file_policy.imports.is_empty(),
+            "grant {} requires explicit pipeline inputs",
+            t.grant
         );
         ensure!(
             info.args.len() == spec.params.len()

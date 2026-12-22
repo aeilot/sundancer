@@ -166,7 +166,7 @@ impl<'a> Harness<'a> {
         grant: &str,
         args: Vec<String>,
     ) -> Result<Value> {
-        self.start_with_admission(mission, task, grant, args, false)
+        self.start_with_admission(mission, task, grant, args, false, &[])
             .await
     }
 
@@ -177,6 +177,7 @@ impl<'a> Harness<'a> {
         grant: &str,
         args: Vec<String>,
         defer_launch: bool,
+        inputs: &[crate::inputs::Binding],
     ) -> Result<Value> {
         ids(&[mission, grant])?;
         // The target may not yet have learned about the controller's group.
@@ -194,7 +195,18 @@ impl<'a> Harness<'a> {
             priority: 0,
             queue: None,
         };
-        let status = self.worker.submit_direct(&req, defer_launch).await?;
+        let status = if inputs.is_empty() {
+            self.worker.submit_direct(&req, defer_launch).await?
+        } else {
+            // A worker without this method cannot safely execute a consumer.
+            let delivery = crate::inputs::Delivery {
+                task: req.clone(),
+                inputs: inputs.to_vec(),
+            };
+            self.worker
+                .call("task.with-inputs", json!(delivery))
+                .await?
+        };
         ensure!(
             status["grant_id"] == grant && status["args"] == json!(req.args),
             "unexpected task receipt"
@@ -240,7 +252,7 @@ impl<'a> Harness<'a> {
         } else {
             Vec::new()
         };
-        Ok(json!({
+        let mut receipt = json!({
             "device":self.device, "mission":mission, "task":task,
             "attempt_id":status["attempt_id"], "grant":status["grant_id"],
             "args":status["args"], "state":state, "terminal":terminal(state),
@@ -254,7 +266,11 @@ impl<'a> Harness<'a> {
             "artifacts":artifacts,
             "program_digest":status["program"]["digest"],
             "program_snapshot":status["program"]["snapshot"]
-        }))
+        });
+        if let Some(bindings) = status.get("bound_inputs") {
+            receipt["bound_inputs"] = bindings.clone();
+        }
+        Ok(receipt)
     }
 
     async fn results(&self, mission: &str, task: &str) -> Result<Vec<Artifact>> {
@@ -419,6 +435,7 @@ mod tests {
                         priority: 0,
                         queue: None,
                     },
+                    &[],
                 )?;
             }
         }
