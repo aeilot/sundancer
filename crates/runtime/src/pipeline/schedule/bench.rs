@@ -312,9 +312,9 @@ fn rounds(needs: &[u32], order: &[usize], slots: usize) -> usize {
     count
 }
 
-fn unit_schedule(needs: &[u32], declared: &[usize], parallelism: usize) -> (usize, usize) {
+fn unit_spec(needs: &[u32], declared: &[usize], parallelism: usize) -> Spec {
     let (_, targets) = fixture(1, needs.len() as u32);
-    let spec = Spec {
+    Spec {
         id: "parallel".into(),
         mission: "lab".into(),
         parallelism,
@@ -329,7 +329,11 @@ fn unit_schedule(needs: &[u32], declared: &[usize], parallelism: usize) -> (usiz
                 s
             })
             .collect(),
-    };
+    }
+}
+
+fn unit_schedule(needs: &[u32], declared: &[usize], parallelism: usize) -> (usize, usize) {
+    let spec = unit_spec(needs, declared, parallelism);
     let run = |order: Vec<&Stage>| {
         let indices: Vec<_> = order
             .iter()
@@ -397,6 +401,105 @@ fn shared_descendants_need_capacity_after_the_last_prerequisite() {
     let suffix = [0, 0, 0, 7, 0, 0, 13, 49, 2, 110, 68, 384, 2048, 2304];
     let order = [4, 8, 11, 2, 12, 10, 7, 1, 13, 5, 3, 6, 0, 9];
     assert_eq!(gated_schedule(10, &suffix, &order, 3), (10, 9));
+}
+
+// With w slots, q roots and w+1 leaves we need at least three waves
+// when w < q < 2w. Fill wave one with the parents of any one leaf that
+// fits, then extra roots. Wave two takes the other roots and that leaf.
+// The remaining w leaves fill wave three.
+fn wide_dag(width: usize, roots: usize) -> Vec<u32> {
+    let heavy = (1 << (width + 1)) - 1;
+    let mut needs = vec![0u32; roots];
+    needs.resize(roots + width, heavy);
+    needs.push(((1 << roots) - 1) ^ heavy);
+    needs
+}
+
+#[test]
+fn only_one_leaf_can_fill_the_second_wave() {
+    for width in 3..=14 {
+        for roots in width + 2..(2 * width).min(MAX_STAGES - width) {
+            let needs = wide_dag(width, roots);
+            let order: Vec<_> = (0..needs.len()).collect();
+            assert_eq!(
+                unit_schedule(&needs, &order, width),
+                (4, 3),
+                "width={width} roots={roots}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "measure priority construction separately from placement and dispatch"]
+fn bench_ordering() {
+    for (width, needs) in [
+        (2, vec![0, 0, 0, 0, 0, 16, 32, 64]),
+        (7, wide_dag(7, 13)),
+        (10, wide_dag(10, 19)),
+        (14, wide_dag(14, 17)),
+    ] {
+        let n = needs.len();
+        let order: Vec<_> = (0..n).collect();
+        let spec = unit_spec(&needs, &order, width);
+        let (_, waves) = unit_schedule(&needs, &order, width);
+        for _ in 0..100 {
+            black_box(ordered(&spec));
+        }
+        let mut times = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            let start = Instant::now();
+            let result = black_box(ordered(&spec));
+            times.push(start.elapsed().as_nanos());
+            drop(result);
+        }
+        times.sort_unstable();
+        println!(
+            "ordering stages={n} slots={width} waves={waves} p50_ns={} p95_ns={}",
+            times[499], times[949]
+        );
+    }
+}
+
+#[test]
+#[ignore = "vary the parent sets of leaves that can run in wave two"]
+fn stress_wide_dags() {
+    for (pattern, candidates) in [("single", 1), ("shared", 2), ("overlap", 3), ("random", 3)] {
+        let mut seed = 346291u32;
+        let mut draw = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize
+        };
+        let mut saved = 0;
+        for trial in 0..20_000 {
+            let width = 7 + draw() % 5;
+            let n = (3 * width).min(MAX_STAGES);
+            let roots = n - width - 1;
+            let mut needs = vec![0u32; n];
+            for (i, mask) in needs.iter_mut().enumerate().skip(roots) {
+                if i < n - candidates || pattern == "random" {
+                    let count = if i < n - candidates { width + 1 } else { width };
+                    while (mask.count_ones() as usize) < count {
+                        *mask |= 1 << (draw() % roots);
+                    }
+                } else {
+                    *mask = ((1 << width) - 1) << (roots - width);
+                    if pattern == "overlap" {
+                        let offset = n - 1 - i;
+                        *mask ^= (1 << (roots - 1 - offset)) | (1 << offset);
+                    }
+                }
+            }
+            let mut order: Vec<_> = (0..n).collect();
+            for i in (1..n).rev() {
+                order.swap(i, draw() % (i + 1));
+            }
+            let (initial, used) = unit_schedule(&needs, &order, width);
+            assert_eq!(used, 3, "pattern={pattern} width={width} trial={trial}");
+            saved += initial - used;
+        }
+        println!("dag pattern={pattern} cases=20000 saved={saved} suboptimal_cases=0");
+    }
 }
 
 // Plant full waves by allowing edges only from earlier groups. The volume
