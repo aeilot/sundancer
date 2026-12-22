@@ -1,6 +1,6 @@
 # Changelog
 
-This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-from-14) before opening an older workspace.
+This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-from-15) before opening an older workspace.
 
 ## Unreleased
 

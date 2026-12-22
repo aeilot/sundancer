@@ -3432,9 +3432,9 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sundancer-beacon"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a8e4d9dfdabeb74b934d692bcd24da06f9af74721dea81780f2f18b2b610978"
+checksum = "c6c88ab621acd678fd5eb8888e7a073e278f7d0d8695386d980f1cf8d87871c1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
