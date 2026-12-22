@@ -86,7 +86,9 @@ impl Live {
         let words = shlex::split(args).context(ui_text!("unclosed quote", "引号未闭合"))?;
         let fields: Vec<_> = words.iter().map(String::as_str).collect();
         match fields.as_slice() {
-            ["start", file] => self.dispatch(Work::Pipeline(Action::Preview(file.into())))?,
+            ["start", file] => self.dispatch(Work::Pipeline(Action::Preview(
+                self.workspace.path().join(file),
+            )))?,
             [op @ ("cancel" | "resume"), id] => {
                 let p = Pipelines::open(self.dev.home())?.get(id)?;
                 ensure!(
@@ -252,8 +254,8 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
             count(calls, ui_text!("agent call", "次 Agent 调用"))
         ),
         ui_text!(
-            "Native execution without a sandbox. Any listed target may be chosen on retry.",
-            "原生执行，无沙箱。重试时可能选择任意列出的目标。"
+            "Native tasks have no sandbox. Retries can use any listed target.",
+            "原生任务无沙箱。重试时可能选择任意列出的目标。"
         )
         .into(),
     ];
@@ -312,6 +314,9 @@ pub(super) fn review(spec: &Spec, preview: &Value, fleet: &Fleet) -> Vec<String>
                 lines.push(
                     super::diagnostics::reason(c["reason"].as_str().unwrap_or_default()).to_owned(),
                 );
+                if let Some(backend) = c["backend"].as_str() {
+                    lines.push(crate::containers::execution(backend));
+                }
                 if let Some(d) = c["program_digest"].as_str() {
                     lines.push(format!("SHA-256   {d}"));
                 }

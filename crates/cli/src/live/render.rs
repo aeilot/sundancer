@@ -900,12 +900,14 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
                     "自动   ·   根据已知额度和重置时间排序"
                 )
                 .into(),
-                a.setup.agent_label(0),
-                a.setup.agent_label(1),
+                a.backend_label(0),
+                a.backend_label(1),
+                a.backend_label(2),
+                a.backend_label(3),
                 String::new(),
                 ui_text!(
-                    "Auto tries each available local CLI once. Pinning one disables handoff.",
-                    "自动模式会依次尝试各个可用的本地 CLI，每个最多一次。指定 Agent 后不会切换。"
+                    "Auto uses Codex or Claude. Select Gemini CLI or OpenCode explicitly.",
+                    "自动模式使用 Codex 或 Claude。可手动选择 Gemini CLI 或 OpenCode。"
                 )
                 .into(),
                 ui_text!(
@@ -914,23 +916,24 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
                 )
                 .into(),
                 ui_text!(
-                    "Monitoring and script execution never invoke Pilot.",
-                    "监控和脚本执行不会调用 Pilot。"
+                    "/model AGENT ID saves a default. @agent:ID applies to one message.",
+                    "/model Agent 模型名 会保存默认值。@agent:模型名 只用于本条消息。"
                 )
                 .into(),
+                "/agents allow AGENT [CALLS]   ·   /agents list".into(),
             ];
             (
                 ui_text!("Master agent", "主 Agent").into(),
                 lines,
                 if width < 48 {
                     ui_text!(
-                        "↑↓ Pick   Enter   S Setup   Esc",
-                        "↑↓ 选择   Enter   S 设置   Esc"
+                        "↑↓ Pick   Enter   → Models   Esc",
+                        "↑↓ 选择   Enter   → 模型   Esc"
                     )
                 } else {
                     ui_text!(
-                        "↑↓ Choose   Enter Select   S Setup   Esc Cancel",
-                        "↑↓ 选择   Enter 确定   S 设置   Esc 取消"
+                        "↑↓ Pick   Enter Select   → Models   S Setup   Esc",
+                        "↑↓ 选择   Enter 确定   → 模型   S 设置   Esc"
                     )
                 },
             )
@@ -946,7 +949,7 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
                 Work::Goal(..) => {
                     ui_text!("Y Request plan    Esc Cancel", "Y 请求计划    Esc 取消")
                 }
-                Work::Draft(..) | Work::Share(share::Action::Design(..)) => {
+                Work::Draft(..) => {
                     ui_text!("Y Request draft    Esc Cancel", "Y 请求草稿    Esc 取消")
                 }
                 Work::File(_) => ui_text!("Y Download   Esc Cancel", "Y 下载   Esc 取消"),
@@ -1012,8 +1015,8 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
             plan.max_executions
         ),
         ui_text!(
-            "Execution budget   0 model calls   ·   native processes, no sandbox",
-            "执行预算   不调用模型   ·   原生进程，无沙箱"
+            "Execution budget   0 model calls   ·   native tasks have no sandbox",
+            "执行预算   不调用模型   ·   原生任务无沙箱"
         )
         .into(),
         ui_format!(
@@ -1051,6 +1054,9 @@ fn approval_lines(a: &Live, plan: &super::Plan, warnings: &[String]) -> Vec<Stri
             p.arch,
             target.grant
         ));
+        if p.backend.starts_with("docker-") || p.backend.starts_with("boxlite/") {
+            lines.push(crate::containers::execution(&p.backend));
+        }
         lines.push(format!("  SHA-256   {}", p.digest));
         let expiry = p
             .expires_ms
@@ -1261,6 +1267,79 @@ fn field_style(sheet: &Sheet, line: &str) -> Style {
     normal
 }
 
+fn review_rows(a: &Live, sheet: &Sheet, lines: &[String], inner: usize) -> Vec<Line<'static>> {
+    let mut body = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let active = matches!(sheet, Sheet::Agents | Sheet::Setup) && a.selected == i;
+        let style = if active {
+            Style::new().bg(SELECTED).bold()
+        } else {
+            field_style(sheet, line)
+        };
+        let prefix = if active {
+            "› "
+        } else if matches!(sheet, Sheet::Setup) && i < 2
+            || matches!(sheet, Sheet::Agents) && i < AGENTS.len()
+        {
+            "  "
+        } else {
+            ""
+        };
+        let mut s = prefix.to_string();
+        let mut width = prefix.width();
+        for c in clean(line).graphemes(true) {
+            let n = c.width();
+            if width + n > inner {
+                body.push(Line::styled(std::mem::take(&mut s), style));
+                width = 0;
+            }
+            width += n;
+            s.push_str(c);
+        }
+        body.push(Line::styled(s, style));
+    }
+    body
+}
+
+// Keep the discussion and the device rail visible while asking for consent.
+// The same scroll-to-end guard is used for inline and full-source reviews.
+fn inline_review(f: &mut Frame, a: &Live, sheet: &Sheet, body: &mut Rect) -> (usize, bool) {
+    let inner = body.width.saturating_sub(2) as usize;
+    let (title, lines, hint) = sheet_lines(a, sheet, inner);
+    let rows = review_rows(a, sheet, &lines, inner);
+    let height = body
+        .height
+        .min(rows.len().saturating_add(3).min(u16::MAX as usize) as u16);
+    body.height -= height;
+    let area = Rect::new(body.x, body.bottom(), body.width, height);
+    f.render_widget(Block::default().bg(PANEL), area);
+    let inside = Rect::new(area.x + 1, area.y, inner as u16, height);
+    row(f, inside, 0, Line::from(clean(&title).fg(SUN).bold()));
+    let size = height.saturating_sub(3) as usize;
+    let skip = a.scroll.min(rows.len().saturating_sub(size));
+    let read = size > 0 && skip + size >= rows.len();
+    for (i, line) in rows.into_iter().skip(skip).take(size).enumerate() {
+        row(f, inside, i as u16 + 1, line);
+    }
+    let hint = if a.exit_at.is_some() {
+        ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
+    } else if !read {
+        ui_text!(
+            "Read to end   ↓/End   Esc Back",
+            "请读到末尾   ↓/End   Esc 返回"
+        )
+    } else {
+        hint
+    };
+    row(
+        f,
+        inside,
+        height.saturating_sub(1),
+        Line::from(hint.fg(BLUE).bold()),
+    );
+    (skip, read)
+}
+
 fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
     let pairing = matches!(
         sheet,
@@ -1286,35 +1365,7 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
     };
     let inner = usize::from(w.saturating_sub(2 * pad)).max(1);
     let (title, lines, hint) = sheet_lines(a, sheet, inner);
-    let mut body = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let active = matches!(sheet, Sheet::Agents | Sheet::Setup) && a.selected == i;
-        let style = if active {
-            Style::new().bg(SELECTED).bold()
-        } else {
-            field_style(sheet, line)
-        };
-        let prefix = if active {
-            "› "
-        } else if matches!(sheet, Sheet::Setup) && i < 2 || matches!(sheet, Sheet::Agents) && i < 3
-        {
-            "  "
-        } else {
-            ""
-        };
-        let mut s = prefix.to_string();
-        let mut width = prefix.width();
-        for c in clean(line).graphemes(true) {
-            let n = c.width();
-            if width + n > inner {
-                body.push(Line::styled(std::mem::take(&mut s), style));
-                width = 0;
-            }
-            width += n;
-            s.push_str(c);
-        }
-        body.push(Line::styled(s, style));
-    }
+    let body = review_rows(a, sheet, &lines, inner);
     let h = area
         .height
         .saturating_sub(2)
@@ -1431,6 +1482,16 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         ]),
     );
     let count = a.fleet.members.len();
+    let offset = if r.width > 62 { 31 } else { 15 };
+    if r.width >= 52 {
+        let x = Rect::new(r.x + offset, top, r.width.saturating_sub(offset + 14), 1);
+        row(
+            f,
+            x,
+            0,
+            dim(&preview(&a.workspace_label(), x.width as usize)),
+        );
+    }
     row(
         f,
         r,
@@ -1579,7 +1640,15 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     } else {
         &a.note
     };
-    if !note.is_empty() {
+    let inline = a.sheet.as_ref().filter(|sheet| {
+        matches!(
+            sheet,
+            Sheet::Confirm(_, _, Work::Chat(_) | Work::Goal(..)) | Sheet::Plan(..)
+        )
+    });
+    if let Some(sheet) = inline {
+        (a.scroll, a.review_end_visible) = inline_review(f, a, sheet, &mut body);
+    } else if !note.is_empty() {
         let n = body.height.min(if note.width() <= main.width as usize {
             1
         } else {
@@ -1593,7 +1662,9 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         }
         f.render_widget(content, Rect::new(main.x, body.bottom(), main.width, n));
     }
-    if compact {
+    if body.height == 0 {
+        // The inline review occupies the available rows at minimum size.
+    } else if compact {
         f.render_widget(Paragraph::new(control(a, body.height)).bg(PANEL), body);
     } else if a.chat.as_ref().is_some_and(|chat| !chat.empty()) {
         let info = overview(a, main.width, body.height, true);
@@ -1628,16 +1699,20 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     if a.theme.mode == Mode::Mono {
         row(f, r, footer, dim(&"─".repeat(r.width.into())));
     }
-    if a.current.is_some() && !a.editor.open() && !a.editor.text.starts_with('/') {
-        let mut modes = vec![Compose::Plan, Compose::Analyze];
+    if !a.editor.open() && !a.editor.text.starts_with('/') {
+        let mut modes = vec![Compose::Chat, Compose::Plan];
+        if a.current.is_some() {
+            modes.push(Compose::Analyze);
+        }
         if a.chat.as_ref().is_some_and(|chat| chat.has_reply) {
             modes.push(Compose::FollowUp);
         }
         let mut tabs = Vec::new();
+        let modes_short = modes.len() == 2;
         for mode in modes {
             if mode == a.compose {
                 tabs.push(format!(" › {} ", mode.label()).bg(SELECTED).bold());
-            } else if r.width >= 66 {
+            } else if r.width >= 80 || (modes_short && r.width >= 46) {
                 tabs.push(format!(" {} ", mode.label()).fg(DIM));
             }
         }
@@ -1665,6 +1740,13 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             draft.cursor,
             &draft.mentions,
             match a.compose {
+                Compose::Chat if a.thread.is_some() || r.width < 55 => {
+                    ui_text!("Ask your master agent", "询问主 Agent")
+                }
+                Compose::Chat => ui_text!(
+                    "Ask a question or discuss a goal",
+                    "提问，或和主 Agent 讨论目标"
+                ),
                 Compose::Analyze => ui_text!("Ask about this run’s results", "询问本次实验的结果"),
                 Compose::FollowUp if r.width < 42 => {
                     ui_text!("Ask with the last answer", "带上次回答追问")
@@ -1674,7 +1756,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
                     "用上次回答作为上下文追问"
                 ),
                 Compose::Plan if a.thread.is_some() => {
-                    ui_text!("Ask your master agent", "询问主 Agent")
+                    ui_text!("Describe or refine your plan", "描述或调整方案")
                 }
                 Compose::Plan if r.width < 55 => ui_text!("Describe a goal", "描述目标"),
                 Compose::Plan => ui_text!(
@@ -1753,6 +1835,9 @@ fn workspace(f: &mut Frame, a: &mut Live) {
             footer + 3,
             Line::from(agent_name(a.agent).fg(BLUE)).right_aligned(),
         );
+    }
+    if inline.is_some() {
+        return;
     }
     if let Some(sheet) = &a.sheet {
         f.render_widget(Clear, area);

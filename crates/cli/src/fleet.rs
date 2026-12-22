@@ -23,13 +23,17 @@ impl Fleet {
             .members
             .into_keys()
             .map(|id| {
-                let name = aliases.get(&id).cloned().unwrap_or_else(|| {
-                    if id == local {
-                        "local".into()
-                    } else {
-                        id[..8].into()
-                    }
-                });
+                let name = aliases
+                    .get(&id)
+                    .filter(|name| !matches!(name.as_str(), "all" | "gemini" | "opencode"))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        if id == local {
+                            "local".into()
+                        } else {
+                            id[..8].into()
+                        }
+                    });
                 (id, name)
             })
             .collect();
@@ -40,6 +44,30 @@ impl Fleet {
             .get(id)
             .cloned()
             .unwrap_or_else(|| id.chars().take(8).collect())
+    }
+    /// Expand a multi-device selector exactly once, including offline peers.
+    /// A single-device action still has to resolve one unambiguous ID.
+    pub(crate) fn select(&self, names: &[&str]) -> Result<Vec<String>> {
+        if names.contains(&"@all") {
+            ensure!(
+                names.len() == 1,
+                ui_text!("use @all by itself", "请单独使用 @all")
+            );
+            let mut ids = vec![self.local.clone()];
+            ids.extend(self.members.keys().filter(|id| **id != self.local).cloned());
+            return Ok(ids);
+        }
+        let mut ids = Vec::new();
+        for name in names {
+            ensure!(
+                name.starts_with('@'),
+                ui_text!("choose devices with @name", "用 @name 选择设备")
+            );
+            let id = self.resolve(name)?;
+            ensure!(!ids.contains(&id), ui_text!("duplicate device", "设备重复"));
+            ids.push(id);
+        }
+        Ok(ids)
     }
     pub(crate) fn resolve(&self, name: &str) -> Result<String> {
         let name = name.trim_start_matches('@');
@@ -71,7 +99,10 @@ impl Fleet {
         ensure!(
             sundancer_runtime::valid_id(name)
                 && name.len() <= 22
-                && !matches!(name, "codex" | "claude" | "local")
+                && !matches!(
+                    name,
+                    "codex" | "claude" | "gemini" | "opencode" | "local" | "all"
+                )
                 && !name.starts_with("mission-")
                 && !self.members.values().any(|s| s == name)
                 && (name.len() < 8

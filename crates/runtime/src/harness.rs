@@ -113,6 +113,10 @@ impl<'a> Harness<'a> {
         })
     }
 
+    pub(crate) fn is_local(&self) -> bool {
+        self.device == self.controller.id().to_string()
+    }
+
     pub async fn close(self) {
         self.worker.close().await;
     }

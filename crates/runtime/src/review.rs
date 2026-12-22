@@ -2,6 +2,7 @@
 //! install an executable, approve the request, or cause a model call.
 //! The sender's delivery and the recipient's decision survive terminal exits.
 mod hardware;
+mod script;
 use crate::{
     ArgRule, Grant, GrantPreview, Ledger, NewGrant, Options, Program, Refusal,
     client::Worker,
@@ -11,6 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{OptionalExtension, params};
+pub use script::{SCRIPTS, Script};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -40,15 +42,8 @@ pub(crate) fn installed(program: &Path) -> bool {
             .any(|dir| executable(&dir.join(program)))
 }
 
-/// Keep interpreter selection local. In particular, preserve a venv symlink.
 fn interpreter(language: &str) -> Option<PathBuf> {
-    match language {
-        "sh" => Some(PathBuf::from("/bin/sh")).filter(|p| executable(p)),
-        "python" => env::split_paths(&env::var_os("PATH")?)
-            .map(|p| p.join("python3"))
-            .find(|p| executable(p)),
-        _ => None,
-    }
+    Script::named(language)?.interpreter()
 }
 
 /// Coarse capabilities only. No host paths, environment, identifiers of
@@ -63,7 +58,7 @@ pub fn capabilities(dev: &Device, options: &Options) -> Value {
     };
     json!({
         "endpoint":dev.id().to_string(), "backend":"native","sandbox":false,
-        "slots":options.slots, "offline_queue":true, "script_review":true, "task_list":true,
+        "slots":options.slots, "offline_queue":true, "script_review":true, "guest_review":true, "task_list":true,
         "nearby_pairing":true, "single_script":true,
         "version":env!("CARGO_PKG_VERSION"), "os":env::consts::OS, "arch":env::consts::ARCH,
         "resources":hardware::sample(dev),
@@ -107,8 +102,8 @@ impl Recipe {
     /// Validate the *same* finite value sets used in the grant and matrix.
     pub fn samples(&self) -> Result<usize> {
         ensure!(
-            matches!(self.language.as_str(), "sh" | "python"),
-            "use sh or python"
+            Script::named(&self.language).is_some(),
+            "use sh, python, bash, javascript or ruby"
         );
         ensure!(
             !self.source.trim().is_empty()
@@ -205,17 +200,24 @@ impl Offer {
         peer: &str,
         path: Option<PathBuf>,
         pool: Option<String>,
+        execution: Option<crate::execution::Target>,
     ) -> Result<GrantPreview> {
         self.validate()?;
-        let program = path
-            .or_else(|| interpreter(&self.recipe.language))
-            .filter(|p| executable(p))
-            .context("choose a local executable with --interpreter /absolute/path")?;
+        // Resolve the interpreter inside the pinned image, never on the host.
+        let program = if execution.is_some() {
+            path
+        } else {
+            Some(
+                path.or_else(|| interpreter(&self.recipe.language))
+                    .filter(|p| executable(p))
+                    .context("choose a local executable with --interpreter /absolute/path")?,
+            )
+        };
         let new = NewGrant {
             id: Some(self.id.clone()),
             peer: peer.parse()?,
             mission: self.mission.clone(),
-            interpreter: Some(program),
+            interpreter: program,
             program: Program::Source(self.recipe.source.clone()),
             args: self
                 .recipe
@@ -229,7 +231,14 @@ impl Offer {
             timeout_secs: Some(self.timeout_secs),
             ttl_secs: 86400,
         };
-        Ledger::open(dev.home())?.preview_grant(dev, new)
+        let grant = Ledger::open(dev.home())?.preview_grant(dev, new)?;
+        match execution {
+            Some(target) => grant.with_interpreter_for(
+                target,
+                Script::named(&self.recipe.language).context("unknown script language")?,
+            ),
+            None => Ok(grant),
+        }
     }
 }
 
@@ -361,6 +370,7 @@ impl Review {
             grant.member_rev,
             &grant.interpreter,
             &grant.pool,
+            &grant.execution,
             &self.offer,
         );
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&scope)?)))
@@ -372,6 +382,16 @@ pub fn review(
     id: &str,
     path: Option<PathBuf>,
     pool: Option<String>,
+) -> Result<Review> {
+    review_in(dev, id, path, pool, None)
+}
+
+pub fn review_in(
+    dev: &Device,
+    id: &str,
+    path: Option<PathBuf>,
+    pool: Option<String>,
+    execution: Option<crate::execution::Target>,
 ) -> Result<Review> {
     let ledger = Ledger::open(dev.home())?;
     let (peer, rev, encoded): (String, u64, String) = ledger
@@ -385,7 +405,7 @@ pub fn review(
         .optional()?
         .context("no pending request with that ID")?;
     let offer: Offer = serde_json::from_str(&encoded)?;
-    let grant = offer.preview(dev, &peer, path, pool)?;
+    let grant = offer.preview(dev, &peer, path, pool, execution)?;
     ensure!(
         grant.details().member_rev == rev && offer.id == id,
         "membership or request changed"
@@ -425,13 +445,19 @@ pub fn decline(dev: &Device, id: &str) -> Result<()> {
 
 /// The receiver sees only its own offer. The target list and all local
 /// execution settings stay on the controller.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Delivery {
     pub offer: Offer,
     pub targets: Vec<(String, u64)>,
     /// Local presentation preference. Never part of a network offer.
     #[serde(default)]
     pub mission_chat: bool,
+    /// In split mode the stored offer contains just one partition. Each
+    /// recipient gets only the argument at its position in the target list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 pub struct Dispatch {
@@ -445,6 +471,7 @@ pub struct Limits {
     pub copies: u32,
     pub local_path: Option<PathBuf>,
     pub local_pool: Option<String>,
+    pub local_execution: Option<crate::execution::Target>,
 }
 
 impl Limits {
@@ -455,11 +482,43 @@ impl Limits {
             copies,
             local_path: None,
             local_pool: None,
+            local_execution: None,
         }
     }
 }
 
 impl Dispatch {
+    /// Pin each distinct value to exactly one participant. Construct the
+    /// local preview with the same restricted value the grant will use.
+    pub fn split(
+        dev: &Device,
+        mut recipe: Recipe,
+        mission: String,
+        devices: Vec<String>,
+        limits: Limits,
+    ) -> Result<Self> {
+        recipe.samples()?;
+        ensure!(
+            devices.len() >= 2
+                && recipe.params.len() == 1
+                && recipe.params[0].1.len() == devices.len()
+                && recipe.repeats == 1
+                && recipe.retest.is_none()
+                && limits.copies == 1,
+            "splitting requires one distinct argument per device and one attempt each"
+        );
+        let local = devices
+            .iter()
+            .position(|id| *id == dev.id().to_string())
+            .unwrap_or(0);
+        let partitions = std::mem::take(&mut recipe.params[0].1);
+        recipe.params[0].1.push(partitions[local].clone());
+        let mut request = Self::prepare(dev, recipe, mission, devices, limits)?;
+        request.delivery.partitions = partitions;
+        request.delivery.mission_chat = true;
+        Ok(request)
+    }
+
     pub fn prepare(
         dev: &Device,
         recipe: Recipe,
@@ -473,6 +532,7 @@ impl Dispatch {
             copies,
             local_path,
             local_pool,
+            local_execution,
         } = limits;
         let samples = recipe.samples()?;
         ensure!(
@@ -497,8 +557,13 @@ impl Dispatch {
             ensure!(seen.insert(device.clone()), "duplicate target");
             let rev = dev.member(&device)?;
             if device == dev.id().to_string() {
-                local =
-                    Some(offer.preview(dev, &device, local_path.clone(), local_pool.clone())?);
+                local = Some(offer.preview(
+                    dev,
+                    &device,
+                    local_path.clone(),
+                    local_pool.clone(),
+                    local_execution.clone(),
+                )?);
             }
             targets.push((device, rev));
         }
@@ -511,6 +576,8 @@ impl Dispatch {
                 offer,
                 targets,
                 mission_chat: false,
+                partitions: Vec::new(),
+                origin: None,
             },
             local,
         })
@@ -524,6 +591,40 @@ impl Dispatch {
         let delivery = self.delivery;
         delivery.check_targets(dev)?;
         tx.execute("DELETE FROM review_outbox WHERE expires_ms<=?1", [now_ms()])?;
+        // A crash can follow this transaction but precede marking the chat
+        // turn as shared. Recover the existing approval by immutable ID,
+        // without extending its lifetime, changing its target or granting again.
+        if delivery.origin.is_some()
+            && let Some(saved) = tx
+                .query_row(
+                    "SELECT delivery FROM review_outbox WHERE id=?1",
+                    [&delivery.offer.id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+        {
+            let previous: Delivery = serde_json::from_str(&saved)?;
+            let mut expected = delivery;
+            expected.offer.expires_ms = previous.offer.expires_ms;
+            ensure!(expected == previous, "another request already uses this ID");
+            previous.check_targets(dev)?;
+            if let Some(local) = self.local {
+                let grant = local.details();
+                let old = ledger.authorize(dev, &grant.peer, &grant.mission, &grant.id)?;
+                ensure!(
+                    old.execution == grant.execution
+                        && old.interpreter == grant.interpreter
+                        && old.pool == grant.pool
+                        && old.args == grant.args
+                        && old.outputs == grant.outputs
+                        && old.digest == grant.digest
+                        && old.max_runs == grant.max_runs
+                        && old.timeout_secs == grant.timeout_secs,
+                    "local approval already exists with different settings. Use /sent"
+                );
+            }
+            return Ok(previous);
+        }
         tx.execute(
             "INSERT INTO review_outbox VALUES(?1,?2,?3)",
             params![
@@ -550,8 +651,46 @@ pub fn sent(dev: &Device) -> Result<Vec<Delivery>> {
 }
 
 impl Delivery {
+    fn offer_for(&self, index: usize) -> Result<Offer> {
+        let mut offer = self.offer.clone();
+        if !self.partitions.is_empty() {
+            let part = self
+                .partitions
+                .get(index)
+                .context("missing device partition")?;
+            let [(_, values)] = offer.recipe.params.as_mut_slice() else {
+                bail!("expected one partition parameter")
+            };
+            *values = vec![part.clone()];
+        }
+        offer.validate()?;
+        Ok(offer)
+    }
+
+    /// The matrix preview must never multiply a split plan across devices.
+    pub(crate) fn single(&self, index: usize) -> Result<Self> {
+        Ok(Self {
+            offer: self.offer_for(index)?,
+            targets: vec![self.targets.get(index).context("unknown target")?.clone()],
+            partitions: Vec::new(),
+            mission_chat: true,
+            origin: self.origin.clone(),
+        })
+    }
+
     fn check_targets(&self, dev: &Device) -> Result<()> {
         self.offer.validate()?;
+        if !self.partitions.is_empty() {
+            ensure!(
+                self.mission_chat
+                    && self.targets.len() >= 2
+                    && self.targets.len() == self.partitions.len()
+                    && self.partitions.iter().collect::<HashSet<_>>().len() == self.targets.len()
+                    && self.offer.max_runs == 1
+                    && self.offer.recipe.params.len() == 1,
+                "invalid partition assignment"
+            );
+        }
         for (device, rev) in &self.targets {
             ensure!(
                 dev.member(device)? == *rev,
@@ -603,7 +742,7 @@ impl Delivery {
     pub async fn check(&self, dev: &Device, config: &Settings, send: bool) -> Result<Vec<String>> {
         self.check_targets(dev)?;
         let mut pending = Vec::new();
-        for (device, revision) in &self.targets {
+        for (index, (device, revision)) in self.targets.iter().enumerate() {
             if *device == dev.id().to_string() {
                 continue;
             }
@@ -615,7 +754,9 @@ impl Delivery {
                 "membership changed during delivery"
             );
             let reply = if send {
-                worker.call("review.offer", json!(self.offer)).await
+                worker
+                    .call("review.offer", json!(self.offer_for(index)?))
+                    .await
             } else {
                 worker
                     .call("review.status", json!({"id":self.offer.id}))
@@ -639,6 +780,10 @@ impl Delivery {
 
     pub async fn preview(&self, dev: &Device, config: Settings) -> Result<Plan> {
         self.check_targets(dev)?;
+        ensure!(
+            self.partitions.is_empty(),
+            "review each partition on its assigned device"
+        );
         let plan = plan::preview(dev, self.spec(), config).await?;
         let digest = self.offer.recipe.digest();
         ensure!(

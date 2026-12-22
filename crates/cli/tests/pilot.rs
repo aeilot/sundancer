@@ -55,7 +55,7 @@ echo '{{"type":"result","subtype":"success","is_error":true,"api_error_status":4
         fs::write(
             &codex,
             format!(
-                "#!/bin/sh\necho codex:$* >> {calls}\ncat > {root}/codex-prompt.txt\ncat {fixtures}/codex-success.jsonl\n",
+                "#!/bin/sh\nprintf 'codex:%s\\n' \"$*\" >> {calls}\ncat > {root}/codex-prompt.txt\ncat {fixtures}/codex-success.jsonl\n",
                 calls = calls.display(),
                 root = root.display(),
             ),

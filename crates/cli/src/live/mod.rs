@@ -3,6 +3,7 @@ mod actions;
 mod alerts;
 mod availability;
 mod clipboard;
+mod containers;
 mod conversation;
 mod device;
 mod diagnostics;
@@ -11,6 +12,7 @@ mod editor;
 mod files;
 mod grants;
 mod language;
+mod models;
 mod nearby;
 mod picker;
 mod pipelines;
@@ -21,6 +23,7 @@ mod setup;
 mod share;
 mod stream;
 mod theme;
+mod workspace;
 
 use crate::{EXIT_WINDOW, MentionKind, controller, fleet::Fleet, jobs};
 use anyhow::{Context, Result, bail, ensure};
@@ -50,10 +53,18 @@ use sundancer_runtime::{
 };
 use tokio::sync::Notify;
 
-const AGENTS: [&str; 3] = ["Auto", "Codex", "Claude Code"];
+fn local_selector(token: &str) -> bool {
+    token.strip_prefix('@').is_some_and(|s| {
+        sundancer_runtime::pilot::LOCAL_AGENTS
+            .contains(&sundancer_runtime::pilot::model::split(s).0)
+    })
+}
+
+const AGENTS: [&str; 5] = ["Auto", "Codex", "Claude Code", "Gemini CLI", "OpenCode"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Compose {
+    Chat,
     Plan,
     Analyze,
     FollowUp,
@@ -62,7 +73,8 @@ enum Compose {
 impl Compose {
     fn label(self) -> &'static str {
         match self {
-            Self::Plan => ui_text!("New plan", "新计划"),
+            Self::Chat => ui_text!("Chat", "对话"),
+            Self::Plan => ui_text!("Plan", "方案"),
             Self::Analyze => ui_text!("Analyze results", "分析结果"),
             Self::FollowUp => ui_text!("Follow up", "追问"),
         }
@@ -70,6 +82,8 @@ impl Compose {
 }
 
 enum Work {
+    Docker(String),
+    Microvm(String),
     File(files::Action),
     Device(String, String),
     Chat(conversation::Action),
@@ -97,6 +111,7 @@ enum Work {
     Join(Invitation, Option<String>, Arc<Notify>),
     Route(String, String),
     Grants,
+    Analyst(models::Analyst),
     PreviewGrant(String),
     ApproveGrant(Box<sundancer_runtime::GrantPreview>),
     RevokeGrant(String),
@@ -105,6 +120,7 @@ enum Work {
 }
 
 enum Answer {
+    Environment(Option<sundancer_runtime::execution::Target>),
     File(Box<files::View>),
     Device(Box<device::Profile>),
     Paired(String, String),
@@ -197,6 +213,9 @@ struct Snapshot {
 }
 
 struct Live {
+    workspace: sundancer_runtime::conversation::Workspace,
+    execution: Option<sundancer_runtime::execution::Target>,
+    consent: Option<conversation::Consent>,
     dev: Device,
     fleet: Fleet,
     editor: Editor,
@@ -249,7 +268,7 @@ fn usage(dev: &Device, fleet: &Fleet) -> Result<(Vec<String>, u64, u64)> {
     let mut lines = Vec::new();
     let now = now_ms();
     let mut pools = Vec::<(String, String)>::new();
-    for agent in ["codex", "claude"] {
+    for agent in sundancer_runtime::pilot::LOCAL_AGENTS {
         let pool = Adapter::named(agent)?.pool;
         if let Some((label, _)) = pools.iter_mut().find(|(_, p)| p == &pool) {
             label.push_str(&format!(" / {agent}"));
@@ -343,16 +362,20 @@ impl Live {
         let (current, preference) = Runs::open(dev.home())?.focus()?;
         let thread = sundancer_runtime::conversation::Conversation::focus(dev.home())?;
         let current = if thread.is_some() { None } else { current };
-        let agent = match preference.as_str() {
-            "codex" => 1,
-            "claude" => 2,
-            _ => 0,
-        };
+        let agent = models::preference(dev.home(), &preference);
+        let workspace = sundancer_runtime::conversation::Workspace::open(
+            dev.home(),
+            &std::env::current_dir()?,
+        )?;
+        let thread = thread.filter(|m| !m.starts_with("project-") || m == &workspace.mission());
         let mut app = Self {
+            workspace,
+            execution: None,
+            consent: None,
             dev,
             fleet: Fleet::default(),
             editor: Editor::default(),
-            compose: Compose::Plan,
+            compose: Compose::Chat,
             current,
             thread,
             alerts: alerts::Feed::default(),
@@ -517,15 +540,21 @@ impl Live {
             ));
         }
         refs.push(OptionRow::reference(
-            "codex",
-            ui_text!("Agent · Codex", "Agent · Codex"),
-            MentionKind::Agent,
+            "all",
+            ui_text!(
+                "All paired devices and this machine",
+                "本机和所有已配对的设备"
+            ),
+            MentionKind::Device,
         ));
-        refs.push(OptionRow::reference(
-            "claude",
-            ui_text!("Agent · Claude Code", "Agent · Claude Code"),
-            MentionKind::Agent,
-        ));
+        for name in sundancer_runtime::pilot::LOCAL_AGENTS {
+            let current = crate::models::label(self.dev.home(), name);
+            refs.push(OptionRow::reference(
+                name,
+                ui_format!("Agent · → Models · {current}", "Agent · → 模型 · {current}"),
+                MentionKind::Agent,
+            ));
+        }
         for (id, name) in &self.fleet.members {
             if id != &self.dev.id().to_string() {
                 for agent in ["codex", "claude"] {
@@ -732,8 +761,10 @@ impl Live {
             Work::Grants | Work::Run(_) => {
                 ui_text!("Checking devices and grants…", "正在检查设备和授权…")
             }
+            Work::Microvm(_) => ui_text!("Checking BoxLite…", "正在检查 BoxLite…"),
+            Work::Docker(_) => ui_text!("Checking Docker…", "正在检查 Docker…"),
             Work::PreviewGrant(_) => ui_text!("Checking the local script…", "正在检查本地脚本…"),
-            Work::ApproveGrant(_) | Work::RevokeGrant(_) => {
+            Work::ApproveGrant(_) | Work::RevokeGrant(_) | Work::Analyst(_) => {
                 ui_text!("Saving local permissions…", "正在保存本机权限…")
             }
             Work::Refresh => ui_text!("Reading Codex limits…", "正在读取 Codex 额度…"),
@@ -754,6 +785,7 @@ impl Live {
                         conversation::Action::Approve(..) | conversation::Action::Decline(..)
                     )
                     | Work::ApproveGrant(_)
+                    | Work::Analyst(_)
                     | Work::RevokeGrant(_)
                     | Work::Share(
                         share::Action::Approve(_)
@@ -769,6 +801,8 @@ impl Live {
         if matches!(work, Work::Chat(conversation::Action::Ask(..))) {
             self.access_hint = None;
         }
+        let root = self.workspace.path().to_owned();
+        let execution = self.execution.clone();
         let chinese = language::chinese();
         thread::spawn(move || {
             language::set(chinese);
@@ -777,7 +811,7 @@ impl Live {
                 .build()
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
-                    let run = actions::perform(&dev, &fleet, work);
+                    let run = actions::perform(&dev, &fleet, work, &root, execution);
                     match output {
                         Some(tx) => {
                             runtime.block_on(sundancer_runtime::pilot::progress::observe(tx, run))
@@ -894,6 +928,18 @@ impl Live {
             Ok(Answer::Grant(preview)) => self
                 .deferred
                 .push_back(grants::review(&self.fleet, preview)),
+            Ok(Answer::Environment(target)) => {
+                let name = target
+                    .as_ref()
+                    .map(|t| format!("{}   {}", t.name(), t.label()))
+                    .unwrap_or_else(|| ui_text!("Native", "原生").into());
+                let warning = crate::containers::warning(target.as_ref());
+                self.execution = target;
+                self.note(ui_format!(
+                    "New local grants   ·   {name}   ·   {warning}",
+                    "新本机授权   ·   {name}   ·   {warning}"
+                ));
+            }
             Ok(Answer::Message(text)) => self.note(text),
             Ok(Answer::Page(title, lines)) => self.deferred.push_back(Sheet::Page(title, lines)),
             Ok(Answer::Task(receipt)) => {
@@ -978,7 +1024,11 @@ impl Live {
                 if let Some((agent, id)) = n.split_once('@') {
                     format!("@{}/{} ({})", self.fleet.label(id), agent, &id[..8])
                 } else {
-                    n.clone()
+                    format!(
+                        "{} ({})",
+                        sundancer_runtime::pilot::model::split(n).0,
+                        crate::models::label(self.dev.home(), n)
+                    )
                 }
             })
             .collect::<Vec<_>>()
@@ -990,7 +1040,21 @@ impl Live {
         let mut question = Vec::new();
         for word in goal.split_whitespace() {
             let selected = match word {
-                "@codex" | "@claude" => word[1..].to_owned(),
+                token if local_selector(token) => {
+                    let selector = &token[1..];
+                    let (name, model) = sundancer_runtime::pilot::model::split(selector);
+                    if let Some(id) = model
+                        && id != "default"
+                    {
+                        sundancer_runtime::pilot::model::validate(name, id)?;
+                    }
+                    ensure!(
+                        !names.iter().any(|prior: &String| prior != selector
+                            && sundancer_runtime::pilot::model::split(prior).0 == name),
+                        ui_text!("Choose one model per agent", "每个 Agent 请选择一个模型")
+                    );
+                    selector.to_owned()
+                }
                 token if token.starts_with('@') && token.contains('/') => {
                     let (alias, agent) = token.split_once('/').expect("agent selector");
                     ensure!(
@@ -1018,13 +1082,15 @@ impl Live {
         }
         if names.is_empty() {
             names = match self.agent {
-                1 => vec!["codex".into()],
-                2 => vec!["claude".into()],
+                1..=4 => vec![sundancer_runtime::pilot::LOCAL_AGENTS[self.agent - 1].into()],
                 _ => vec!["claude".into(), "codex".into()],
             };
         }
         ensure!(
-            question.iter().any(|s| !s.starts_with('@')),
+            question
+                .iter()
+                .any(|s| !s.starts_with('@')
+                    || s.chars().any(|c| !c.is_ascii() && c.is_alphanumeric())),
             ui_text!(
                 "enter a question or experiment goal",
                 "请输入问题或实验目标"
@@ -1332,6 +1398,18 @@ impl Live {
                 ensure!(args.is_empty(), ui_text!("use /setup to check local agents", "请用 /setup 检查本机 Agent"));
                 self.open_setup()?;
             }
+            "/microvm" => self.dispatch(Work::Microvm(args.into()))?,
+            "/docker" => self.dispatch(Work::Docker(args.into()))?,
+            "/open" => self.open_workspace(args)?,
+            "/trust" => match args {
+                "" => self.workspace_menu()?,
+                "off" => self.trust_workspace(sundancer_runtime::conversation::Trust::Restricted)?,
+                "session" => self.trust_workspace(sundancer_runtime::conversation::Trust::Session)?,
+                "always" => self.trust_workspace(sundancer_runtime::conversation::Trust::Saved)?,
+                _ => bail!("/trust [off|session|always]"),
+            },
+            "/model" => self.model(args)?,
+            "/agents" if !args.is_empty() => self.analysts(args)?,
             "/agents" => {
                 self.selected = self.agent;
                 self.sheet = Some(Sheet::Agents);
@@ -1350,8 +1428,8 @@ impl Live {
             "/draft" => {
                 let (language, goal) = args
                     .split_once(char::is_whitespace)
-                    .context(ui_text!("use /draft python or /draft sh followed by a goal", "在 /draft python 或 /draft sh 后填写目标"))?;
-                ensure!(matches!(language, "python" | "sh"), ui_text!("use python or sh", "请选择 python 或 sh"));
+                    .context(ui_text!("use /draft LANGUAGE GOAL", "用法为 /draft 语言 目标"))?;
+                ensure!(sundancer_runtime::review::Script::named(language).is_some(), ui_text!("use python, sh, bash, javascript or ruby", "请选择 python、sh、bash、javascript 或 ruby"));
                 let (agents, goal) = self.agents(goal)?;
                 ensure!(
                     !agents.iter().any(|n| n.contains('@')),
@@ -1404,39 +1482,71 @@ impl Live {
                     Work::Analyze(id, question, agents, prior),
                 ));
             }
+            "/matrix" => {
+                let (agents, goal) = self.agents(args)?;
+                self.matrix_goal(agents, goal);
+            }
             _ if cmd.starts_with('/') => bail!(ui_text!("unknown command, see /help", "未知命令，请查看 /help")),
             _ if cmd.starts_with("@mission-") && args.is_empty() => {
                 self.focus(self.run_id(cmd)?)?;
                 self.note("");
             }
-            _ if self.thread.is_some() => self.ask_thread(input)?,
+            _ if !input.split_whitespace().any(|word|word.starts_with('@') && word.contains('/') && !local_selector(word)) => {
+                let mode = if self.compose == Compose::Plan {
+                    sundancer_runtime::conversation::Mode::Plan
+                } else { sundancer_runtime::conversation::Mode::Chat };
+                self.submit_chat(input,mode)?;
+            }
             _ => {
                 let (agents, input) = self.agents(&input)?;
-                let mut details = vec![
-                    input.clone(),
-                    String::new(),
-                    ui_format!("Eligible CLIs   {}   ·   at most one attempt each", "可用 CLI   {}   ·   每个最多尝试一次",
-                        self.agent_labels(&agents)
-                    ),
-                    ui_text!("Share the goal and available grant names, parameters and platform details.", "将分享目标、可用授权名、参数和平台详情。")
-                        .into(),
-                    ui_text!("Token cost unknown. Review the plan before any work starts.", "Token 成本未知。开始工作前请先审阅计划。").into(),
-                    ui_text!("Use /run for a script-only experiment.", "只运行脚本实验请用 /run。").into(),
-                ];
-                if agents.iter().any(|agent| agent.contains('@')) {
-                    details.push(ui_text!("Remote planning needs its own grant. Share only one mission's program choices and output names. No raw files.", "远程规划需要单独授权。只分享一个项目的程序选项和输出文件名，不发送原始文件。").into());
-                } else {
-                    details.push(ui_text!("When no programs are approved, draft a new script using the selected device capabilities. Review before sharing.", "没有已授权程序时，会根据所选设备的能力起草新脚本。分享前需审阅。").into());
-                }
-                self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Ask Pilot for a plan?", "请求 Pilot 生成计划吗？").into(),
-                    details,
-                    Work::Goal(input, agents),
-                ));
+                self.matrix_goal(agents,input);
             }
         }
         self.refresh()?;
         Ok(false)
+    }
+
+    fn matrix_goal(&mut self, agents: Vec<String>, input: String) {
+        let mut details = vec![
+            input.clone(),
+            String::new(),
+            ui_format!(
+                "Eligible CLIs   {}   ·   at most one attempt each",
+                "可用 CLI   {}   ·   每个最多尝试一次",
+                self.agent_labels(&agents)
+            ),
+            ui_text!(
+                "Share the goal and available grant names, parameters and platform details.",
+                "将分享目标、可用授权名、参数和平台详情。"
+            )
+            .into(),
+            ui_text!(
+                "Token cost unknown. Review the plan before any work starts.",
+                "Token 成本未知。开始工作前请先审阅计划。"
+            )
+            .into(),
+            ui_text!(
+                "Use /run for a script-only experiment.",
+                "只运行脚本实验请用 /run。"
+            )
+            .into(),
+        ];
+        if agents.iter().any(|agent| agent.contains('@')) {
+            details.push(ui_text!("Remote planning needs its own grant. Share only one mission's program choices and output names. No raw files.", "远程规划需要单独授权。只分享一个项目的程序选项和输出文件名，不发送原始文件。").into());
+        } else {
+            details.push(
+                ui_text!(
+                    "Only existing grants can be used. For a new script, choose /design.",
+                    "仅使用现有授权。需要新脚本时请选择 /design。"
+                )
+                .into(),
+            );
+        }
+        self.sheet = Some(Sheet::Confirm(
+            ui_text!("Ask Pilot for a plan?", "请求 Pilot 生成计划吗？").into(),
+            details,
+            Work::Goal(input, agents),
+        ));
     }
 
     fn decide_pairing(&mut self, peer: String, accept: bool) -> Result<()> {
@@ -1664,11 +1774,13 @@ impl Live {
                     }
                 }
                 (Sheet::Agents, Up | Down) => {
-                    self.selected =
-                        (self.selected + if k.code == Up { 2 } else { 1 }) % AGENTS.len();
+                    self.selected = (self.selected
+                        + if k.code == Up { AGENTS.len() - 1 } else { 1 })
+                        % AGENTS.len();
                     self.sheet = Some(sheet);
                 }
-                (Sheet::Agents, Enter) => self.select_agent(self.selected)?,
+                (Sheet::Agents, Right) if self.selected > 0 => self.model_picker(self.selected)?,
+                (Sheet::Agents, Enter) if pressed => self.select_agent(self.selected)?,
                 (Sheet::Invitation(pair), Char('v' | 'V')) if pressed && !pair.expired() => {
                     let Sheet::Invitation(mut pair) = sheet else {
                         unreachable!()
@@ -1682,6 +1794,17 @@ impl Live {
                 {
                     self.dispatch(Work::CopyInvitation(pair.text.clone()))?;
                     self.sheet = Some(sheet);
+                }
+                (
+                    Sheet::Confirm(_, _, Work::Chat(conversation::Action::Ask(_))),
+                    Char('a' | 'A'),
+                ) if pressed && reviewed => {
+                    let Sheet::Confirm(_, _, Work::Chat(conversation::Action::Ask(ask))) = sheet
+                    else {
+                        unreachable!()
+                    };
+                    self.consent = Some(ask.consent());
+                    self.dispatch(Work::Chat(conversation::Action::Ask(ask)))?;
                 }
                 (Sheet::Plan(..) | Sheet::Confirm(..), Char('y' | 'Y')) if pressed && reviewed => {
                     let work = match sheet {
@@ -1751,17 +1874,14 @@ impl Live {
             self.sheet = Some(Sheet::Picker(picker::Picker::actions(self)));
             return Ok(false);
         }
-        if k.code == BackTab
-            && self.current.is_some()
-            && !self.editor.open()
-            && !self.editor.text.starts_with('/')
-        {
+        if k.code == BackTab && !self.editor.open() && !self.editor.text.starts_with('/') {
             self.compose = match self.compose {
-                Compose::Plan => Compose::Analyze,
+                Compose::Chat => Compose::Plan,
+                Compose::Plan if self.current.is_some() => Compose::Analyze,
                 Compose::Analyze if self.chat.as_ref().is_some_and(|c| c.has_reply) => {
                     Compose::FollowUp
                 }
-                _ => Compose::Plan,
+                _ => Compose::Chat,
             };
             self.expanded = false;
             return Ok(false);
@@ -1783,6 +1903,10 @@ impl Live {
         }
         match self.editor.key(k) {
             Edit::Submit(line) => return self.submit(line),
+            Edit::Models(name) => {
+                let choices = crate::models::choices(self.dev.home(), &name)?;
+                self.editor.open_models(&name, choices);
+            }
             Edit::Toggle => self.toggle_panel(),
             Edit::None => {}
         }

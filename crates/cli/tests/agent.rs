@@ -21,7 +21,8 @@ fn fake(root: &Path, name: &str, fixture: &str) -> PathBuf {
         format!(
             r#"#!/bin/sh
 [ -z "$OPENAI_API_KEY$CODEX_API_KEY$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN" ] || exit 17
-printf '%s\n' "$*" >> "$0.calls"
+# One record per launch. A system prompt can contain newlines.
+printf '%s\000' "$*" >> "$0.calls"
 cat > "$0.prompt"
 cat "{fixtures}/{fixture}.jsonl"
 "#
@@ -259,7 +260,7 @@ fn codex_on_mac_hands_off_to_claude_on_arch_with_one_call_and_no_raw_files() {
     refused(&mac.home, &read, "DENIED");
     for file in ["codex.calls", "claude.calls"] {
         let calls = fs::read_to_string(root.join(file)).unwrap();
-        assert_eq!(calls.lines().count(), 1);
+        assert_eq!(calls.split_terminator('\0').count(), 1);
         if file == "claude.calls" {
             assert!(
                 calls.contains("--tools ")
@@ -401,7 +402,7 @@ fn replay_conflict_and_recovery_do_not_spend_a_second_turn() {
     assert_eq!(
         fs::read_to_string(root.join("claude.calls"))
             .unwrap()
-            .lines()
+            .split_terminator('\0')
             .count(),
         1
     );

@@ -2,14 +2,17 @@
 mod i18n;
 mod agents;
 mod chat;
+mod containers;
 mod controller;
 mod fleet;
 mod integration;
 mod jobs;
 mod live;
 mod mcp;
+mod models;
 mod net;
 mod node;
+mod output;
 mod pipeline;
 mod reviews;
 mod tasks;
@@ -414,7 +417,17 @@ fn run(demo: bool) -> io::Result<()> {
     }
     Ok(())
 }
-fn main() -> anyhow::Result<()> {
+fn main() -> std::process::ExitCode {
+    match entry() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            output::diagnostic("Error:", &format!("{error:?}"), output::ERROR);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn entry() -> anyhow::Result<()> {
     let cli = jobs::Cli::parse();
     if let Some(action) = cli.command {
         return jobs::execute(action);

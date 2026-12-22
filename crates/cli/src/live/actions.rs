@@ -87,7 +87,7 @@ async fn catalogue(
     Ok((list, skipped))
 }
 
-async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
+async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) -> Result<Answer> {
     let words =
         shlex::split(line).context(ui_text!("unclosed quote in /run", "/run 中的引号未闭合"))?;
     let input =
@@ -97,7 +97,7 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
     let mut selected = Vec::new();
     for item in &input.values {
         if item.starts_with('@') {
-            selected.push(fleet.resolve(item)?);
+            selected.push(item.as_str());
         } else if let Some(n) = item.strip_prefix('x').filter(|n| !n.contains('=')) {
             ensure!(
                 repeats.is_none(),
@@ -111,12 +111,13 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
             params.push(net::parse_param(item).map_err(anyhow::Error::msg)?);
         }
     }
+    let selected = fleet.select(&selected)?;
     let id = input.id.unwrap_or_else(identifier);
     let mut config = settings(dev, &id);
     config.per_device = Some(input.per_device);
     config.offline = input.offline;
     if let Some(dir) = input.into {
-        config.into = std::path::absolute(dir)?;
+        config.into = root.join(dir);
     }
     let name = input.name.trim_start_matches('@');
     let mut warnings = Vec::new();
@@ -147,6 +148,15 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
         warnings.extend(skipped);
         if let Some(grant) = input.grant {
             options.retain(|c| c.program.grant == grant);
+            ensure!(
+                selected
+                    .iter()
+                    .all(|id| options.iter().any(|c| &c.device == id)),
+                ui_text!(
+                    "The selected grant is missing on a requested device.",
+                    "所选授权在部分指定设备上不可用。"
+                )
+            );
         }
         ensure!(
             !options.is_empty(),
@@ -209,10 +219,10 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str) -> Result<Answer> {
 }
 
 fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
-    let interpreter = if draft.path.extension().is_some_and(|ext| ext == "sh") {
-        "/bin/sh"
-    } else {
-        "/path/to/python3"
+    let interpreter = match sundancer_runtime::review::Script::from_path(&draft.path) {
+        Some(s) if s.executable.starts_with('/') => s.executable.to_owned(),
+        Some(s) => format!("/path/to/{}", s.executable),
+        None => "/absolute/path/to/interpreter".to_owned(),
     };
     let mut lines = vec![
         ui_text!(
@@ -247,15 +257,23 @@ fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
     )
 }
 
-pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<Answer> {
+pub(super) async fn perform(
+    dev: &Device,
+    fleet: &Fleet,
+    work: Work,
+    root: &std::path::Path,
+    execution: Option<sundancer_runtime::execution::Target>,
+) -> Result<Answer> {
     match work {
+        Work::Microvm(input) => super::containers::microvm(root, &input),
+        Work::Docker(input) => super::containers::perform(&input, execution),
         Work::File(action) => action.perform(dev).await,
         Work::Device(id, mission) => super::device::check(dev, id, mission).await,
-        Work::Chat(action) => action.perform(dev, fleet).await,
+        Work::Chat(action) => action.perform(dev, fleet, execution).await,
         Work::Pipeline(action) => action.perform(dev, fleet).await,
         Work::Direct(req) => req.perform(dev, fleet).await,
-        Work::Share(action) => super::share::perform(dev, fleet, action).await,
-        Work::Run(line) => run(dev, fleet, &line).await,
+        Work::Share(action) => super::share::perform(dev, fleet, action, root, execution).await,
+        Work::Run(line) => run(dev, fleet, &line, root).await,
         Work::Start(plan) => {
             let result = controller::start(
                 dev,
@@ -430,9 +448,10 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 ),
             ))
         }
-        Work::PreviewGrant(args) => Ok(Answer::Grant(Box::new(super::grants::preview(
-            dev, fleet, &args,
+        Work::PreviewGrant(args) => Ok(Answer::Grant(Box::new(super::grants::preview_in(
+            dev, fleet, &args, root, execution,
         )?))),
+        Work::Analyst(action) => action.perform(dev),
         Work::ApproveGrant(preview) => {
             let g = sundancer_runtime::Ledger::open(dev.home())?.approve_grant(dev, *preview)?;
             Ok(Answer::Message(ui_format!(
@@ -614,11 +633,11 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 .split_whitespace()
                 .filter(|s| {
                     s.starts_with('@')
-                        && !matches!(*s, "@claude" | "@codex")
+                        && !matches!(*s, "@claude" | "@codex" | "@gemini" | "@opencode")
                         && !s.starts_with("@mission-")
                 })
-                .map(|name| fleet.resolve(name))
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Vec<_>>();
+            let selected = fleet.select(&selected)?;
             let mut missions = goal
                 .split_whitespace()
                 .filter_map(|s| s.strip_prefix("@mission-"));
@@ -628,9 +647,6 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, work: Work) -> Result<A
                 ui_text!("select one mission per plan", "每个计划请选择一个项目")
             );
             let (grants, mut notes) = catalogue(dev, fleet, &selected, mission).await?;
-            if grants.is_empty() && agents.iter().all(|a| !a.contains('@')) {
-                return super::share::design_goal(dev, fleet, goal, agents).await;
-            }
             ensure!(
                 selected.is_empty() || notes.is_empty(),
                 ui_format!(

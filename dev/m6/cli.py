@@ -177,43 +177,44 @@ def design(server, root):
     """Exercise installed CLIs with the v1 script-and-matrix schema."""
     env = environment(root / "design", server.server_port)
     server.calls, server.saw_raw = [], []
-    server.answer = dict(language="sh", summary=ANSWER["summary"], source=ANSWER["source"],
-                         params=PLAN["params"], repeats=1, outputs=ANSWER["outputs"])
+    script = dict(language="sh", summary=ANSWER["summary"], source=ANSWER["source"],
+                  params=PLAN["params"], repeats=1, outputs=ANSWER["outputs"])
+    server.refuse = False
+    server.answer = dict(answer="I prepared a draft.", experiment=dict(
+        devices=["local"], requested_count=1, distribution="each", script=script))
     with node(env), Terminal(env) as ui:
-        for candidates, result in (("@codex", "codex"), ("@claude", "claude"), ("@codex @claude", "claude")):
-            server.refuse = " " in candidates
-            prompt = f"{candidates} @local @mission-fixture Write n to value.txt for inputs 1 and 2"
-            if server.refuse:
-                ui.send("/design " + prompt + "\r")
-                ui.expect("Design an experiment?")
-            else:
-                # An ordinary goal with no existing grants can propose a new script.
-                ui.send(prompt + "\r")
-                ui.expect("Ask Pilot for a plan?")
+        for selected in ("codex", "claude"):
+            prompt = f"@{selected} @local @mission-fixture Write n to value.txt for inputs 1 and 2"
+            ui.send("/design " + prompt + "\r")
+            ui.expect("Ask the master agent?")
             ui.send("y")
+            ui.expect("Draft ready", 35)
+            ui.send("/plan\r")
             ui.expect("Review experiment", 35)
-            ui.expect("Drafted by " + result)
+            ui.expect("Drafted by " + selected)
             ui.expect("2 samples per device")
             ui.expect("Shell fixture")
             assert not json.loads(checked(env, "grant", "list"))
-            if not server.refuse:
+            if selected == "codex":
                 ui.close_sheet()
-        assert server.calls == ["codex", "claude", "codex", "claude"], server.calls
+        assert server.calls == ["codex", "claude"], server.calls
         ui.send("\x1b[F")
         ui.expect("End of source")
         ui.send("y")
         ui.expect("Review plan")
         assert len(json.loads(checked(env, "grant", "list"))) == 1
         assert not json.loads(checked(env, "job", "list", "--json"))
+        ui.send("\x1b[F")
+        ui.expect("Y Start")
         ui.send("y")
         ui.expect("Complete", 25)
         ui.send("/report\r")
         ui.expect("2 / 2 verified")
         ui.exit_twice()
     usage = json.loads(checked(env, "quota", "show"))
-    assert usage["requests"] == dict(attempts=4, reported=3, unreported=1, unresolved=0)
-    assert len(server.calls) == 4 and not any(server.saw_raw)
-    print("PASS  Installed CLIs designed a v1 grid, handed off once, then ran two verified jobs.")
+    assert usage["requests"] == dict(attempts=2, reported=2, unreported=0, unresolved=0)
+    assert len(server.calls) == 2 and not any(server.saw_raw)
+    print("PASS  Installed CLIs drafted two reviewed scripts, then ran two verified jobs.")
 
 
 def pair(server, root):
@@ -236,7 +237,7 @@ def pair(server, root):
         checked(arch, "agent", "allow", "--agent", "claude", "--peer", m,
                 "--mission", "compare", "--calls", "2")
         with Terminal(mac) as ui:
-            ui.send("@cod\tCompare both workers at n=1,2 and collect value.txt\r")
+            ui.send("/matrix @codex Compare both workers at n=1,2 and collect value.txt\r")
             ui.expect("Ask Pilot")
             assert not server.calls
             ui.send("y")
@@ -245,6 +246,8 @@ def pair(server, root):
             assert server.calls == ["codex"]
             for worker in (mac, arch):
                 assert json.loads(checked(worker, "job", "list", "--json")) == []
+            ui.send("\x1b[F")
+            ui.expect("Y Start")
             ui.send("y")
             ui.expect("Complete", 25)
             ui.send("/report\r")
@@ -300,7 +303,7 @@ def mission_chat(server, root):
         steps = [dict(needs=[], choices=[i], args=["1"], expect=["benchmark.json"],
                       question="") for i in scripts]
         steps.append(dict(needs=[0, 1], choices=[analyst], args=[], expect=[], question="Compare."))
-        server.answer = dict(answer="Review two tasks and one delegate.", stages=steps)
+        server.answer = dict(answer="Review two tasks and one delegate.", stages=steps, request_device="", experiment=None)
         request = ["chat", "ask", "compare", "private-result-marker compare both workers",
                    "--request", "first", "--agent", "codex", "--allow-agents"]
         turn = run(*request)
@@ -333,14 +336,14 @@ def preview(server, root):
         other = "claude" if agent == "codex" else "codex"
         env[f"SUNDANCER_{other.upper()}_BIN"] = str(root / "missing")
         server.calls, server.saw_raw, server.refuse = [], [], False
-        server.answer = dict(answer="Preview from the installed CLI.", stages=[], request_device="")
+        server.answer = dict(answer="Preview from the installed CLI.")
         arrived, finish = Event(), Event()
         with node(env), Terminal(env) as ui:
             ui.send("/chat preview\r")
             ui.expect("Ask your master agent")
             ui.send("What is running?\r")
             ui.expect("Ask the master agent?")
-            ui.expect(f"one local {agent} call")
+            ui.expect(f"{agent} / CLI default")
             server.preview_gate = (stop, arrived, finish)
             try:
                 ui.send("y")

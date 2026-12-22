@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{fs::File, io::Read, path::PathBuf};
 use sundancer_beacon::Device;
 use sundancer_runtime::{
-    design, draft,
+    draft,
     matrix::Runs,
     review::{self, Delivery, Dispatch, Recipe, Review},
 };
@@ -17,7 +17,6 @@ pub(super) enum Action {
     Request(Box<Dispatch>),
     Example(String),
     File(String),
-    Design(String, Vec<String>),
     Deliver(Box<Dispatch>),
     Check(String, bool),
     Approve(Box<Review>),
@@ -32,10 +31,6 @@ impl Action {
             Self::Example(_) | Self::File(_) => ui_text!(
                 "Checking the script and selected workers…",
                 "正在检查脚本和所选工作节点…"
-            ),
-            Self::Design(..) => ui_text!(
-                "Checking devices and designing the experiment…",
-                "正在检查设备并设计实验…"
             ),
             Self::Deliver(_) => ui_text!("Sharing the reviewed source…", "正在分享已审阅的源码…"),
             Self::Check(..) => ui_text!("Checking approvals…", "正在检查批准状态…"),
@@ -58,7 +53,7 @@ struct SendArgs {
     draft: Option<String>,
     #[arg(long)]
     script: Option<PathBuf>,
-    #[arg(long,value_parser=["sh","python"],requires="script")]
+    #[arg(long,value_parser=review::SCRIPTS.map(|s| s.name),requires="script")]
     language: Option<String>,
     #[arg(long = "output", requires = "script")]
     outputs: Vec<String>,
@@ -85,37 +80,7 @@ struct ReviewArgs {
 }
 
 fn names(fleet: &Fleet, tokens: &str) -> Result<Vec<String>> {
-    let mut devices = Vec::new();
-    for name in tokens.split_whitespace() {
-        ensure!(
-            name.starts_with('@'),
-            ui_text!("choose devices with @name", "用 @name 选择设备")
-        );
-        let id = fleet.resolve(name)?;
-        ensure!(
-            !devices.contains(&id),
-            ui_text!("duplicate device", "设备重复")
-        );
-        devices.push(id);
-    }
-    Ok(devices)
-}
-
-fn selected(fleet: &Fleet, goal: &str) -> Result<Vec<String>> {
-    let mut devices = Vec::new();
-    for name in goal
-        .split_whitespace()
-        .filter(|s| s.starts_with('@') && !s.starts_with("@mission-"))
-    {
-        let device = fleet.resolve(name)?;
-        if !devices.contains(&device) {
-            devices.push(device);
-        }
-    }
-    if devices.is_empty() {
-        devices.push(fleet.local.clone());
-    }
-    Ok(devices)
+    fleet.select(&tokens.split_whitespace().collect::<Vec<_>>())
 }
 
 fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
@@ -124,11 +89,11 @@ fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
     let mut args =
         SendArgs::try_parse_from(std::iter::once("/send").chain(words.iter().map(String::as_str)))?;
     let mut params = Vec::new();
-    let mut devices = Vec::new();
+    let mut selectors = Vec::new();
     let mut repeats = None;
     for word in std::mem::take(&mut args.values) {
         if word.starts_with('@') {
-            devices.push(fleet.resolve(&word)?);
+            selectors.push(word);
         } else if let Some(n) = word.strip_prefix('x').filter(|s| !s.contains('=')) {
             ensure!(
                 repeats.is_none(),
@@ -142,6 +107,7 @@ fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
             params.push(crate::net::parse_param(&word).map_err(anyhow::Error::msg)?);
         }
     }
+    let devices = fleet.select(&selectors.iter().map(String::as_str).collect::<Vec<_>>())?;
     ensure!(
         !devices.is_empty(),
         ui_text!(
@@ -165,7 +131,11 @@ struct DispatchInput {
 }
 
 impl DispatchInput {
-    fn prepare(self, dev: &Device) -> Result<Dispatch> {
+    fn prepare(
+        self,
+        dev: &Device,
+        execution: Option<sundancer_runtime::execution::Target>,
+    ) -> Result<Dispatch> {
         let args = self.args;
         let (path, source, outputs) = if let Some(id) = args.draft {
             let d = draft::review(dev.home(), &id)?;
@@ -190,14 +160,13 @@ impl DispatchInput {
         };
         let language = match args.language {
             Some(s) => s,
-            None => match path.extension().and_then(|s| s.to_str()) {
-                Some("py") => "python".into(),
-                Some("sh") => "sh".into(),
-                _ => bail!(ui_text!(
-                    "set --language sh or --language python",
-                    "请设置 --language sh 或 --language python"
-                )),
-            },
+            None => review::Script::from_path(&path)
+                .context(ui_text!(
+                    "set --language sh, python, bash, javascript or ruby",
+                    "请设置 --language sh、python、bash、javascript 或 ruby"
+                ))?
+                .name
+                .into(),
         };
         let recipe = Recipe {
             retest: args.rule.rule(),
@@ -215,6 +184,7 @@ impl DispatchInput {
             review::Limits {
                 local_path: args.interpreter,
                 local_pool: args.pool,
+                local_execution: execution,
                 ..review::Limits::new(args.timeout, args.copies)
             },
         )
@@ -254,7 +224,14 @@ pub(super) fn dispatch_page(
     let o = &d.offer;
     let recipe = &o.recipe;
     let samples = recipe.samples()?;
-    let summary = if d.mission_chat {
+    let summary = if !d.partitions.is_empty() {
+        ui_format!(
+            "{}   ·   Split across {} devices   ·   1 partition each",
+            "{}   ·   分配给 {} 台设备   ·   每台运行 1 个分片",
+            o.mission,
+            d.targets.len()
+        )
+    } else if d.mission_chat {
         ui_format!(
             "{}   ·   Single script run",
             "{}   ·   单次脚本运行",
@@ -295,14 +272,25 @@ pub(super) fn dispatch_page(
             o.timeout_secs
         ),
         ui_format!("Return only   {}", "仅返回   {}", recipe.outputs.join(", ")),
-        ui_text!(
-            "Native code runs with the worker's permissions. No OS sandbox.",
-            "原生代码将使用工作节点的权限运行。无操作系统沙箱。"
-        )
+        match dispatch.local.as_ref() {
+            Some(grant) => crate::containers::warning(grant.details().execution.as_ref()),
+            None => ui_text!(
+                "Each worker chooses the runtime. Native scripts run without a sandbox.",
+                "由各工作节点选择运行环境。原生脚本无沙箱。"
+            ),
+        }
         .into(),
         approval.into(),
     ];
     if let Some(local) = &dispatch.local {
+        if let Some(target) = &local.details().execution {
+            lines.push(format!(
+                "{}   {}   {}",
+                target.label(),
+                target.name(),
+                target.id()
+            ));
+        }
         lines.push(ui_format!(
             "Local approval   {}   ·   pool {}",
             "本机批准   {}   ·   资源池 {}",
@@ -311,11 +299,21 @@ pub(super) fn dispatch_page(
         ));
     }
     lines.append(&mut notes);
-    for (id, _) in &d.targets {
-        lines.push(format!("@{}   {}", fleet.label(id), id));
+    for (index, (id, _)) in d.targets.iter().enumerate() {
+        let label = fleet.label(id);
+        if let Some(part) = d.partitions.get(index) {
+            lines.push(format!(
+                "@{label}   {} = {:?}   ·   {id}",
+                recipe.params[0].0, part
+            ));
+        } else {
+            lines.push(format!("@{label}   {id}"));
+        }
     }
-    for (name, values) in &recipe.params {
-        lines.push(format!("{name}   {}", serde_json::to_string(values)?));
+    if d.partitions.is_empty() {
+        for (name, values) in &recipe.params {
+            lines.push(format!("{name}   {}", serde_json::to_string(values)?));
+        }
     }
     lines.extend([
         ui_format!("Request   {}", "申请   {}", o.id),
@@ -323,7 +321,7 @@ pub(super) fn dispatch_page(
     ]);
     lines.extend(source_lines(recipe));
     Ok(Answer::Confirm(
-        if d.mission_chat {
+        if d.mission_chat && d.partitions.is_empty() {
             ui_text!("Review access request", "审阅授权申请").into()
         } else {
             ui_text!("Review experiment", "审阅实验").into()
@@ -405,18 +403,26 @@ pub(super) fn hardware(info: &Value) -> Option<String> {
 fn capabilities(info: &Value) -> String {
     let found = |key: &str| {
         if info[key] == true {
-            "found"
+            ui_text!("found", "已找到")
         } else {
             ui_text!("not found", "未找到")
         }
     };
-    ui_format!(
+    let mut summary = ui_format!(
         "{} CPUs   ·   sh {}   ·   python3 {}",
         "{} 个逻辑核心   ·   sh {}   ·   python3 {}",
         info["parallelism"].as_u64().unwrap_or_default(),
         found("sh"),
         found("python")
-    )
+    );
+    if let Some(runtimes) = info["resources"]["runtimes"].as_array() {
+        for name in ["node", "bash", "ruby"] {
+            if runtimes.iter().any(|r| r == name) {
+                summary.push_str(&format!("   ·   {name}"));
+            }
+        }
+    }
+    summary
 }
 
 async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Answer> {
@@ -492,38 +498,6 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
     ))
 }
 
-pub(super) async fn design_goal(
-    dev: &Device,
-    fleet: &Fleet,
-    goal: String,
-    agents: Vec<String>,
-) -> Result<Answer> {
-    let targets = selected(fleet, &goal)?;
-    let mut missions = goal
-        .split_whitespace()
-        .filter_map(|s| s.strip_prefix("@mission-"));
-    let mission = missions.next().unwrap_or("experiment").to_owned();
-    ensure!(
-        missions.next().is_none() && sundancer_runtime::valid_id(&mission),
-        ui_text!("select one valid mission", "请选择一个有效项目")
-    );
-    let info = observe(dev, fleet, &targets).await?;
-    let limits = review::Limits::new(86400, 1);
-    let design = design::propose(dev, &limits.id, goal, agents, &info).await?;
-    let dispatch = Dispatch::prepare(dev, design.recipe, mission, targets, limits)?;
-    let mut notes = vec![
-        ui_format!(
-            "Drafted by {}   ·   {} handoffs",
-            "由 {} 起草   ·   切换 {} 次",
-            design.agent,
-            design.handoffs
-        ),
-        ui_format!("Agent description   {}", "Agent 说明   {}", design.summary),
-    ];
-    notes.extend(info.iter().map(device_line));
-    dispatch_page(fleet, dispatch, notes)
-}
-
 async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> Result<Answer> {
     let id = &delivery.offer.id;
     let runs = Runs::open(dev.home())?;
@@ -554,7 +528,14 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
         let turn =
             sundancer_runtime::conversation::Conversation::reviewed_script(dev, &delivery).await?;
         return match turn.state.as_str() {
-            "review" => super::conversation::review(dev, fleet, turn).await,
+            "review" if delivery.origin.is_some() => Ok(Answer::Message(
+                ui_text!(
+                    "All partitions approved   ·   /plan to review startup",
+                    "全部分片已授权   ·   用 /plan 审阅启动计划"
+                )
+                .into(),
+            )),
+            "review" => super::conversation::review(dev, fleet, turn, None).await,
             "accepted" => Ok(Answer::Message(ui_format!(
                 "Already accepted. Check /pipeline {id}.",
                 "已接受。请查看 /pipeline {id}。"
@@ -581,7 +562,13 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
     ))
 }
 
-pub(super) async fn perform(dev: &Device, fleet: &Fleet, action: Action) -> Result<Answer> {
+pub(super) async fn perform(
+    dev: &Device,
+    fleet: &Fleet,
+    action: Action,
+    root: &std::path::Path,
+    execution: Option<sundancer_runtime::execution::Target>,
+) -> Result<Answer> {
     match action {
         Action::Request(request) => super::request::preview(dev, fleet, *request).await,
         Action::Doctor(devices) => doctor(dev, fleet, devices).await,
@@ -618,12 +605,19 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, action: Action) -> Resu
                 recipe,
                 "compare".into(),
                 targets,
-                review::Limits::new(30, 2),
+                review::Limits {
+                    local_execution: execution,
+                    ..review::Limits::new(30, 2)
+                },
             )?;
             dispatch_page(fleet, dispatch, info.iter().map(device_line).collect())
         }
         Action::File(line) => {
-            let dispatch = read_file(fleet, &line)?.prepare(dev)?;
+            let mut input = read_file(fleet, &line)?;
+            if let Some(script) = &mut input.args.script {
+                *script = root.join(&*script);
+            }
+            let dispatch = input.prepare(dev, execution)?;
             let devices = dispatch
                 .delivery
                 .targets
@@ -633,8 +627,15 @@ pub(super) async fn perform(dev: &Device, fleet: &Fleet, action: Action) -> Resu
             let info = observe(dev, fleet, &devices).await?;
             dispatch_page(fleet, dispatch, info.iter().map(device_line).collect())
         }
-        Action::Design(goal, agents) => design_goal(dev, fleet, goal, agents).await,
-        Action::Deliver(dispatch) => check(dev, fleet, dispatch.confirm(dev)?, true).await,
+        Action::Deliver(dispatch) => {
+            check(
+                dev,
+                fleet,
+                sundancer_runtime::conversation::Conversation::share_draft(dev, *dispatch)?,
+                true,
+            )
+            .await
+        }
         Action::Check(id, send) => check(dev, fleet, Delivery::load(dev, &id)?, send).await,
         Action::Approve(request) => {
             let grant = review::approve(dev, *request)?;
@@ -682,33 +683,10 @@ impl Live {
             }
             "/start" => self.dispatch(Work::Share(Action::Example(args.to_owned())))?,
             "/send" => self.dispatch(Work::Share(Action::File(args.to_owned())))?,
-            "/design" => {
-                let (agents, goal) = self.agents(args)?;
-                ensure!(
-                    !agents.iter().any(|n| n.contains('@')),
-                    ui_text!("design uses local CLIs only", "实验设计仅使用本机 CLI")
-                );
-                let devices = selected(&self.fleet, &goal)?;
-                let targets = devices
-                    .iter()
-                    .map(|id| format!("@{}", self.fleet.label(id)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Design an experiment?", "要设计实验吗？").into(),
-                    vec![
-                        goal.clone(),
-                        ui_format!("Targets   {targets}", "目标   {targets}"),
-                        ui_format!("Local CLIs   {}   ·   at most one call each", "本机 CLI   {}   ·   每个最多调用一次",
-                            self.agent_labels(&agents)
-                        ),
-                        ui_text!("Send the goal and device capabilities. Token cost unknown.", "发送目标和设备能力。Token 成本未知。").into(),
-                        ui_text!("Review the source, targets and budget before sharing or running anything.", "请在分享和执行前审阅源码、目标和预算。")
-                            .into(),
-                    ],
-                    Work::Share(Action::Design(goal, agents)),
-                ));
-            }
+            "/design" => self.submit_chat(
+                args.to_owned(),
+                sundancer_runtime::conversation::Mode::Design,
+            )?,
             "/inbox" => {
                 let mut lines = vec![
                     ui_text!(
@@ -739,9 +717,15 @@ impl Live {
                     std::iter::once("/review").chain(words.iter().map(String::as_str)),
                 )?;
                 let id = self.review_id(input.id)?;
-                let review = review::review(&self.dev, &id, input.interpreter, input.pool)?;
+                let review = review::review_in(
+                    &self.dev,
+                    &id,
+                    input.interpreter,
+                    input.pool,
+                    self.execution.clone(),
+                )?;
                 let mut lines = vec![
-                    ui_text!("Native program with your file and network permissions. No OS sandbox.", "原生程序将使用你的文件和网络权限。无操作系统沙箱。").into(),
+                    crate::containers::warning(review.grant.details().execution.as_ref()).into(),
                     ui_text!("Approve only after reading all the source. No model or job will start now.", "请阅读全部源码后再批准。此操作不会调用模型或启动作业。")
                         .into(),
                 ];

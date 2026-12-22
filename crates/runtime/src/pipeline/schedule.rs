@@ -19,6 +19,8 @@ pub struct Candidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program_digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<f64>,
@@ -39,6 +41,7 @@ impl Candidate {
             reason: reason.into(),
             eligible: false,
             program_digest: None,
+            backend: None,
             quota: None,
             pressure: None,
             retryable,
@@ -296,6 +299,7 @@ fn assess(
             return Ok(Candidate::blocked(t, "script digest mismatch", false));
         }
         c.program_digest = Some(g.digest.clone());
+        c.backend = Some(g.backend.clone());
         c.remaining = g.remaining_runs;
         (0, 0)
     } else {

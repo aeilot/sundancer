@@ -16,7 +16,10 @@ use unicode_width::UnicodeWidthStr;
 
 pub(super) enum Action {
     Command(&'static str),
+    Model(&'static str, Option<String>),
     Language(super::language::Language),
+    Docker(String),
+    Trust(sundancer_runtime::conversation::Trust),
     Devices,
     Device(String),
     File(Box<super::files::Entry>),
@@ -427,7 +430,14 @@ impl Picker {
                 f.buffer_mut()
                     .set_style(Rect::new(x, y, width, step), Style::new().bg(SELECTED));
             }
-            let label_width = if short { width.saturating_sub(21) } else { 25 };
+            let model = matches!(item.action, Action::Model(..));
+            let label_width = if short {
+                width.saturating_sub(21)
+            } else if model {
+                width.saturating_sub(26)
+            } else {
+                25
+            };
             let marker = if selected {
                 "› ".fg(SUN).bold()
             } else {
@@ -468,6 +478,9 @@ impl Picker {
                 BLUE
             };
             f.render_widget(Line::from(tag.fg(color)).right_aligned(), r);
+            if model && !short {
+                continue;
+            }
             let d = if short {
                 Rect::new(x + 2, y + 1, width - 2, 1)
             } else {
@@ -479,6 +492,11 @@ impl Picker {
         let current = &self.items[self.selected];
         let hint = if exiting {
             ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
+        } else if matches!(current.action, Action::Model(..)) {
+            ui_text!(
+                "↑↓ Pick   Enter Save   ← Back",
+                "↑↓ 选择   Enter 保存   ← 返回"
+            )
         } else if matches!(current.action, Action::Run(_)) {
             ui_text!(
                 "↑↓ Pick   Enter Open   H History   Esc Back",
@@ -519,6 +537,10 @@ impl Picker {
     pub(super) fn key(mut self, app: &mut Live, key: KeyCode, pressed: bool) -> Result<()> {
         let count = self.items.len();
         match key {
+            Esc | Left if matches!(self.items[self.selected].action, Action::Model(..)) => {
+                app.sheet = Some(Sheet::Agents);
+                return Ok(());
+            }
             Esc => return Ok(()),
             Up => self.selected = (self.selected + count - 1) % count,
             Down => self.selected = (self.selected + 1) % count,
@@ -562,6 +584,10 @@ impl Picker {
                     Action::MoreFiles(run, offset) => app.sample_files(&run, offset)?,
                     Action::Device(id) => app.open_device(id)?,
                     Action::Language(value) => app.set_language(value)?,
+                    Action::Model(name, Some(id)) => app.model(&format!("{name} {id}"))?,
+                    Action::Model(name, None) => app.editor.paste(&format!("/model {name} "))?,
+                    Action::Docker(input) => app.dispatch(Work::Docker(input))?,
+                    Action::Trust(trust) => app.trust_workspace(trust)?,
                     Action::Devices => {
                         let mut devices = Self::new(ui_text!("Direct tasks", "单个任务"));
                         for (id, alias) in &app.fleet.members {

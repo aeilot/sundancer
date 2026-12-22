@@ -86,14 +86,6 @@ pub(crate) fn valid(value: &Value) -> bool {
         })
 }
 
-fn extension(language: &str) -> Result<&'static str> {
-    match language {
-        "python" => Ok("py"),
-        "sh" => Ok("sh"),
-        _ => anyhow::bail!("use python or sh"),
-    }
-}
-
 /// Only resolve local draft IDs. Raw model output never supplies path names.
 pub fn resolve(home: &Path, id: &str) -> Result<PathBuf> {
     ensure!(
@@ -107,9 +99,9 @@ pub fn resolve(home: &Path, id: &str) -> Result<PathBuf> {
     for d in [&base, &dir] {
         ensure!(fs::symlink_metadata(d)?.is_dir(), "invalid draft directory");
     }
-    let mut files = ["experiment.py", "experiment.sh"]
+    let mut files = crate::review::SCRIPTS
         .into_iter()
-        .map(|f| dir.join(f))
+        .map(|s| dir.join(format!("experiment.{}", s.suffix)))
         .filter(|p| fs::symlink_metadata(p).is_ok_and(|meta| meta.is_file()));
     let path = files.next().context("draft source missing")?;
     ensure!(files.next().is_none(), "ambiguous draft, specify --script");
@@ -184,11 +176,13 @@ pub async fn create(
     goal: String,
     agents: Vec<String>,
 ) -> Result<Draft> {
-    let suffix = extension(language)?;
+    let suffix = crate::review::Script::named(language)
+        .context("use sh, python, bash, javascript or ruby")?
+        .suffix;
     ensure!(
         agents
             .iter()
-            .all(|n| matches!(n.as_str(), "claude" | "codex")),
+            .all(|n| sundancer_pilot::LOCAL_AGENTS.contains(&sundancer_pilot::model::split(n).0)),
         "drafting uses local CLIs only"
     );
     let id = format!("d-{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);

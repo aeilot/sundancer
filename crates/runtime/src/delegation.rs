@@ -48,12 +48,61 @@ pub fn allow(
     calls: u32,
     ttl: u64,
 ) -> Result<Value> {
+    issue(
+        dev,
+        peer,
+        mission,
+        Adapter::configured(dev.home(), agent)?,
+        scope,
+        calls,
+        ttl,
+    )
+}
+
+pub fn allow_local(
+    dev: &Device,
+    mission: &str,
+    agent: &str,
+    model: Option<String>,
+    calls: u32,
+) -> Result<Value> {
+    let mut selected = Adapter::named(agent)?;
+    if let Some(id) = &model {
+        sundancer_pilot::model::validate(agent, id)?;
+    }
+    selected.model = model;
+    issue(
+        dev,
+        &dev.id().to_string(),
+        mission,
+        selected,
+        "analysis",
+        calls,
+        3600,
+    )
+}
+
+fn issue(
+    dev: &Device,
+    peer: &str,
+    mission: &str,
+    adapter: Adapter,
+    scope: &str,
+    calls: u32,
+    ttl: u64,
+) -> Result<Value> {
+    let agent = adapter.name.as_str();
     let rev = dev.member(peer)?;
     ensure!(
         peer != dev.id().to_string() || scope == "analysis",
         "self grants are only used for pipeline analysis"
     );
-    Adapter::named(agent)?;
+    ensure!(
+        sundancer_pilot::DELEGATES.contains(&agent)
+            || (peer == dev.id().to_string() && sundancer_pilot::LOCAL_AGENTS.contains(&agent)),
+        "Gemini and OpenCode can only analyze on this device"
+    );
+    let model = adapter.model;
     ensure!(
         matches!(scope, "analysis" | "plan"),
         "choose analysis or plan"
@@ -71,19 +120,19 @@ pub fn allow(
     tx.execute("UPDATE agent_grants SET revoked_ms=?1 WHERE peer=?2 AND mission=?3 AND agent=?4 AND scope=?5 AND revoked_ms IS NULL",
         params![now_ms(),peer,mission,agent,scope])?;
     tx.execute(
-        "INSERT INTO agent_grants(id,peer,member_rev,mission,agent,max_calls,expires_ms,scope) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![id, peer, rev, mission, agent, calls, expires,scope],
+        "INSERT INTO agent_grants(id,peer,member_rev,mission,agent,max_calls,expires_ms,scope,model) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![id, peer, rev, mission, agent, calls, expires,scope,model],
     )?;
     tx.commit()?;
     Ok(
-        json!({"id":id,"peer":peer,"mission":mission,"agent":agent,"scope":scope,"max_calls":calls,"expires_ms":expires}),
+        json!({"id":id,"peer":peer,"mission":mission,"agent":agent,"scope":scope,"model":model,"max_calls":calls,"expires_ms":expires}),
     )
 }
 
 pub fn list(dev: &Device) -> Result<Value> {
     let ledger = Ledger::open(dev.home())?;
     let mut q=ledger.db.prepare("SELECT g.id,g.peer,g.member_rev,g.mission,g.agent,g.max_calls,g.expires_ms,g.revoked_ms,
-        (SELECT count(*) FROM agent_calls WHERE grant_id=g.id),g.scope FROM agent_grants g ORDER BY rowid DESC")?;
+        (SELECT count(*) FROM agent_calls WHERE grant_id=g.id),g.scope,g.model FROM agent_grants g ORDER BY rowid DESC")?;
     let rows = q.query_map([], |r| {
         let peer: String = r.get(1)?;
         let rev: u64 = r.get(2)?;
@@ -94,7 +143,7 @@ pub fn list(dev: &Device) -> Result<Value> {
         let active = revoked.is_none() && expires > now_ms() && dev.member(&peer).ok() == Some(rev);
         Ok(
             json!({"id":r.get::<_,String>(0)?,"peer":peer,"mission":r.get::<_,String>(3)?,
-            "agent":r.get::<_,String>(4)?,"scope":r.get::<_,String>(9)?,"max_calls":limit,"calls":calls,
+            "agent":r.get::<_,String>(4)?,"scope":r.get::<_,String>(9)?,"model":r.get::<_,Option<String>>(10)?,"max_calls":limit,"calls":calls,
             "remaining":if active {limit.saturating_sub(calls)} else {0},
             "expires_ms":expires,"revoked_ms":revoked,"active":active}),
         )
@@ -229,6 +278,13 @@ fn authorized(
     scope: Scope,
 ) -> Result<(String, u32)> {
     ids(&[mission, agent])?;
+    ensure!(
+        sundancer_pilot::DELEGATES.contains(&agent)
+            || (peer == dev.id().to_string()
+                && scope.is_analysis()
+                && sundancer_pilot::LOCAL_AGENTS.contains(&agent)),
+        DENIED
+    );
     let rev = dev.member(peer).map_err(|_| DENIED)?;
     db.query_row(
         "SELECT id,max_calls-(SELECT count(*) FROM agent_calls WHERE grant_id=g.id)
@@ -331,7 +387,14 @@ pub(crate) fn handle(dev: &Device, peer: &str, method: &str, value: Value) -> Re
                 return lookup(&tx, dev, peer, &req.id);
             }
             ensure!(remaining > 0, Refusal("BUDGET_EXCEEDED"));
-            let adapter = Adapter::named(&req.agent)?;
+            let mut adapter = Adapter::named(&req.agent)?;
+            // Only the grant owner chooses a model. Preference changes
+            // cannot redirect an existing grant to a different model.
+            adapter.model = tx.query_row(
+                "SELECT model FROM agent_grants WHERE id=?1",
+                [&grant],
+                |r| r.get(0),
+            )?;
             ensure!(
                 Quota::open(dev.home())?.availability(&adapter.pool, now_ms())?
                     != Availability::Exhausted,

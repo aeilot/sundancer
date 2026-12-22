@@ -1,6 +1,6 @@
 //! Discover executables on startup without running them. Only an explicit
 //! /setup checks CLI status. Every change requires review and confirmation.
-use super::{Live, Runs, Sheet};
+use super::{Live, Sheet};
 use crate::{
     agents::{Agent, executable, find},
     integration::Plan,
@@ -511,7 +511,7 @@ impl Live {
                 "请先等待当前请求完成，再打开设置"
             )
         );
-        self.selected = self.agent.saturating_sub(1);
+        self.selected = self.agent.saturating_sub(1).min(1);
         self.rescan();
         Ok(())
     }
@@ -552,13 +552,6 @@ impl Live {
                 ))
             }
         }
-    }
-
-    pub(super) fn select_agent(&mut self, index: usize) -> Result<()> {
-        Runs::open(self.dev.home())?.select_agent(["auto", "codex", "claude"][index])?;
-        self.agent = index;
-        self.note(format!("Pilot   ·   {}", super::AGENTS[index]));
-        Ok(())
     }
 
     pub(super) fn finish_setup(&mut self, action: Action) {

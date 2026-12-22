@@ -208,6 +208,37 @@ const COMMANDS: &[(&str, &str, &str, bool)] = &[
         "针对已校验的结果提问",
         true,
     ),
+    (
+        "docker",
+        "Choose a local container or image",
+        "选择本机容器或镜像",
+        false,
+    ),
+    (
+        "microvm",
+        "Use a local OCI image in BoxLite",
+        "在 BoxLite 中使用本地 OCI 镜像",
+        true,
+    ),
+    ("open", "Open a working directory", "打开工作目录", true),
+    (
+        "trust",
+        "Choose read access for this directory",
+        "设置此目录的只读访问权限",
+        false,
+    ),
+    (
+        "matrix",
+        "Propose a matrix using existing grants",
+        "用现有授权提议参数矩阵",
+        true,
+    ),
+    (
+        "model",
+        "Choose or reset a model for a local agent",
+        "选择或重置本机 Agent 的模型",
+        false,
+    ),
     ("agents", "Choose the master agent", "选择主 Agent", false),
     (
         "setup",
@@ -362,12 +393,14 @@ pub(super) struct Editor {
     pub mentions: Vec<Mention>,
     pub selected: usize,
     mention: Option<usize>,
+    models: Option<(usize, Vec<OptionRow>)>,
     pub menu: Option<String>,
     pub references: Vec<OptionRow>,
 }
 
 pub(super) enum Edit {
     Submit(String),
+    Models(String),
     Toggle,
     None,
 }
@@ -414,7 +447,30 @@ impl Editor {
         Edit::Submit(line.trim().to_owned())
     }
 
+    pub(super) fn open_models(&mut self, agent: &str, choices: Vec<crate::models::Choice>) {
+        let mut rows: Vec<_> = choices
+            .into_iter()
+            .map(|choice| {
+                OptionRow::reference(
+                    format!("{agent}:{}", choice.id),
+                    ui_format!("{} · ← Back", "{} · ← 返回", choice.detail),
+                    MentionKind::Agent,
+                )
+            })
+            .collect();
+        rows.push(OptionRow::reference(
+            format!("{agent}:"),
+            ui_text!("Enter a custom ID · ← Back", "手动输入模型名 · ← 返回"),
+            MentionKind::Agent,
+        ));
+        self.models = Some((self.selected, rows));
+        self.selected = 0;
+    }
+
     pub fn options(&self) -> Vec<OptionRow> {
+        if let Some((_, rows)) = &self.models {
+            return rows.clone();
+        }
         if let Some(query) = self.menu.as_ref() {
             let mut matches: Vec<_> = COMMANDS
                 .iter()
@@ -460,6 +516,7 @@ impl Editor {
     }
 
     pub fn clear(&mut self) {
+        self.models = None;
         self.menu = None;
         self.mention = None;
         self.text.clear();
@@ -591,6 +648,7 @@ impl Editor {
             )
         );
         self.edit_menu();
+        self.models = None;
         self.mention = None;
         self.insert(&format!("{prefix}{value}"));
         Ok(())
@@ -603,7 +661,8 @@ impl Editor {
         };
         if let Some(start) = self.mention.take() {
             let end = self.cursor;
-            let suffix = if self.text[end..].starts_with(char::is_whitespace) {
+            let custom = self.models.take().is_some() && row.name.ends_with(':');
+            let suffix = if custom || self.text[end..].starts_with(char::is_whitespace) {
                 ""
             } else {
                 " "
@@ -636,6 +695,7 @@ impl Editor {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 Char('k') => {
+                    self.models = None;
                     self.mention = None;
                     self.menu = Some(String::new());
                     self.selected = 0;
@@ -648,6 +708,27 @@ impl Editor {
                 _ => {}
             }
             return Edit::None;
+        }
+        if self.models.is_some() {
+            match key.code {
+                Left | Esc => {
+                    self.selected = self.models.take().expect("active model menu").0;
+                    return Edit::None;
+                }
+                Right => return Edit::None,
+                Up | Down | Tab | Enter => {}
+                _ => {
+                    self.models = None;
+                    self.selected = 0;
+                }
+            }
+        } else if key.code == Right
+            && self.mention.is_some()
+            && let Some(row) = self.options().get(self.selected)
+            && matches!(row.kind, Some(MentionKind::Agent))
+            && sundancer_runtime::pilot::LOCAL_AGENTS.contains(&row.name.as_str())
+        {
+            return Edit::Models(row.name.clone());
         }
         if matches!(key.code, Left | Right | Home | End | Delete) {
             if self.text.is_empty() {
@@ -695,7 +776,7 @@ impl Editor {
                         }
                     } else {
                         self.insert(&c.to_string());
-                        if c.is_whitespace() {
+                        if c.is_whitespace() || c == ':' {
                             self.mention = None;
                         }
                     }
@@ -747,7 +828,24 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
     let first = words.next().is_none();
     let device = matches!(row.kind, Some(MentionKind::Device));
     let mission = matches!(row.kind, Some(MentionKind::Mission));
-    let local_agent = matches!(row.name.as_str(), "codex" | "claude");
+    let local_agent = sundancer_runtime::pilot::LOCAL_AGENTS.contains(&row.name.as_str());
+    if device
+        && before.split_whitespace().any(|word| {
+            word == "@all"
+                || row.name == "all"
+                    && word.starts_with('@')
+                    && !word.starts_with("@mission-")
+                    && !super::local_selector(word)
+        })
+    {
+        return false;
+    }
+    if row.name == "all"
+        && command.starts_with('/')
+        && !matches!(command, "/start" | "/send" | "/design" | "/doctor" | "/run")
+    {
+        return false;
+    }
     match command {
         "/start" | "/doctor" => {
             device
@@ -764,6 +862,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
             first && mission
         }
         "/draft" => local_agent,
+        "/matrix" => matches!(row.kind, Some(MentionKind::Agent)),
         "/design" => device || mission || local_agent,
         "/analyze" | "/followup" => true,
         _ => !command.starts_with('/'),

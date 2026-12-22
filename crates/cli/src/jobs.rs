@@ -1,3 +1,4 @@
+use crate::output;
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use std::{env, ffi::OsString, io, path::PathBuf, process::Command};
@@ -21,7 +22,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Action {
     #[command(flatten)]
-    Network(crate::net::Network),
+    Network(Box<crate::net::Network>),
     /// Preview or install the bundled skill and MCP server for a local agent.
     Setup(crate::integration::Setup),
     /// Manage real, trusted native processes on this machine.
@@ -30,6 +31,13 @@ pub enum Action {
     Worker,
     #[command(hide = true)]
     Supervise(Start),
+    #[command(hide = true)]
+    ContainerJob {
+        home: PathBuf,
+        peer: String,
+        mission: String,
+        attempt: String,
+    },
 }
 
 #[derive(Args)]
@@ -124,15 +132,22 @@ fn show(job: &Job, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string(job)?);
         return Ok(());
     }
-    print!("{}  {}  rev={}", job.id, job.state, job.revision);
+    let id = output::stdout(output::LABEL);
+    let state = output::stdout(output::state(&job.state));
+    print!(
+        "{id}{}{id:#}  {state}{}{state:#}  rev={}",
+        job.id, job.state, job.revision
+    );
     if let Some(pid) = job.pid {
         print!("  pid={pid}")
     }
     if let Some(code) = job.exit_code {
-        print!("  exit={code}")
+        let exit = output::stdout(if code == 0 { output::OK } else { output::ERROR });
+        print!("  {exit}exit={code}{exit:#}")
     }
     if let Some(sig) = job.signal {
-        print!("  signal={sig}")
+        let signal = output::stdout(output::ERROR);
+        print!("  {signal}signal={sig}{signal:#}")
     }
     let metrics = &job.metrics;
     if let Some(ms) = metrics.elapsed_ms {
@@ -148,18 +163,19 @@ fn show(job: &Job, json: bool) -> Result<()> {
         print!("  peak_rss={bytes}B");
     }
     if let Some(progress) = &metrics.progress {
-        print!("  {progress}");
+        print!("  {}", output::field(&progress.to_string()));
     }
     for (stream, bytes) in [
         ("stdout", job.stdout_dropped_bytes),
         ("stderr", job.stderr_dropped_bytes),
     ] {
         if let Some(dropped) = bytes.filter(|n| *n > 0) {
-            print!("  {stream}_dropped={dropped}B");
+            let warn = output::stdout(output::WARN);
+            print!("  {warn}{stream}_dropped={dropped}B{warn:#}");
         }
     }
     if let Some(detail) = &job.detail {
-        print!("  {detail}")
+        print!("  {}", output::field(detail))
     }
     println!();
     Ok(())
@@ -186,14 +202,19 @@ fn jobs(store: &Store, Jobs { json, command }: Jobs) -> Result<()> {
                 println!("{}", serde_json::to_string(&events)?);
             } else {
                 for event in events {
-                    println!("{}  {}  rev={}", event.at_ms, event.state, event.revision);
+                    let state = output::stdout(output::state(&event.state));
+                    println!(
+                        "{}  {state}{}{state:#}  rev={}",
+                        event.at_ms, event.state, event.revision
+                    );
                 }
             }
         }
         JobCommand::Cancel { id } => {
             let job = store.cancel(&id)?;
             if job.active() && !json {
-                println!("{id}  cancellation requested")
+                let warn = output::stdout(output::WARN);
+                println!("{id}  {warn}cancellation requested{warn:#}")
             } else {
                 show(&job, json)?;
             }
@@ -221,7 +242,17 @@ pub fn execute(action: Action) -> Result<()> {
     let home = home()?;
     match action {
         Action::Setup(setup) => setup.execute(&home),
-        Action::Network(action) => crate::net::execute(&home, action),
+        Action::Network(action) => crate::net::execute(&home, *action),
+        Action::ContainerJob {
+            home,
+            peer,
+            mission,
+            attempt,
+        } => {
+            let code = sundancer_runtime::execution::execute(&home, &peer, &mission, &attempt)?;
+            // The supervisor records the reviewed program's exit code.
+            std::process::exit(code)
+        }
         Action::Supervise(start) => ignition::supervise(&Store::open(&home)?, &start.spec()?),
         Action::Worker => crate::worker::serve(
             &Store::open(&home)?,
@@ -230,4 +261,10 @@ pub fn execute(action: Action) -> Result<()> {
         ),
         Action::Job(args) => jobs(&Store::open(&home)?, args),
     }
+}
+
+#[test]
+fn subcommands_and_argument_groups_are_unambiguous() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
 }

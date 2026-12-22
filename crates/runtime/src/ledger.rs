@@ -87,6 +87,8 @@ pub struct Grant {
     pub member_rev: u64,
     pub mission: String,
     pub interpreter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution: Option<crate::execution::Target>,
     pub script: String,
     pub digest: String,
     pub args: Vec<ArgRule>,
@@ -112,6 +114,17 @@ impl Grant {
             member_rev: row.get("member_rev")?,
             mission: row.get("mission")?,
             interpreter: row.get("interpreter")?,
+            execution: row
+                .get::<_, Option<String>>("execution")?
+                .map(|text| serde_json::from_str(&text))
+                .transpose()
+                .map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        e.into(),
+                    )
+                })?,
             script: row.get("script")?,
             digest: row.get("digest")?,
             args: serde_json::from_str(&args).map_err(|e| {
@@ -151,6 +164,41 @@ pub enum Program {
 pub struct GrantPreview(Grant, Option<String>);
 
 impl GrantPreview {
+    pub(crate) fn with_interpreter_for(
+        mut self,
+        target: crate::execution::Target,
+        script: crate::review::Script,
+    ) -> Result<Self> {
+        self.0
+            .interpreter
+            .get_or_insert_with(|| script.executable.to_string());
+        self.in_guest(target)
+    }
+
+    /// Container bindings are added only on the authorizing device.
+    pub fn in_guest(mut self, target: crate::execution::Target) -> Result<Self> {
+        ensure!(
+            self.0.snapshot.is_none(),
+            "Guest execution accepts reviewed single-file scripts only"
+        );
+        ensure!(
+            self.0.interpreter.is_some(),
+            "choose the interpreter inside the container"
+        );
+        ensure!(
+            !self.0.outputs.is_empty(),
+            "list the files permitted to leave the container"
+        );
+        ensure!(
+            self.0.timeout_secs.is_none_or(|s| s <= 86400),
+            "container timeout must be at most 86400 seconds"
+        );
+        self.0.timeout_secs.get_or_insert(3600);
+        target.verify()?;
+        self.0.execution = Some(target);
+        Ok(self)
+    }
+
     pub fn details(&self) -> &Grant {
         &self.0
     }
@@ -251,7 +299,7 @@ pub(crate) fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_nofollow(path: &Path) -> io::Result<File> {
+pub(crate) fn open_nofollow(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -265,7 +313,7 @@ fn open_nofollow(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn digest_reader(mut reader: impl Read, limit: u64) -> Result<(String, u64)> {
+pub(crate) fn digest_reader(mut reader: impl Read, limit: u64) -> Result<(String, u64)> {
     let mut hash = Sha256::new();
     let mut total = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
@@ -346,12 +394,12 @@ impl Ledger {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 10 {
+        if version != 11 {
             // Another process may have migrated while we waited for the lock.
             let tx = db.transaction_with_behavior(Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (0..=10).contains(&version),
+                (0..=11).contains(&version),
                 "unsupported runtime database version {version}"
             );
             if version < 1 {
@@ -383,6 +431,9 @@ impl Ledger {
             }
             if version < 10 {
                 tx.execute_batch(include_str!("ledger_v10.sql"))?;
+            }
+            if version < 11 {
+                tx.execute_batch(include_str!("ledger_v11.sql"))?;
             }
             tx.commit()?;
         }
@@ -500,6 +551,7 @@ impl Ledger {
             member_rev,
             mission: new.mission,
             interpreter,
+            execution: None,
             script,
             digest,
             args: new.args,
@@ -521,6 +573,9 @@ impl Ledger {
     pub fn approve_grant(&self, dev: &Device, preview: GrantPreview) -> Result<Grant> {
         let grant = preview.0;
         ensure!(grant.expires_ms > now_ms(), "grant preview expired");
+        if let Some(target) = &grant.execution {
+            target.verify()?;
+        }
         ensure!(
             dev.member(&grant.peer)? == grant.member_rev,
             "membership changed, review again"
@@ -534,8 +589,8 @@ impl Ledger {
         }
         let inserted = self.db.execute(
             "INSERT OR IGNORE INTO grants(id,peer,member_rev,mission,interpreter,script,digest,
-             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool,outputs,max_runs)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+             args,timeout_secs,created_ms,expires_ms,snapshot,run,pool,outputs,max_runs,execution)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
             params![
                 grant.id,
                 grant.peer,
@@ -552,7 +607,12 @@ impl Ledger {
                 grant.run,
                 grant.pool,
                 serde_json::to_string(&grant.outputs)?,
-                grant.max_runs
+                grant.max_runs,
+                grant
+                    .execution
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?
             ],
         )?;
         ensure!(inserted == 1, "grant {} already exists", grant.id);
@@ -1031,7 +1091,7 @@ mod tests {
         assert!(error.unwrap_err().to_string().contains("queued"));
         ledger.db.execute_batch(
             "UPDATE attempts SET phase='cancelled';
-             INSERT INTO agent_grants VALUES ('ag','p',1,'m','claude',1,9999999999999,NULL,'analysis');
+             INSERT INTO agent_grants VALUES ('ag','p',1,'m','claude',1,9999999999999,NULL,'analysis',NULL);
              INSERT INTO agent_calls VALUES ('receipt','ag','digest',1,9999999999999,NULL);",
         )?;
         let error = ledger.restart_idle_worker(&store, || panic!("interrupted an agent"));
@@ -1086,10 +1146,10 @@ mod tests {
         )?;
         assert_eq!(scope, "analysis");
         ledger.db.execute_batch(
-            "INSERT INTO agent_grants VALUES ('g-plan','p',1,'m','claude',1,1234,NULL,'plan');",
+            "INSERT INTO agent_grants VALUES ('g-plan','p',1,'m','claude',1,1234,NULL,'plan',NULL);",
         )?;
         assert!(ledger.db.execute_batch(
-            "INSERT INTO agent_grants VALUES ('g-more','p',1,'m','claude',1,1234,NULL,'analysis');"
+            "INSERT INTO agent_grants VALUES ('g-more','p',1,'m','claude',1,1234,NULL,'analysis',NULL);"
         ).is_err());
         Ok(())
     }

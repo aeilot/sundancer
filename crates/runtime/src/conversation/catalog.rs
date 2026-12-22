@@ -19,6 +19,7 @@ impl Choice {
         if let Some(g) = &self.program {
             item["script"] = json!(g.grant);
             item["digest"] = json!(g.digest);
+            item["backend"] = json!(g.backend);
             item["args"] = json!(g.args);
             item["outputs"] = json!(g.outputs);
         } else {
@@ -39,7 +40,12 @@ pub struct AnalystGrant {
 pub async fn offers(h: &Harness<'_>, mission: &str) -> Result<Vec<AnalystGrant>> {
     ensure!(crate::valid_id(mission), "invalid mission");
     let mut out = vec![];
-    for agent in ["codex", "claude"] {
+    let agents: &[&str] = if h.is_local() {
+        &sundancer_pilot::LOCAL_AGENTS
+    } else {
+        &sundancer_pilot::DELEGATES
+    };
+    for &agent in agents {
         let Ok(value) = h
             .worker
             .call(
@@ -117,7 +123,7 @@ pub(super) async fn collect(
         let c = &data["capabilities"];
         let r = &c["resources"];
         devices.push(
-            json!({"name":alias,"online":true,"platform":[c["os"],c["arch"]],
+            json!({"name":alias,"online":true,"script_review":c["script_review"],"version":c["version"],"platform":[c["os"],c["arch"]],
             "cpus":c["parallelism"],"memory_mib":r["memory_mib"],"gpu_hint":r["gpu_vendor"],
             "load_1m":r["load_1m"],"runtimes":r["runtimes"], "cpu_model":r["cpu_model"],
             "running":r["running"],"queued":r["queued"], "recent_attempts":attempts}),

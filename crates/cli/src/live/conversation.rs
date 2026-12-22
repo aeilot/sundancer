@@ -6,12 +6,43 @@ use anyhow::{Context, Result, ensure};
 use std::env;
 use sundancer_beacon::Device;
 use sundancer_runtime::{
-    conversation::{Conversation, Turn},
+    conversation::{self, Conversation, Mode, Options, Trust, Turn},
     pipeline,
 };
 
+#[derive(PartialEq)]
+pub(super) struct Consent {
+    mission: String,
+    agent: String,
+    model: Option<String>,
+    workspace: Option<String>,
+    mode: Mode,
+    roster: Vec<(String, String)>,
+}
+
+pub(super) struct Ask {
+    mission: String,
+    agent: String,
+    question: String,
+    options: Options,
+    roster: Vec<(String, String)>,
+}
+
+impl Ask {
+    pub(super) fn consent(&self) -> Consent {
+        Consent {
+            mission: self.mission.clone(),
+            agent: self.agent.clone(),
+            model: self.options.model.clone(),
+            workspace: self.options.workspace.as_ref().map(|w| w.mission()),
+            mode: self.options.mode,
+            roster: self.roster.clone(),
+        }
+    }
+}
+
 pub(super) enum Action {
-    Ask(String, String, String),
+    Ask(Box<Ask>),
     Review(String, String),
     Approve(String, String),
     Decline(String, String),
@@ -28,18 +59,48 @@ impl Action {
     }
     pub(super) fn hint(&self) -> &'static str {
         match self {
-            Self::Ask(..) => ui_text!("Y Ask once   Esc Cancel", "Y 询问一次   Esc 取消"),
+            Self::Ask(..) => ui_text!(
+                "Y Send   A This session   Esc Back",
+                "Y 发送   A 本次会话   Esc 返回"
+            ),
             Self::Approve(..) => ui_text!("Y Start   Esc Keep for later", "Y 启动   Esc 稍后处理"),
             Self::Decline(..) => ui_text!("Y Decline plan   Esc Back", "Y 拒绝计划   Esc 返回"),
             Self::Review(..) => ui_text!("Esc Back", "Esc 返回"),
         }
     }
-    pub(super) async fn perform(self, dev: &Device, fleet: &Fleet) -> Result<Answer> {
+    pub(super) async fn perform(
+        self,
+        dev: &Device,
+        fleet: &Fleet,
+        execution: Option<sundancer_runtime::execution::Target>,
+    ) -> Result<Answer> {
         match self {
-            Self::Ask(mission, agent, question) => {
-                let turn = chat::ask(dev, &mission, question, &agent, true, None).await?;
-                if turn.plan.is_some() {
-                    review(dev, fleet, turn).await
+            Self::Ask(ask) => {
+                let Ask {
+                    mission,
+                    agent,
+                    question,
+                    options,
+                    roster,
+                } = *ask;
+                ensure!(
+                    fleet.members.iter().eq(roster.iter().map(|(k, v)| (k, v))),
+                    ui_text!(
+                        "The device list changed. Review your message again.",
+                        "设备列表已变更，请重新确认消息。"
+                    )
+                );
+                let turn =
+                    conversation::submit(dev, &mission, &fleet.members, question, &agent, options)
+                        .await?;
+                if turn.plan.is_some() || turn.experiment.is_some() {
+                    Ok(Answer::Message(
+                        ui_text!(
+                            "Draft ready   ·   Keep talking, /plan to review or /dismiss",
+                            "方案已生成   ·   可继续对话、/plan 审阅或 /dismiss 放弃"
+                        )
+                        .into(),
+                    ))
                 } else if let Some(id) = &turn.request_device {
                     Ok(Answer::NeedAccess(mission, id.clone()))
                 } else {
@@ -50,7 +111,7 @@ impl Action {
                 }
             }
             Self::Review(mission, id) => {
-                review(dev, fleet, chat::pending(dev, &mission, &id)?).await
+                review(dev, fleet, chat::pending(dev, &mission, &id)?, execution).await
             }
             Self::Approve(mission, id) => {
                 chat::approve(dev, &mission, &id, true)?;
@@ -73,7 +134,22 @@ impl Action {
     }
 }
 
-pub(super) async fn review(dev: &Device, fleet: &Fleet, turn: Turn) -> Result<Answer> {
+pub(super) async fn review(
+    dev: &Device,
+    fleet: &Fleet,
+    turn: Turn,
+    execution: Option<sundancer_runtime::execution::Target>,
+) -> Result<Answer> {
+    if let Some(draft) = &turn.experiment {
+        let dispatch = draft.prepare_on(dev, &turn, execution)?;
+        let notes = vec![ui_format!(
+            "Drafted by {}   ·   {}",
+            "由 {} 起草   ·   {}",
+            turn.agent,
+            draft.summary
+        )];
+        return super::share::dispatch_page(fleet, dispatch, notes);
+    }
     let plan = turn
         .plan
         .as_ref()
@@ -171,23 +247,49 @@ impl Live {
             ));
         }
         self.chat = None;
-        self.compose = Compose::Plan;
+        self.compose = Compose::Chat;
+        self.consent = None;
         self.expanded = false;
         Ok(())
     }
 
-    pub(super) fn ask_thread(&mut self, question: String) -> Result<()> {
-        let mission = self.thread.clone().context(ui_text!(
-            "open /chat MISSION first",
-            "请先用 /chat MISSION 打开对话"
-        ))?;
-        let agent = match self.agent {
-            1 => "codex".to_string(),
-            2 => "claude".to_string(),
+    pub(super) fn submit_chat(&mut self, input: String, mode: Mode) -> Result<()> {
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first", "请先等待当前请求完成")
+        );
+        let mut missions = input
+            .split_whitespace()
+            .filter_map(|word| word.strip_prefix("@mission-"));
+        let mission = missions
+            .next()
+            .map(str::to_owned)
+            .or_else(|| self.thread.clone())
+            .or_else(|| self.snapshot.spec.as_ref().map(|s| s.mission.clone()))
+            .unwrap_or_else(|| self.workspace.mission());
+        ensure!(
+            missions.next().is_none() && sundancer_runtime::valid_id(&mission),
+            ui_text!("select one valid mission", "请选择一个有效项目")
+        );
+        let (names, _) = self.agents(&input)?;
+        ensure!(
+            !names.iter().any(|n| n.contains('@')),
+            ui_text!("design uses local CLIs only", "实验设计仅使用本机 CLI")
+        );
+        ensure!(
+            names.len() <= 1 || !input.split_whitespace().any(super::local_selector),
+            ui_text!(
+                "Choose one master. Use /agents allow for parallel analysts.",
+                "请选择一个主 Agent。用 /agents allow 授权并行分析。"
+            )
+        );
+        let selected = chat::selected(&self.fleet, &input)?;
+        let agent = match names.as_slice() {
+            [name] => name.clone(),
             _ => {
                 let path = env::var_os("PATH").unwrap_or_default();
                 let mut agents = vec![];
-                for name in ["codex", "claude"] {
+                for name in &names {
                     let a = Adapter::named(name)?;
                     if agents::find(&path, a.bin.as_os_str()).is_some() {
                         agents.push((a.name, a.pool));
@@ -204,18 +306,81 @@ impl Live {
                     .0
             }
         };
-        let lines = vec![
-            question.clone(),
-            String::new(),
-            ui_format!("Mission   {mission}   ·   one local {agent} call, may use paid quota.", "项目   {mission}   ·   将在本机调用 {agent} 一次，可能消耗付费额度。"),
-            ui_text!("Send recent questions and answers for this mission, device aliases, hardware, grant options and task, matrix and pipeline summaries.", "将发送本项目最近的问答、设备昵称、硬件信息、授权选项以及任务、矩阵和流水线摘要。").into(),
-            ui_text!("Summaries may include measurements, file metadata and earlier agents’ conclusions. No raw files or private notes.", "摘要可能包含测量值、文件元数据和其他 Agent 的结论。不会发送原始文件或私密笔记。").into(),
-            ui_text!("No work starts now. Review and approve the proposed plan before it runs.", "本次只会提问。你需要再审阅并批准计划，任务才会启动。").into(),
+        let adapter = Adapter::selected(self.dev.home(), &agent)?;
+        let agent = adapter.name.clone();
+        if self.thread.as_ref() != Some(&mission) {
+            self.open_thread(&format!("@mission-{mission}"))?;
+        }
+        self.compose = if mode == Mode::Chat {
+            Compose::Chat
+        } else {
+            Compose::Plan
+        };
+        let workspace =
+            (self.workspace.trust() != Trust::Restricted).then(|| self.workspace.clone());
+        let options = Options {
+            mode,
+            allow_agents: true,
+            model: adapter.model,
+            workspace,
+            selected,
+            request: None,
+        };
+        let ask = Box::new(Ask {
+            mission: mission.clone(),
+            agent: agent.clone(),
+            question: input.clone(),
+            options,
+            roster: self.fleet.members.clone().into_iter().collect(),
+        });
+        if self.consent.as_ref() == Some(&ask.consent()) {
+            return self.dispatch(Work::Chat(Action::Ask(ask)));
+        }
+        self.consent = None;
+        let model = ask
+            .options
+            .model
+            .as_deref()
+            .unwrap_or(ui_text!("CLI default", "CLI 默认模型"));
+        let mut lines=vec![
+            input, String::new(),
+            format!("{}   ·   {mission}   ·   {agent} / {model}",self.compose.label()),
+            ui_text!("Send recent mission Q&A, device aliases, hardware, grant options and result summaries. May use paid quota.",
+                "将发送本项目近期问答、设备昵称、硬件、可用授权和结果摘要。可能消耗付费额度。").into(),
         ];
+        if !ask.options.selected.is_empty() {
+            let list = ask
+                .options
+                .selected
+                .iter()
+                .map(|id| format!("@{}", self.fleet.label(id)))
+                .collect::<Vec<_>>()
+                .join("  ");
+            lines.push(ui_format!("Selected   {list}", "所选设备   {list}"));
+        }
+        if let Some(w) = &ask.options.workspace {
+            lines.push(ui_format!(
+                "Read only   ·   {}",
+                "只读访问   ·   {}",
+                w.path().display()
+            ));
+            lines.push(ui_text!("Up to 3 calls per message. The model can request directory listings and file text. No writes or shell.",
+                "每条消息最多调用 3 次。模型可请求目录列表和文本内容，不能写入或使用终端。").into());
+        } else {
+            lines.push(ui_text!("One call per message. Workspace files are private. Use /trust for read access.",
+                "每条消息调用一次。工作目录文件不会发送。可用 /trust 开启只读访问。").into());
+        }
+        lines.push(
+            ui_text!(
+                "A remembers consent for this chat, mode and model. No work starts.",
+                "A 仅对本次会话、模式和模型记住同意。不会启动任务。"
+            )
+            .into(),
+        );
         self.sheet = Some(Sheet::Confirm(
             ui_text!("Ask the master agent?", "要询问主 Agent 吗？").into(),
             lines,
-            Work::Chat(Action::Ask(mission, agent, question)),
+            Work::Chat(Action::Ask(ask)),
         ));
         Ok(())
     }

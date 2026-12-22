@@ -140,7 +140,9 @@ pub(super) fn details(c: &Choice) -> Vec<String> {
             g.arch,
             g.pool
         ),
-        if g.sandbox {
+        if g.backend.starts_with("docker-") || g.backend.starts_with("boxlite/") {
+            crate::containers::execution(&g.backend)
+        } else if g.sandbox {
             ui_format!(
                 "Execution   {}   ·   sandbox enabled",
                 "执行   {}   ·   已启用沙箱",
@@ -241,7 +243,18 @@ struct GrantLine {
 const USAGE: &str =
     "Use /grant MISSION @controller --script PATH --arg 1..10 --output FILE --max-runs 10";
 
+#[cfg(test)]
 pub(super) fn preview(dev: &Device, fleet: &Fleet, args: &str) -> Result<GrantPreview> {
+    preview_in(dev, fleet, args, &std::env::current_dir()?, None)
+}
+
+pub(super) fn preview_in(
+    dev: &Device,
+    fleet: &Fleet,
+    args: &str,
+    root: &std::path::Path,
+    execution: Option<sundancer_runtime::execution::Target>,
+) -> Result<GrantPreview> {
     let words = shlex::split(args).context(ui_text!(
         "unclosed quote in /grant",
         "/grant 中的引号未闭合"
@@ -252,10 +265,17 @@ pub(super) fn preview(dev: &Device, fleet: &Fleet, args: &str) -> Result<GrantPr
     ensure!(peer.starts_with('@'), USAGE);
     let peer = fleet.resolve(peer)?;
     let prefix = ["/grant", "add", "--mission", mission, "--peer", &peer];
-    let parsed =
+    let mut parsed =
         GrantLine::try_parse_from(prefix.into_iter().chain(options.iter().map(String::as_str)))?;
-    let new = net::grant_request(dev, parsed.command)?;
-    Ledger::open(dev.home())?.preview_grant(dev, new)
+    if let net::GrantCmd::Add {
+        script, execution, ..
+    } = &mut parsed.command
+    {
+        for path in [script, &mut execution.microvm].into_iter().flatten() {
+            *path = root.join(&*path);
+        }
+    }
+    net::grant_request(dev, parsed.command, execution)
 }
 
 pub(super) fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
@@ -323,6 +343,12 @@ pub(super) fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
             idx + 1
         ));
     }
+    if let Some(target) = &g.execution {
+        lines.insert(
+            0,
+            format!("{}   {}   {}", target.label(), target.name(), target.id()),
+        );
+    }
     lines
 }
 
@@ -331,7 +357,7 @@ pub(super) fn review(fleet: &Fleet, preview: Box<GrantPreview>) -> Sheet {
     details.splice(
         0..0,
         [
-            ui_text!("Native process with your file and network permissions. No OS sandbox.", "原生进程将使用你的文件和网络权限。无操作系统沙箱。").into(),
+            crate::containers::warning(preview.details().execution.as_ref()).into(),
             ui_text!("Trust the script and its interpreter before approving. This grants no model calls.", "仅在信任脚本及解释器时批准。此授权不包含模型调用。")
                 .into(),
             String::new(),

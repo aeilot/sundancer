@@ -164,11 +164,17 @@ impl Request {
                         ));
                     }
                     lines.push(
-                        ui_text!(
-                            "Runs as the worker account without a sandbox. No model call.",
-                            "使用工作节点账户执行，无沙箱。不调用模型。"
-                        )
-                        .into(),
+                        if program.backend.starts_with("docker-")
+                            || program.backend.starts_with("boxlite/")
+                        {
+                            crate::containers::execution(&program.backend)
+                        } else {
+                            ui_text!(
+                                "Runs as the worker account without a sandbox. No model call.",
+                                "使用工作节点账户执行，无沙箱。不调用模型。"
+                            )
+                            .into()
+                        },
                     );
                     ui_text!("Start direct task?", "启动单个任务吗？")
                 }

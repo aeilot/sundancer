@@ -44,10 +44,14 @@ jobs:
       - run: python3 -B dev/v1/terminal.py
       - run: python3 -B dev/v1/pipeline.py
       - run: python3 -B dev/v1/chat.py
+      - run: python3 -B dev/v1/discussion.py
+      - run: python3 -B dev/v1/backends.py
+      - run: python3 -B dev/v1/scripts.py
       - run: python3 -B dev/v1/workspace.py
       - run: python3 -B dev/v1/language.py
       - run: python3 -B dev/v1/streaming.py
       - run: python3 -B dev/v1/restart.py
+      - run: python3 -B dev/v1/output.py
 
   package:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'

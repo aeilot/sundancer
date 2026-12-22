@@ -54,6 +54,8 @@ fn actions_and_panels_leave_a_draft_and_approvals_alone() -> Result<()> {
     assert!(app.compose == Compose::Analyze);
     type_text(&mut app, "这次结果怎样");
     key(&mut app, BackTab);
+    assert!(app.compose == Compose::Chat);
+    key(&mut app, BackTab);
     assert!(app.compose == Compose::Plan);
     key(&mut app, BackTab);
     assert!(app.compose == Compose::Analyze);
@@ -739,20 +741,20 @@ fn references_match_the_command_and_argument_position() -> Result<()> {
         OptionRow::reference("mission-demo", "Experiment", MentionKind::Mission),
     ]);
     for (line, expected) in [
-        ("/start @", "local arch"),
+        ("/start @", "local all arch"),
         ("/start @local @", "arch"),
-        ("/doctor @", "local arch"),
+        ("/doctor @", "local all arch"),
         ("/task @", "local arch"),
         ("/tasks @", "local arch"),
         ("/cancel @", "local arch"),
         ("/grant demo @", "local arch"),
-        ("/send demo @", "local arch"),
+        ("/send demo @", "local all arch"),
         ("/route @", "arch"),
         ("/watch @", "mission-demo"),
         ("/history @", "mission-demo"),
         ("/run @", "mission-demo"),
-        ("/run demo a=1 @", "local arch"),
-        ("/draft sh @", "codex claude"),
+        ("/run demo a=1 @", "local all arch"),
+        ("/draft sh @", "codex claude gemini opencode"),
     ] {
         app.editor.clear();
         type_text(&mut app, line);
@@ -838,5 +840,51 @@ fn hidden_grant_details_block_confirmation_after_resize() -> Result<()> {
             .grants()?
             .is_empty()
     );
+    Ok(())
+}
+
+#[test]
+fn the_model_menu_keeps_the_draft_and_distinguishes_devices_from_local_models() -> Result<()> {
+    let dir = tempdir()?;
+    let mut app = Live::new(Device::open(&dir.path().join("home"))?)?;
+    type_text(&mut app, "试试 @clau");
+    key(&mut app, Right);
+    assert!(
+        app.editor
+            .options()
+            .iter()
+            .any(|r| r.name == "claude:sonnet")
+    );
+    key(&mut app, Esc);
+    assert_eq!(app.editor.text, "试试 @clau");
+    key(&mut app, Enter);
+    assert_eq!(app.editor.text, "试试 @claude ");
+    app.editor.clear();
+    type_text(&mut app, "看看 @openc");
+    key(&mut app, Right);
+    key(&mut app, Up);
+    key(&mut app, Enter);
+    assert_eq!(app.editor.text, "看看 @opencode:");
+    type_text(&mut app, "test/one @all");
+    assert!(app.editor.options().iter().any(|r| r.name == "all"));
+    key(&mut app, Enter);
+    let (names, goal) = app.agents(&app.editor.text)?;
+    assert_eq!(names, ["opencode:test/one"]);
+    assert_eq!(goal, "看看 @all");
+    assert!(app.agents("@codex: --flags").is_err());
+    assert!(app.agents("@claude:opus @claude:haiku ask").is_err());
+    assert!(app.agents("@arch/claude:opus ask").is_err());
+    assert!(app.agents("@opencode:foo ask").is_err());
+    app.editor.clear();
+    type_text(&mut app, "text @cla");
+    key(&mut app, Right);
+    app.editor.paste("ude ")?;
+    assert_eq!(app.editor.text, "text @claude ");
+    assert!(!app.editor.open());
+    app.submit("/model claude".into())?;
+    key(&mut app, Up);
+    key(&mut app, Enter);
+    assert_eq!(app.editor.text, "text @claude ");
+    assert!(app.task.is_none());
     Ok(())
 }

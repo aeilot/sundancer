@@ -13,7 +13,7 @@ use sundancer_beacon::Device;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Proposal {
+pub(crate) struct Proposal {
     language: String,
     summary: String,
     source: String,
@@ -30,7 +30,7 @@ struct Parameter {
 }
 
 impl Proposal {
-    fn unpack(self) -> Result<(Recipe, String)> {
+    pub(crate) fn unpack(self) -> Result<(Recipe, String)> {
         ensure!(
             (1..=1024).contains(&self.summary.len())
                 && self.summary.chars().all(crate::review::printable),
@@ -66,7 +66,7 @@ pub(crate) fn schema() -> Value {
     json!({"type":"object","additionalProperties":false,
         "required":["language","summary","source","params","repeats","outputs"],
         "properties":{
-            "language":{"type":"string","enum":["sh","python"]},
+            "language":{"type":"string","enum":crate::review::SCRIPTS.map(|s| s.name)},
             "summary":{"type":"string"},
             "source":{"type":"string"},
             "params":{"type":"array","items":{"type":"object","additionalProperties":false,
@@ -81,7 +81,7 @@ pub(crate) fn schema() -> Value {
 pub(crate) fn prompt(goal: &str, context: &Value) -> String {
     format!(
         r#"Design a single portable foreground experiment for all selected devices.
-Return plain source (POSIX sh or Python 3) and an ordered matrix of positional arguments.
+Return plain source (POSIX sh, Python 3, Bash, JavaScript for Node.js, or Ruby) and an ordered matrix of positional arguments.
 Each parameter needs an ASCII identifier and 1 to 64 distinct printable string values.
 Use at least one parameter. Each device will run all combinations. Keep the grand total
 including repetitions under 1024. If no repeats were requested use 1. Use only dependencies
@@ -117,7 +117,7 @@ pub async fn propose(
     ensure!(
         agents
             .iter()
-            .all(|a| matches!(a.as_str(), "codex" | "claude")),
+            .all(|a| sundancer_pilot::LOCAL_AGENTS.contains(&sundancer_pilot::model::split(a).0)),
         "design uses local agents only"
     );
     ensure!((1..=16).contains(&devices.len()), "choose 1 to 16 devices");
@@ -126,7 +126,7 @@ pub async fn propose(
         .iter()
         .map(|v| {
             json!({
-                "name":v["name"],"os":v["os"],"arch":v["arch"],"sh":v["sh"],"python":v["python"],
+                "name":v["name"],"os":v["os"],"arch":v["arch"],"sh":v["sh"],"python":v["python"],"runtimes":v["resources"]["runtimes"],
                 "accelerator_hint":v["accelerator_hint"],"parallelism":v["parallelism"]
             })
         })

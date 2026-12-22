@@ -59,7 +59,10 @@ impl From<&Grant> for ProgramInfo {
             remaining_runs: None,
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
-            backend: "native".into(),
+            backend: g
+                .execution
+                .as_ref()
+                .map_or_else(|| "native".into(), |target| target.label()),
             sandbox: false,
         }
     }

@@ -1,3 +1,4 @@
+use crate::output;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
@@ -29,6 +30,13 @@ pub enum Network {
     /// Approve what a paired device may run here. Nothing runs without a grant.
     #[command(subcommand)]
     Grant(GrantCmd),
+    /// List local Docker images and running containers for grants.
+    Docker,
+    /// Check the local BoxLite environment and optionally verify a Linux OCI layout.
+    Microvm {
+        #[arg(value_name = "OCI_DIR")]
+        image: Option<PathBuf>,
+    },
     /// Read or decide an incoming script request on this device.
     #[command(subcommand)]
     Review(crate::reviews::Command),
@@ -45,6 +53,13 @@ pub enum Network {
     /// One private master conversation per mission, with reviewed plans and live results.
     #[command(subcommand)]
     Chat(crate::chat::Command),
+    /// Show local models or save a model ID for one agent. Use default to reset.
+    Model {
+        #[arg(value_parser=sundancer_runtime::pilot::LOCAL_AGENTS)]
+        agent: Option<String>,
+        #[arg(requires = "agent")]
+        id: Option<String>,
+    },
     /// Schedule a dependency graph on explicitly authorized workers.
     #[command(subcommand)]
     Pipeline(crate::pipeline::Command),
@@ -71,12 +86,12 @@ pub enum Network {
     Agent(AgentCmd),
     /// Draft a script locally for review. This never grants access or starts work.
     Draft {
-        #[arg(long, value_parser = ["python", "sh"])]
+        #[arg(long, value_parser = sundancer_runtime::review::SCRIPTS.map(|s| s.name))]
         language: String,
         #[arg(long)]
         goal: String,
         /// Local CLI in preference order. Repeat to permit a fallback.
-        #[arg(long = "agent", value_parser = ["codex", "claude"], default_values_t = ["claude".to_owned(), "codex".to_owned()])]
+        #[arg(long = "agent", value_parser = sundancer_runtime::pilot::LOCAL_AGENTS, default_values_t = ["claude".to_owned(), "codex".to_owned()])]
         agents: Vec<String>,
     },
     /// List recent local script drafts without calling a model.
@@ -101,7 +116,7 @@ pub enum Network {
         /// Also send this run's last question and summary to the selected CLIs.
         #[arg(long)]
         follow_up: bool,
-        /// Local codex or claude, or claude@ENDPOINT / codex@ENDPOINT for
+        /// Local codex, claude, gemini or opencode, or claude@ENDPOINT / codex@ENDPOINT for
         /// aggregate-only analysis on an explicitly authorized device. Repeatable.
         #[arg(long = "agent", default_values_t = ["claude".to_owned(), "codex".to_owned()])]
         agents: Vec<String>,
@@ -134,10 +149,11 @@ pub enum AgentCmd {
     /// Replace the grant for this peer, mission, CLI and scope. Calls may cost money.
     Allow {
         #[arg(long)]
-        peer: EndpointId,
+        peer: String,
         #[arg(long)]
         mission: String,
-        #[arg(long, value_parser=["codex","claude"])]
+        /// Local analysis supports all four providers. Remote grants use Codex or Claude.
+        #[arg(long, value_parser=["codex","claude","gemini","opencode"])]
         agent: String,
         /// Keep planning and analysis permissions and budgets separate.
         #[arg(long, default_value="analysis", value_parser=["analysis","plan"])]
@@ -570,7 +586,9 @@ pub enum GrantCmd {
         /// Local admission pool, limited with `node serve --slots POOL=N`.
         #[arg(long)]
         pool: Option<String>,
-        /// Absolute path of an interpreter, such as /bin/sh.
+        #[command(flatten)]
+        execution: crate::containers::RuntimeSelection,
+        /// Absolute interpreter path on the host or in the chosen container.
         #[arg(long)]
         interpreter: Option<PathBuf>,
         /// One rule per positional argument: `a,b,c` for exact values, `1..5` for integers.
@@ -733,7 +751,7 @@ enum Command {
 
 async fn drive(dev: &Device, spec: matrix::Spec, settings: matrix::Settings) -> Result<()> {
     let summary = matrix::run(dev, spec, settings).await?;
-    println!("{}", json!(summary));
+    output::json(&json!(summary))?;
     if !summary.complete() {
         bail!(
             "{} of {} samples are not valid, see report.md",
@@ -793,7 +811,11 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
             Fleet::Join(route) => {
                 let text = if io::stdin().is_terminal() {
-                    eprintln!("Confirm this ID on the owner device: {}", dev.id());
+                    output::diagnostic(
+                        "Confirm this ID on the owner device:",
+                        &dev.id().to_string(),
+                        output::WARN,
+                    );
                     rpassword::prompt_password("Invitation: ")?
                 } else {
                     let mut buf = String::new();
@@ -820,12 +842,24 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         },
         Network::Grant(cmd) => grant(&dev, cmd)?,
+        Network::Docker => sundancer_runtime::execution::docker::list()?,
+        Network::Microvm { image } => {
+            use sundancer_runtime::execution::microvm;
+            let mut info = microvm::status();
+            if let Some(dir) = image {
+                info["image"] = json!(microvm::Target::resolve(&dir)?);
+            }
+            info
+        }
         Network::Review(cmd) => cmd.execute(&dev)?,
         Network::Doctor { device, no_mdns } => {
             crate::reviews::doctor(&dev, device, no_mdns).await?
         }
         Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Task(cmd) => cmd.execute(&dev).await?,
+        Network::Model { agent, id } => {
+            crate::models::settings(dev.home(), agent.as_deref(), id.as_deref())?
+        }
         Network::Chat(cmd) => cmd.execute(&dev).await?,
         Network::Pipeline(cmd) => cmd.execute(&dev).await?,
         Network::Activity { mission, limit } => {
@@ -847,7 +881,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                     ttl,
                 } => delegation::allow(
                     &dev,
-                    &peer.to_string(),
+                    &crate::fleet::Fleet::read(&dev)?.resolve(&peer)?,
                     &mission,
                     &agent,
                     &scope,
@@ -1006,10 +1040,9 @@ async fn run(dev: Device, action: Network) -> Result<()> {
                         poll: Duration::from_millis(250),
                     };
                     let summary = matrix::run(&dev, spec, settings).await?;
-                    println!(
-                        "{}",
-                        json!({"workflow": name, "version": version, "summary": summary})
-                    );
+                    output::json(
+                        &json!({"workflow": name, "version": version, "summary": summary}),
+                    )?;
                     if !summary.complete() {
                         bail!(
                             "{} of {} samples are not valid; see summary.json",
@@ -1080,12 +1113,16 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         }
     };
-    println!("{value}");
+    output::json(&value)?;
     Ok(())
 }
 
 /// CLI and terminal use the same program, argument and budget rules.
-pub(super) fn grant_request(dev: &Device, cmd: GrantCmd) -> Result<NewGrant> {
+pub(super) fn grant_request(
+    dev: &Device,
+    cmd: GrantCmd,
+    fallback: Option<sundancer_runtime::execution::Target>,
+) -> Result<sundancer_runtime::GrantPreview> {
     let GrantCmd::Add {
         peer,
         mission,
@@ -1094,6 +1131,7 @@ pub(super) fn grant_request(dev: &Device, cmd: GrantCmd) -> Result<NewGrant> {
         snapshot,
         run,
         pool,
+        execution,
         interpreter,
         args,
         outputs,
@@ -1118,25 +1156,34 @@ pub(super) fn grant_request(dev: &Device, cmd: GrantCmd) -> Result<NewGrant> {
         .iter()
         .map(|a| ArgRule::parse(a))
         .collect::<Result<Vec<_>>>()?;
-    Ok(NewGrant {
-        id,
-        peer,
-        mission,
-        program,
-        pool,
-        interpreter,
-        args,
-        timeout_secs: timeout,
-        ttl_secs: ttl,
-        outputs,
-        max_runs,
-    })
+    let preview = Ledger::open(dev.home())?.preview_grant(
+        dev,
+        NewGrant {
+            id,
+            peer,
+            mission,
+            program,
+            pool,
+            interpreter,
+            args,
+            timeout_secs: timeout,
+            ttl_secs: ttl,
+            outputs,
+            max_runs,
+        },
+    )?;
+    match execution.resolve(fallback)? {
+        Some(target) => preview.in_guest(target),
+        None => Ok(preview),
+    }
 }
 
 fn grant(dev: &Device, cmd: GrantCmd) -> Result<Value> {
     let ledger = Ledger::open(dev.home())?;
     Ok(match cmd {
-        grant @ GrantCmd::Add { .. } => json!(ledger.grant(dev, grant_request(dev, grant)?)?),
+        grant @ GrantCmd::Add { .. } => {
+            json!(ledger.approve_grant(dev, grant_request(dev, grant, None)?)?)
+        }
         GrantCmd::List => json!(ledger.grants()?),
         GrantCmd::Revoke { id } => json!(ledger.revoke(&id)?),
     })
@@ -1244,7 +1291,7 @@ async fn wait(
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Err(err).context("device unreachable until the wait timed out");
                 }
-                eprintln!("waiting for the device: {err}");
+                output::diagnostic("waiting for the device:", &err.to_string(), output::WARN);
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(5));
             }

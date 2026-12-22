@@ -134,13 +134,13 @@ pub(super) fn sample(dev: &Device) -> Value {
         ).ok()
     });
     let path = env::var_os("PATH").unwrap_or_default();
-    let mut runtimes = Vec::new();
-    for name in ["sh", "python", "node", "cargo", "rustc"] {
-        let found = match name {
-            "sh" | "python" => super::interpreter(name).is_some(),
-            _ => env::split_paths(&path).any(|p| super::executable(&p.join(name))),
-        };
-        if found {
+    let mut runtimes: Vec<_> = super::SCRIPTS
+        .into_iter()
+        .filter(|script| script.interpreter().is_some())
+        .map(|script| script.runtime)
+        .collect();
+    for name in ["cargo", "rustc"] {
+        if env::split_paths(&path).any(|p| super::executable(&p.join(name))) {
             runtimes.push(name);
         }
     }

@@ -165,7 +165,7 @@ fn pipelines() -> Vec<Value> {
     let target = object(
         json!({
             "device":{"type":"string","minLength":1,"description":"Paired full ID or @nickname. Prefer IDs from list_devices."},
-            "grant":id, "agent":{"type":"string","enum":["codex","claude"],"description":"Required only on analysis targets. Use an analysis grant."}
+            "grant":id, "agent":{"type":"string","enum":["codex","claude","gemini","opencode"],"description":"Use the granted agent on analysis targets. Gemini and OpenCode are local only."}
         }),
         &["device", "grant"],
     );
@@ -174,7 +174,7 @@ fn pipelines() -> Vec<Value> {
             "os":{"type":"string"},"arch":{"type":"string"},
             "min_cpus":{"type":"integer","minimum":1},"min_memory_mib":{"type":"integer","minimum":1},
             "gpu":{"type":"string","enum":["any","apple","nvidia","amd","intel"]},
-            "runtime":{"type":"string","enum":["sh","python","node","cargo","rustc"]},
+            "runtime":{"type":"string","enum":["sh","python","node","ruby","bash","cargo","rustc"]},
             "max_load_per_cpu":{"type":"number","minimum":0}
         }),
         &[],

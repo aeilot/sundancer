@@ -72,6 +72,8 @@ def test(root, agent):
     with serve(env), Terminal(env, command=[NATIVE]) as ui:
         ui.send("/chat demo\r")
         ui.expect("Ask your master agent")
+        ui.send("\x1b[Z")
+        ui.expect("Describe or refine your plan")
         ui.send("Run my script on this machine\r")
         ui.expect("Ask the master agent?")
         ui.send("y")
@@ -90,7 +92,7 @@ def test(root, agent):
         ui.send("\x15")
         ui.expect("Script permission needed")
         ui.send("\r")
-        ui.expect("Script (.py or .sh)")
+        ui.expect("Script (.py .sh .bash .js .rb)")
         assert "@local" in ui.screen()
         ui.close_sheet()
         ui.exit_twice()

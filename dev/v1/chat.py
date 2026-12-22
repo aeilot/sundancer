@@ -131,10 +131,16 @@ def exercise(root, capture=None):
             ui.expect("Device name updated.")
             ui.send("/chat bench\r")
             ui.expect("Ask your master agent")
+            ui.send("\x1b[Z")
+            ui.expect("Describe or refine your plan")
             ui.send(GOAL + "\r")
             ui.expect("Ask the master agent?")
             assert not (root / "master.calls").exists()
             ui.send("y")
+            ui.expect("Draft ready", 25)
+            ui.expect("Awaiting approval")
+            assert "Review master plan" not in ui.screen()
+            ui.send("/plan\r")
             ui.expect("Review master plan", 25)
             ui.expect("2 task attempts and 1 agent call")
             assert not get("pipeline", "list") and calls() == 1
@@ -179,6 +185,9 @@ def exercise(root, capture=None):
             ui.expect("Ask the master agent?")
             ui.send("y")
             ui.expect("Both checks passed.", 25)
+            # The streaming preview can contain the entire reply before the
+            # final turn is committed. /chat off requires an idle agent.
+            ui.expect("Master answered", 25)
             if capture:
                 ui.settle()
                 assert str(root) not in ui.screen()

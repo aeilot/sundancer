@@ -202,6 +202,8 @@ def solo(env):
         ctl.expect("Review plan")
         assert len(approvals(env)) == 1
         assert not json.loads(checked(env, "review", "list"))
+        ctl.send("\x1b[F")
+        ctl.settle(0.05)
         ctl.send("y")
         ctl.expect("matrix-" + trial)
         ctl.expect("Complete", 35)
@@ -215,6 +217,8 @@ def solo(env):
         ctl.close_sheet()
         command(ctl, "/save quick", "Saved quick")
         command(ctl, "/run quick --offline --id again", "Review plan")
+        ctl.send("\x1b[F")
+        ctl.settle(0.05)
         ctl.send("y")
         ctl.expect("matrix-again")
         ctl.expect("Complete", 35)
@@ -249,7 +253,8 @@ def example(mac, arch, root):
         ctl.expect("Waiting for @arch")
         worker.expect("1 script request")
         command(worker, "/review", "Review incoming script")
-        worker.expect("Native program")
+        worker.expect("Native process with your file and network permissions.")
+        worker.expect("No OS sandbox.")
         take_to_end(worker)
         worker.close_sheet()
         assert not approvals(arch)
@@ -267,6 +272,8 @@ def example(mac, arch, root):
         ctl.expect("12 samples")
         assert len(approvals(mac)) == len(approvals(arch)) == 1
         assert not (root / "mac/results" / trial).exists()
+        ctl.send("\x1b[F")
+        ctl.settle(0.05)
         ctl.send("y")
         ctl.expect("matrix-" + trial)
         ctl.expect("All samples received", 20)
@@ -324,6 +331,8 @@ printf '{"schema":"sundancer.benchmark.v1","task":"%s","attempt":"%s","args":["%
         assert next(g for g in approvals(mac) if g["id"] == key)["pool"] == "host"
         ctl.expect("Review plan")
         ctl.expect("18 samples")
+        ctl.send("\x1b[F")
+        ctl.settle(0.05)
         ctl.send("y")
         ctl.expect("matrix-" + key)
         ctl.expect("Complete", 25)
@@ -348,17 +357,20 @@ def use_fixture(binary, answer):
 
 
 def design(mac, arch, root):
-    use_fixture(root / "agent", dict(
+    use_fixture(root / "agent", dict(answer="Compare both workers.", experiment=dict(
+        requested_count=2, devices=["local","arch"], distribution="each", script=dict(
         language="sh", summary="Square n with /bin/sh.", params=[dict(name="n", values=["2", "3"])],
-        repeats=2, outputs=["value.txt"], source='echo "$(($1 * $1))" > "$SUNDANCER_OUTPUT_DIR/value.txt"\n'))
+        repeats=2, outputs=["value.txt"], source='echo "$(($1 * $1))" > "$SUNDANCER_OUTPUT_DIR/value.txt"\n'))))
     with Terminal(mac) as ctl, Terminal(arch) as worker:
         goal = "/design @codex @local @arch @mission-math Square 2 and 3 twice"
-        command(ctl, goal, "Design an experiment?")
+        command(ctl, goal, "Ask the master agent?")
         ctl.close_sheet()
         assert not (root / "calls").exists()
-        command(ctl, goal, "Design an experiment?")
+        command(ctl, goal, "Ask the master agent?")
         ctl.send("y")
-        ctl.expect("Review experiment")
+        ctl.expect("Draft ready")
+        assert "Review experiment" not in ctl.screen()
+        command(ctl, "/plan", "Review experiment")
         ctl.expect("Drafted by codex")
         ctl.expect("Square n")
         trial = request_id(ctl)
@@ -375,6 +387,8 @@ def design(mac, arch, root):
         worker.expect("Approved " + trial)
         ctl.expect("Review plan")
         ctl.expect("8 samples")
+        ctl.send("\x1b[F")
+        ctl.settle(0.05)
         ctl.send("y")
         ctl.expect("matrix-" + trial)
         ctl.expect("Complete", 20)
@@ -521,7 +535,7 @@ def followup(mac, arch, root, trial, earlier, capture):
         command(ctl, "/chat bench", "Ask your master agent")
         ctl.send("\x1b[Z")
         ctl.settle()
-        assert "Ask your master agent" in ctl.screen() and "全部通过验证" not in ctl.screen()
+        assert "Describe or refine your plan" in ctl.screen() and "全部通过验证" not in ctl.screen()
         command(ctl, "/chat off", "全部通过验证")
         ctl.exit_twice()
     assert launches(mac) == 2 and launches(arch) == 1

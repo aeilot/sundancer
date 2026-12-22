@@ -74,7 +74,7 @@ def test(root, legacy, current):
     install(legacy)
     old_version = raw("--version")
     assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0",
-                           "sundancer 1.2.0", "sundancer 1.3.0"), old_version
+                           "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0"), old_version
     previous_history = None
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
@@ -90,7 +90,7 @@ def test(root, legacy, current):
             "--no-mdns", "--max-attempts", "1")
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
-        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0"):
+        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0"):
             # Store one real analysis with an offline reply. Disable the
             # fixture before upgrading so a replay cannot hide a missing answer.
             fixture = root / "reply"
@@ -111,7 +111,7 @@ def test(root, legacy, current):
     install(current, "--replace", "--sha256", "0" * 64, fails="SHA-256 mismatch")
     assert hashlib.sha256(exe.read_bytes()).digest() == previous
     print("Preserved old installation after a refused overwrite and a corrupted checksum.")
-    live = old_version == "sundancer 1.3.0"
+    live = old_version in ("sundancer 1.3.0", "sundancer 1.4.0")
     try:
         if live:
             # Simulate a normal upgrade, where atomically replacing the
@@ -126,7 +126,7 @@ def test(root, legacy, current):
             commands = [shlex.split(line) for line in receipt.splitlines() if line.startswith("  ")]
             assert commands == [[str(exe), "node", "status"], [str(exe), "restart"]]
             old = run(*commands[0][1:])
-            assert old["version"] == "1.3.0" and old["job"]
+            assert old["version"] == old_version.split()[1] and old["job"]
             active = run(*commands[1][1:])
             assert active["endpoint"] == identity and active["job"] != old["job"]
             assert active["version"] == active["cli_version"] and active["nearby_pairing"]
@@ -152,7 +152,7 @@ def test(root, legacy, current):
         answer = run("history", "old", "--full")[0]
         assert answer["question"] == "What changed?"
         assert answer["details"] == {"findings": ["b"], "next_steps": []}
-    assert schemas(home) == (10, 6)
+    assert schemas(home) == (11, 6)
     with serving(exe, env, identity):
         raw("workflow", "run", "squares", "--id", "new", "--into", root / "after",
             "--offline", "--no-mdns")
@@ -164,7 +164,7 @@ def test(root, legacy, current):
             program, = run("task", "programs")["programs"]
             assert program["grant"] == "stable" and program["remaining_runs"] == 0
         assert run("quota", "show")["requests"]["attempts"] == int(previous_history is not None)
-        if new_version == "sundancer 1.4.0":
+        if new_version == "sundancer 1.5.0":
             assert run("chat", "history", "migration")["turns"] == []
             assert run("pipeline", "list") == []
             recent = run("activity", "--mission", "migration")

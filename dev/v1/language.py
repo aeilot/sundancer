@@ -36,7 +36,7 @@ def exercise(root):
         ui.send("/device @local\r")
         ui.expect("设备   /   @local")
         ui.send("a")
-        ui.expect("脚本 (.py 或 .sh)")
+        ui.expect("脚本 (.py .sh .bash .js .rb)")
         ui.resize(40, 14)
         ui.settle()
         ui.send("\x1b[200~" + str(script) + "\x1b[201~\tResults.txt\t'Complete'\r")

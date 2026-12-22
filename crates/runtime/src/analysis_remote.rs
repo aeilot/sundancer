@@ -32,6 +32,10 @@ impl Remote {
         planner: Option<&Settings>,
     ) -> Result<Self> {
         let (agent, peer) = name.split_once('@').context("use agent@endpoint")?;
+        ensure!(
+            sundancer_pilot::DELEGATES.contains(&agent),
+            "remote grants support codex or claude"
+        );
         let dev = Device::open(home)?;
         ensure!(
             peer != dev.id().to_string(),

@@ -30,6 +30,16 @@ pub struct Turn {
     pub decision: Value,
     pub usage: Value,
     pub plan: Option<Spec>,
+    #[serde(default)]
+    pub mode: super::Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<super::Draft>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_device: Option<String>,
 }
@@ -52,7 +62,7 @@ pub struct ThreadSummary {
 }
 
 impl Conversation {
-    fn connection(home: &Path) -> Result<Connection> {
+    pub(super) fn connection(home: &Path) -> Result<Connection> {
         let dir = home.join("runtime/conversations");
         private_dir(&dir)?;
         let db = Connection::open_with_flags(
@@ -65,6 +75,7 @@ impl Conversation {
             id TEXT PRIMARY KEY, mission TEXT NOT NULL, request_key TEXT NOT NULL,
             state TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(mission,request_key)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS trusted_workspaces (identity TEXT PRIMARY KEY) STRICT;
         CREATE TABLE IF NOT EXISTS terminal_focus (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), mission TEXT
         ) STRICT;",
@@ -171,20 +182,43 @@ impl Conversation {
         Ok(file)
     }
 
-    pub(super) fn reserve(
+    #[cfg(test)]
+    fn reserve(
         &self,
         agent: &str,
         question: String,
         allow_agents: bool,
         request: Option<&str>,
     ) -> Result<(Turn, String)> {
+        self.begin(
+            agent,
+            question,
+            &super::Options {
+                allow_agents,
+                request: request.map(str::to_owned),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(super) fn begin(
+        &self,
+        agent: &str,
+        question: String,
+        options: &super::Options,
+    ) -> Result<(Turn, String)> {
         let id = format!("c-{}", Uuid::new_v4().simple());
-        let key = request.unwrap_or(&id).to_owned();
+        let key = options.request.as_deref().unwrap_or(&id).to_owned();
         let turn = Turn {
             id,
             mission: self.mission.clone(),
             agent: agent.into(),
-            allow_agents,
+            allow_agents: options.allow_agents,
+            mode: options.mode,
+            model: options.model.clone(),
+            experiment: None,
+            reads: vec![],
+            decisions: vec![],
             created_ms: now_ms(),
             question,
             answer: String::new(),
@@ -264,33 +298,40 @@ impl Conversation {
     pub async fn reviewed_script(dev: &Device, delivery: &crate::review::Delivery) -> Result<Turn> {
         let offer = &delivery.offer;
         let mission = &offer.mission;
+        let count = delivery.targets.len();
         ensure!(
             delivery.mission_chat
-                && delivery.targets.len() == 1
+                && (1..=16).contains(&count)
+                && (count == 1 || delivery.partitions.len() == count)
                 && offer.max_runs == 1
                 && offer.recipe.samples()? == 1,
-            "expected a single reviewed script"
+            "expected one reviewed script per target"
         );
         let db = Self::open(dev.home(), mission)?;
         let id = &offer.id;
-        let config = crate::matrix::Settings::for_run(dev, id);
-        // Revalidate the exact grant (revision, digest, limits and arguments)
-        // before adding a proposal, including after an interrupted delivery.
-        delivery.preview(dev, config).await?;
-        let spec = Spec {
-            id: id.clone(),
-            mission: mission.clone(),
-            parallelism: 1,
-            stages: vec![crate::pipeline::Stage {
-                id: "script".into(),
+        let mut stages = Vec::with_capacity(count);
+        for index in 0..count {
+            // Each approval is scoped to this exact argument, not the
+            // complete set of partition values.
+            let single = delivery.single(index)?;
+            single
+                .preview(dev, crate::matrix::Settings::for_run(dev, id))
+                .await?;
+            stages.push(crate::pipeline::Stage {
+                id: if count == 1 {
+                    "script".into()
+                } else {
+                    format!("part-{}", index + 1)
+                },
                 needs: vec![],
                 requires: Default::default(),
                 targets: vec![crate::pipeline::Target {
-                    device: delivery.targets[0].0.clone(),
+                    device: single.targets[0].0.clone(),
                     grant: id.clone(),
                     agent: None,
                 }],
-                args: offer
+                args: single
+                    .offer
                     .recipe
                     .params
                     .iter()
@@ -300,7 +341,13 @@ impl Conversation {
                 digest: Some(offer.recipe.digest()),
                 max_attempts: 1,
                 analysis: None,
-            }],
+            });
+        }
+        let spec = Spec {
+            id: id.clone(),
+            mission: mission.clone(),
+            parallelism: count.min(8),
+            stages,
         };
         spec.validate(dev)?;
         let _lease = db.lease()?;
@@ -308,9 +355,18 @@ impl Conversation {
             id: id.clone(),
             mission: mission.clone(),
             agent: "Sundancer".into(),
+            mode: super::Mode::Plan,
+            model: None,
+            experiment: None,
+            reads: vec![],
+            decisions: vec![],
             allow_agents: false,
             created_ms: now_ms(),
-            question: "Request one script run".into(),
+            question: if count == 1 {
+                "Request one script run".into()
+            } else {
+                format!("Split work across {count} devices")
+            },
             answer: "Grant received. Review the script plan before starting.".into(),
             state: "review".into(),
             plan: Some(spec),
@@ -337,16 +393,33 @@ impl Conversation {
         Ok(saved)
     }
 
+    pub(super) fn mark_shared(&self, id: &str) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE turns SET state='shared' WHERE mission=?1 AND id=?2 AND state='review'",
+                params![self.mission, id]
+            )? == 1,
+            "draft no longer pending"
+        );
+        Ok(())
+    }
+
     /// The immutable server-side plan is the only plan that can be approved.
     /// Repeating approval returns the same ID for idempotent pipeline launch.
     pub fn decide(&self, id: &str, accept: bool, allow_agents: bool) -> Result<Turn> {
         let turn = self.get(id)?;
-        let plan = turn.plan.as_ref().context("this answer has no plan")?;
-        ensure!(plan.id == id && plan.mission == self.mission, "wrong plan");
-        ensure!(
-            !accept || allow_agents || !plan.has_agents(),
-            "analysis stages require explicit --allow-agents"
-        );
+        if let Some(plan) = &turn.plan {
+            ensure!(plan.id == id && plan.mission == self.mission, "wrong plan");
+            ensure!(
+                !accept || allow_agents || !plan.has_agents(),
+                "analysis stages require explicit --allow-agents"
+            );
+        } else {
+            ensure!(
+                turn.experiment.is_some() && !accept,
+                "review the full source with /plan in the terminal before sharing"
+            );
+        }
         let state = if accept { "accepted" } else { "declined" };
         self.db.execute(
             "UPDATE turns SET state=?1 WHERE mission=?2 AND id=?3 AND state='review'",
@@ -406,6 +479,15 @@ impl Conversation {
         {
             let mut item =
                 json!({"question":short(&t.question),"answer":short(&t.answer),"state":t.state});
+            if let Some(experiment) = t.experiment {
+                item["experiment"] = json!({
+                    "summary":short(&experiment.summary),
+                    "language":experiment.recipe.language,
+                    "distribution":experiment.distribution,
+                    "devices":experiment.targets.iter().map(|(id,_)|labels.get(id)).collect::<Vec<_>>(),
+                    "samples":experiment.recipe.samples().ok()
+                });
+            }
             if t.state == "accepted" {
                 item["pipeline"] = json!(t.id);
             }

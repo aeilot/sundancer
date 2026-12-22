@@ -12,7 +12,7 @@ pub enum Command {
     List,
     /// Inspect the entire source, requested limits and local interpreter.
     Show(Selection),
-    /// Approve exactly the scope printed by "review show". Native, no OS sandbox.
+    /// Approve exactly the scope and runtime printed by "review show".
     Approve {
         #[command(flatten)]
         selection: Selection,
@@ -31,11 +31,19 @@ pub struct Selection {
     interpreter: Option<PathBuf>,
     #[arg(long)]
     pool: Option<String>,
+    #[command(flatten)]
+    execution: crate::containers::RuntimeSelection,
 }
 
 impl Selection {
     fn load(self, dev: &Device) -> Result<review::Review> {
-        review::review(dev, &self.id, self.interpreter, self.pool)
+        review::review_in(
+            dev,
+            &self.id,
+            self.interpreter,
+            self.pool,
+            self.execution.resolve(None)?,
+        )
     }
 }
 
@@ -46,7 +54,7 @@ impl Command {
             Self::Show(selection) => {
                 let req = selection.load(dev)?;
                 json!({
-                    "warning":"Native code with your file and network permissions. Only approve trusted code.",
+                    "warning":crate::containers::warning(req.grant.details().execution.as_ref()),
                     "recipient":dev.id().to_string(),
                     "grant":req.grant.details(),
                     "offer":req.offer,

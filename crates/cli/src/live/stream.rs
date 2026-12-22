@@ -1,6 +1,6 @@
 //! A pending response has no authority to open a plan, create a grant, or
 //! replace the conversation. Only the final, validated decision can do so.
-use super::{Work, conversation, render, share, theme::PANEL};
+use super::{Work, conversation, render, theme::PANEL};
 use crate::ui::{BLUE, MINT};
 use ratatui::prelude::*;
 use std::time::Instant;
@@ -23,7 +23,6 @@ impl Pending {
                 | Work::Goal(..)
                 | Work::Analyze(..)
                 | Work::Draft(..)
-                | Work::Share(share::Action::Design(..))
         ) {
             return (None, None);
         }

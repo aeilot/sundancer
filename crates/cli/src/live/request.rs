@@ -3,13 +3,16 @@
 use super::{Answer, Fleet, Live, Sheet, Work, picker, share};
 use anyhow::{Context, Result, ensure};
 use crossterm::event::KeyCode::{self, *};
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read};
 use sundancer_beacon::Device;
 use sundancer_runtime::review::{Dispatch, Limits, Recipe, printable};
 
 fn fields() -> [&'static str; 4] {
     [
-        ui_text!("Script (.py or .sh)", "脚本 (.py 或 .sh)"),
+        ui_text!(
+            "Script (.py .sh .bash .js .rb)",
+            "脚本 (.py .sh .bash .js .rb)"
+        ),
         ui_text!("Output names", "输出文件名"),
         ui_text!("Arguments (optional)", "参数（可选）"),
         ui_text!("Timeout in seconds", "超时秒数"),
@@ -143,15 +146,13 @@ impl Form {
             !self.fields.iter().any(|s| s.contains("sd1.")),
             ui_text!("remove private invitations", "请移除私密邀请")
         );
-        let path = Path::new(script);
-        let language = match path.extension().and_then(|e| e.to_str()) {
-            Some("py") => "python",
-            Some("sh") => "sh",
-            _ => anyhow::bail!(ui_text!(
-                "choose a .py or .sh file",
-                "请选择 .py 或 .sh 文件"
-            )),
-        };
+        let path = app.workspace.path().join(script);
+        let language = sundancer_runtime::review::Script::from_path(&path)
+            .context(ui_text!(
+                "choose a .py, .sh, .bash, .js or .rb file",
+                "请选择 .py、.sh、.bash、.js 或 .rb 文件"
+            ))?
+            .name;
         let outputs = shlex::split(output).context(ui_text!(
             "unclosed quote in outputs",
             "输出文件名中的引号未闭合"
@@ -200,7 +201,10 @@ impl Form {
             recipe,
             self.mission.clone(),
             vec![self.peer.clone()],
-            Limits::new(timeout, 1),
+            Limits {
+                local_execution: app.execution.clone(),
+                ..Limits::new(timeout, 1)
+            },
         )?;
         dispatch.delivery.mission_chat = true;
         Ok(dispatch)
@@ -228,7 +232,17 @@ pub(super) async fn preview(dev: &Device, fleet: &Fleet, request: Dispatch) -> R
         )
     );
     ensure!(
-        info[&offer.recipe.language] == true,
+        request
+            .local
+            .as_ref()
+            .is_some_and(|grant| grant.details().execution.is_some())
+            || info[&offer.recipe.language] == true
+            || sundancer_runtime::review::Script::named(&offer.recipe.language).is_some_and(|s| {
+                info["resources"]["runtimes"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|v| v == s.runtime))
+            })
+            || (request.local.is_none() && info["guest_review"] == true),
         ui_text!(
             "interpreter unavailable on this device",
             "此设备上没有可用的解释器"

@@ -1,6 +1,7 @@
 //! Ship one skill with every binary. Only the agent's own CLI writes its MCP settings.
 mod managed;
 use crate::agents::{Agent, executable, find};
+use crate::output;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -61,7 +62,7 @@ impl Setup {
                 .enable_all()
                 .build()?
                 .block_on(plan.status())?;
-            println!("{status}");
+            output::json(&status)?;
             return Ok(());
         }
         plan.allow_agents = self.allow_agents;
@@ -69,23 +70,33 @@ impl Setup {
             plan = plan.removal()?;
         }
         let (title, lines, _) = plan.review();
-        println!("{title}\n{}", lines.join("\n"));
+        let label = output::stdout(output::LABEL);
+        println!("{label}{title}{label:#}");
+        for line in lines {
+            if let Some((key, value)) = line.split_once("   ") {
+                println!("{label}{key}{label:#}   {value}");
+            } else {
+                println!("{line}");
+            }
+        }
         if self.apply {
             plan.apply()?;
+            let ok = output::stdout(output::OK);
             if self.remove {
                 println!(
-                    "Managed installation removed. Restart {}.",
+                    "{ok}Managed installation removed.{ok:#} Restart {}.",
                     self.agent.name()
                 );
             } else {
                 println!(
-                    "Skill and MCP ready. Start a new {} session.",
+                    "{ok}Skill and MCP ready.{ok:#} Start a new {} session.",
                     self.agent.name()
                 );
             }
         } else {
+            let preview = output::stdout(output::WARN);
             println!(
-                "Preview only. Repeat with --apply to {}.",
+                "{preview}Preview only.{preview:#} Repeat with --apply to {}.",
                 if self.remove { "disconnect" } else { "connect" }
             );
         }

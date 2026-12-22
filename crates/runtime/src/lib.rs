@@ -13,6 +13,7 @@ pub mod delegation;
 pub mod design;
 pub mod draft;
 pub mod events;
+pub mod execution;
 pub mod harness;
 pub mod history;
 mod ledger;
@@ -25,7 +26,7 @@ pub mod review;
 pub mod sharing;
 pub mod workflow;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -392,7 +393,25 @@ impl Context {
             }
             None => None,
         };
-        let argv = ledger.argv(grant, &q.args, work.as_deref())?;
+        let mut argv = ledger.argv(grant, &q.args, work.as_deref())?;
+        if grant.execution.is_some() {
+            argv = vec![
+                std::env::current_exe()?
+                    .to_str()
+                    .context("invalid executable path")?
+                    .into(),
+                "container-job".into(),
+                self.dev
+                    .home()
+                    .canonicalize()?
+                    .to_str()
+                    .context("invalid home")?
+                    .into(),
+                q.peer.clone(),
+                q.mission.clone(),
+                q.attempt.clone(),
+            ];
+        }
         let cwd = work.clone().unwrap_or_else(|| out.clone());
         let spec = Spec::new(
             Some(q.job.clone()),

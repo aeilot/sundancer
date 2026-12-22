@@ -188,11 +188,111 @@ impl Chat {
                 "主 Agent   /   {}",
                 field("agent")
             ));
+            if let Some(model) = turn["model"].as_str() {
+                reader.add("", model, Style::new().fg(DIM));
+            }
+            if let Some(reads) = turn["reads"].as_array() {
+                let paths = reads
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("   ");
+                reader.add(
+                    "",
+                    &ui_format!("Read   {paths}", "已读取   {paths}"),
+                    Style::new().fg(DIM),
+                );
+            }
             if field("state") == "thinking" {
                 reader.add("", ui_text!("Thinking…", "正在处理…"), Style::new().fg(DIM));
             }
             for line in field("answer").lines() {
                 reader.add("", line, Style::new().bold());
+            }
+            if let Some(items) = turn["experiment"]["targets"].as_array() {
+                let exp = &turn["experiment"];
+                let recipe = &exp["recipe"];
+                let split = exp["distribution"] == "split";
+                let kind = if split {
+                    ui_text!("Split", "分片")
+                } else {
+                    ui_text!("Run on each device", "每台运行全量")
+                };
+                let count = items.len();
+                let language = recipe["language"].as_str().unwrap_or_default();
+                let samples = if split {
+                    1
+                } else {
+                    recipe["params"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|v| v[1].as_array().map_or(0, Vec::len))
+                        .product::<usize>()
+                        * recipe["repeats"].as_u64().unwrap_or(1) as usize
+                };
+                reader.add("",&ui_format!("{kind}   ·   {language}   ·   {count} device(s)   ·   {samples} attempt(s) each",
+                    "{kind}   ·   {language}   ·   {count} 台设备   ·   每台 {samples} 次"),Style::new().fg(BLUE).bold());
+                for (index, target) in items.iter().enumerate() {
+                    let label = fleet.label(target[0].as_str().unwrap_or_default());
+                    let args = if split {
+                        format!(
+                            "{} = {}",
+                            recipe["params"][0][0].as_str().unwrap_or_default(),
+                            recipe["params"][0][1][index]
+                        )
+                    } else {
+                        recipe["params"].to_string()
+                    };
+                    reader.add("  ", &format!("@{label}   {args}"), Style::new().fg(MINT));
+                }
+                reader.add(
+                    "  ",
+                    &ui_format!("Outputs   {}", "输出   {}", recipe["outputs"]),
+                    Style::new().fg(DIM),
+                );
+                if field("state") == "shared" {
+                    reader.add(
+                        "",
+                        &ui_format!(
+                            "Sent for review   ·   /launch {}",
+                            "已发送审批   ·   /launch {}",
+                            exp["id"].as_str().unwrap_or_default()
+                        ),
+                        Style::new().fg(BLUE),
+                    );
+                }
+            }
+            if field("state") == "review" {
+                for step in turn["plan"]["stages"].as_array().into_iter().flatten() {
+                    let targets = step["targets"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|t| {
+                            format!(
+                                "@{} / {}",
+                                fleet.label(t["device"].as_str().unwrap_or_default()),
+                                t["agent"]
+                                    .as_str()
+                                    .or_else(|| t["grant"].as_str())
+                                    .unwrap_or_default()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ");
+                    let op = step["analysis"]["question"]
+                        .as_str()
+                        .map_or_else(|| step["args"].to_string(), str::to_owned);
+                    reader.add(
+                        "  ",
+                        &format!(
+                            "{}   {targets}   {op}",
+                            step["id"].as_str().unwrap_or_default()
+                        ),
+                        Style::new().fg(BLUE),
+                    );
+                }
             }
             let id = field("id");
             match field("state") {

@@ -147,10 +147,14 @@ impl Spec {
                     stage.id
                 );
                 ensure!(
-                    matches!(
-                        (&stage.analysis, t.agent.as_deref()),
-                        (None, None) | (Some(_), Some("codex" | "claude"))
-                    ),
+                    match (&stage.analysis, t.agent.as_deref()) {
+                        (None, None) => true,
+                        (Some(_), Some(agent)) =>
+                            sundancer_pilot::DELEGATES.contains(&agent)
+                                || (t.device == dev.id().to_string()
+                                    && sundancer_pilot::LOCAL_AGENTS.contains(&agent)),
+                        _ => false,
+                    },
                     "analysis targets need an agent, script targets cannot specify one"
                 );
             }
@@ -167,7 +171,7 @@ impl Spec {
                     )
                     && matches!(
                         r.runtime.as_deref(),
-                        None | Some("python" | "sh" | "node" | "cargo" | "rustc")
+                        None | Some("python" | "sh" | "node" | "ruby" | "bash" | "cargo" | "rustc")
                     ),
                 "invalid resource requirement in {}",
                 stage.id
@@ -177,8 +181,12 @@ impl Spec {
                     stage.args.is_empty()
                         && stage.expect.is_empty()
                         && stage.digest.is_none()
-                        && !stage.needs.is_empty(),
-                    "analysis needs prior stages and accepts no task arguments, digests or output paths"
+                        && (!stage.needs.is_empty()
+                            || stage
+                                .targets
+                                .iter()
+                                .all(|t| t.device == dev.id().to_string())),
+                    "remote analysis needs prior stages. Analysis accepts no task arguments, digests or output paths"
                 );
                 ensure!(
                     !analysis.question.trim().is_empty()

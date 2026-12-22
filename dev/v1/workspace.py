@@ -218,7 +218,7 @@ def squares(root, capture):
             ui.send("/chat lab\r")
             ui.expect("Ask your master agent")
             ui.send("/request @arch\r")
-            ui.expect("Script (.py or .sh)")
+            ui.expect("Script (.py .sh .bash .js .rb)")
             ui.send(f"\x1b[200~{script}\x1b[201~\t{filename}\todd\r")
             ui.expect("Review access request")
             ui.expect("1 attempt per device")

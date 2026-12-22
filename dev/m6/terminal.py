@@ -666,7 +666,7 @@ def test(root, capture=None):
                 ui.close_sheet()
                 ui.expect("Complete")
                 assert not calls.exists()
-                ui.send("@cod\tcompare both devices with sample.txt\r")
+                ui.send("/matrix @codex compare both devices with sample.txt\r")
                 ui.expect("Ask Pilot")
                 assert not calls.exists()
                 ui.send("y")
