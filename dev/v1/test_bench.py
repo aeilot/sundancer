@@ -6,13 +6,62 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bench import PRICES, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix, read_prices, relative, roi_interval, summarize
+from bench import (PRICES, SCHEMA, SUITES, attempt_ms, blocks, compare, cost, ideal_matrix,
+                   read_prices, relative, roi_interval, summarize)
+from bench_replay import replay
 
 
 def sample(**metrics):
     row = dict(verified=2, attempts=2, model_calls=0, wall_ms=1000, worker_ms=1000)
     row.update(metrics)
     return row
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        def arm(old):
+            trial = sample() if old else sample(wall_ms=250, worker_ms=250)
+            return dict(schema=SCHEMA, host={"os": "test"}, binary_sha256="old" if old else "new",
+                        matrix_scale=1, matrix_tasks=8, matrix_slots=1, prices=dict(PRICES, attempt=0, worker_s=2),
+                        samples={"system": [trial, trial, sample()]}, summary={"system": {"roi": 999}},
+                        blocks=[dict(n=2, first=old, warmup={"system": sample(wall_ms=50)}),
+                                dict(n=1, first=not old, warmup={"system": sample(wall_ms=50)})])
+
+        self.report = dict(arm(False), reference=arm(True), baseline_sha256="old", roi=999)
+
+    def test_recomputes_both_arms_and_omits_matching_blocks(self):
+        result = replay(self.report)
+        self.assertEqual(result["verified_per_arm"], 6)
+        self.assertAlmostEqual(result["roi"], 400)
+        self.assertAlmostEqual(result["blocks"][0]["roi_without_block"], 100)
+        self.assertAlmostEqual(result["blocks"][1]["roi_without_block"], 400)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prices.json"
+            path.write_text('{"attempt": 1}')
+            revised = replay(self.report, path)
+        self.assertEqual(revised["prices"]["worker_s"], 2)
+        self.assertEqual(revised["summary"]["system"]["cost"], 2.5)
+        self.assertAlmostEqual(revised["roi"], 100 * math.sqrt(4 * 4 / 2.5))
+        self.assertEqual(self.report["prices"]["attempt"], 0)
+
+    def test_does_not_publish_an_index_after_a_failed_limit(self):
+        self.report["max_ms"] = 500
+        self.assertNotIn("roi", replay(self.report))
+        self.assertIn("roi", replay(self.report, max_ms=1500))
+        result = replay(self.report, max_ms=1500, max_cost_ratio=0.1)
+        self.assertNotIn("roi", result)
+        self.assertNotIn("blocks", result)
+
+    def test_rejects_incomplete_or_incompatible_trials(self):
+        ref = self.report["reference"]
+        for obj, key, change in [(ref, "host", {}), (ref, "matrix_scale", 5), (ref, "binary_sha256", "other"),
+                                 (ref["blocks"][1], "first", True), (ref["blocks"][0], "warmup", {}),
+                                 (ref["samples"]["system"][0], "attempts", 3), (ref["samples"], "system", [sample()])]:
+            old = obj[key]
+            obj[key] = change
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                replay(self.report)
+            obj[key] = old
 
 
 class Scoring(unittest.TestCase):

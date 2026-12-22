@@ -88,6 +88,19 @@ ROI = 100 × √((本版吞吐量 / 基线吞吐量) × (本版单位成本产�
 
 这些示例单价只用于比较资源效率。控制器 CPU、空闲设备、网络流量、持久化存储和真实模型费用均未计入。回环测试不能预测广域网、不同硬件或线上模型的延迟、质量和账单。报告保留可执行文件摘要、主机类型和逐次指标。不同负载、设备或背景负载下的分数不宜直接比较。
 
+## 用同一批结果复算
+
+[bench_replay.py](../dev/v1/bench_replay.py) 读取用 `--reference-binary` 生成的双版本 JSON，检查两边的负载、分组、样本数和计量，再从逐次记录重新算分。它不启动节点或重跑任务。未指定的价格和限额沿用原值。
+
+```sh
+python3 -B dev/v1/bench_replay.py target/paired.json
+python3 -B dev/v1/bench_replay.py target/paired.json --prices prices.json --max-cost-ratio 1 --min-speedup 1
+```
+
+`speedup` 和 `output_per_unit_ratio` 是各场景吞吐量倍数和单位成本产出倍数的几何平均。每组的 `roi_without_block` 表示从两版同时移除这一组后，按剩余样本重新计算的总分，可用于检查单组异常对结论的影响。只有一组时省略该字段。任何一项超限都会隐藏总分并返回非零状态。
+
+复算时任务分配保持不变。要观察不同价格如何改变设备选择，需要带上 `--prices` 和 `--optimize-roi` 重新运行矩阵对照。
+
 ## 理论上界与实测差距
 
 ```sh
