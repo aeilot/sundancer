@@ -33,8 +33,8 @@ PRICES = {"attempt": 0.01, "worker_s": 1.0, "input_1k": 1.0, "cached_input_1k": 
           "cache_write_1k": 1.0, "output_1k": 1.0}
 
 
-def read_prices(path, *, chat_only=False):
-    prices = PRICES.copy()
+def read_prices(path, *, chat_only=False, base=None):
+    prices = PRICES.copy() if base is None else base.copy()
     if path:
         overrides = json.loads(path.read_text())
         if not isinstance(overrides, dict):
