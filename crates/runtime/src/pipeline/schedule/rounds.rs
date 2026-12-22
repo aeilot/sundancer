@@ -5,7 +5,8 @@ use super::{MAX_STAGES, Stage};
 
 struct Search {
     parents: Vec<u32>,
-    // critical[h] includes every stage starting a chain of length >= h.
+    // critical[h] includes every stage needing at least h waves from
+    // its start until all of its descendants have finished.
     critical: [u32; MAX_STAGES + 1],
     width: usize,
     budget: usize,
@@ -33,7 +34,7 @@ impl Search {
         if left == 0 {
             return false;
         }
-        // All jobs at height >= h need a slot before the final h-1
+        // All jobs in critical[h] need a slot before the final h-1
         // waves. Recheck after every choice, especially when many branches
         // must finish before a common serial tail. Don't spend the search
         // budget exploring permutations that cannot meet that deadline.
@@ -88,13 +89,28 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         plan: [0; MAX_STAGES + 1],
     };
     // The sink labels already form a topological order.
-    let mut height = [1usize; MAX_STAGES];
+    let mut descendants = [0u32; MAX_STAGES];
+    let mut lower = n.div_ceil(width);
     for (i, stage) in order.iter().enumerate().rev() {
-        search.critical[height[i]] |= 1 << i;
+        // If k descendants each need h waves from their own start,
+        // the last of them starts at least ceil(k / width) waves after
+        // this stage. Count shared descendants only once at each depth.
+        let mut span = 1;
+        for h in 1..=n {
+            let k = (descendants[i] & search.critical[h]).count_ones() as usize;
+            if k == 0 {
+                break;
+            }
+            span = span.max(h + k.div_ceil(width));
+        }
+        lower = lower.max(span);
+        for mask in &mut search.critical[1..=span] {
+            *mask |= 1 << i;
+        }
         for parent in &stage.needs {
             let j = order[..i].iter().position(|s| s.id == *parent).unwrap();
             search.parents[i] |= 1 << j;
-            height[j] = height[j].max(height[i] + 1);
+            descendants[j] |= descendants[i] | (1 << i);
         }
     }
     let all = u32::MAX >> (MAX_STAGES - n);
@@ -104,13 +120,7 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         pending ^= search.ready(pending, width);
         current += 1;
     }
-    let lower = n.div_ceil(width).max(*height[..n].iter().max().unwrap());
-    if lower == current {
-        return;
-    }
-    for h in (1..n).rev() {
-        search.critical[h] |= search.critical[h + 1];
-    }
+    debug_assert!(lower <= current);
     for waves in lower..current {
         if search.fits(all, waves) {
             let original = order.to_vec();

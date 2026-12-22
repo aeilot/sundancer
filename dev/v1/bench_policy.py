@@ -95,6 +95,63 @@ def pipeline_trials(root: Path, repeats: int, remote=False):
                               attempts=len(attempts), verified=len(progress), model_calls=calls)
 
 
+def grant_trials(root: Path, repeats: int):
+    """Time preview and execution for sixteen independently authorized programs."""
+    env, peer = _env(root, "local"), _env(root, "remote")
+    with serve(env), serve(peer) as address:
+        owner, remote = (native(home, "node", "id") for home in (env, peer))
+        invite = native(peer, "fleet", "invite", "--for", owner)
+        native(env, "fleet", "join", "--via", address, "--no-mdns", data=invite + "\n")
+        programs, outputs = {}, {}
+        for i in range(16):
+            key = f"write{i}"
+            script = root / f"{key}.sh"
+            script.write_text(f'echo result-{i} > "$SUNDANCER_OUTPUT_DIR/data.txt"\n')
+            programs[key] = hashlib.sha256(script.read_bytes()).hexdigest()
+            outputs[key] = hashlib.sha256(f"result-{i}\n".encode()).hexdigest()
+            for worker in (env, peer):
+                grant = json.loads(native(worker, "grant", "add", "--peer", owner, "--mission", "lab",
+                                          "--id", key, "--script", script, "--interpreter", "/bin/sh",
+                                          "--output", "data.txt", "--max-runs", str(repeats + 1)))
+                assert grant["digest"] == programs[key]
+        for label, trial in _pairs(("local-grants", "remote-grants"), repeats):
+            target = owner if label == "local-grants" else remote
+            stages = [dict(id=key, targets=[dict(device=target, grant=key)],
+                           digest=digest, expect=["data.txt"]) for key, digest in programs.items()]
+            run = f"{label}-{trial}"
+            plan = json.dumps(dict(id=run, mission="lab", parallelism=4, stages=stages))
+            start = perf_counter()
+            preview = json.loads(native(env, "pipeline", "preview", "-", data=plan))
+            ready = perf_counter()
+            launch = json.loads(native(env, "pipeline", "start", "-", data=plan))
+            native(env, "job", "wait", launch["job"])
+            end = perf_counter()
+            result = json.loads(native(env, "pipeline", "status", run))
+            assert preview["started"] is False and result["state"] == "succeeded", result
+            assert programs.keys() == result["stages"].keys() == preview["stages"].keys()
+            attempts = set()
+            worker_ms = 0
+            last_exit = 0
+            for key, digest in programs.items():
+                choice = preview["stages"][key]["preferred"]
+                attempt, = result["stages"][key]["attempts"]
+                assert choice["device"] == target and choice["grant"] == key and attempt["target"] == choice
+                receipt = attempt["receipt"]
+                artifact, = receipt["artifacts"]
+                assert receipt["verified"] and receipt["program_digest"] == digest
+                assert artifact["name"] == "data.txt" and artifact["digest"] == outputs[key]
+                attempts.add(attempt["id"])
+                worker_ms += receipt["metrics"]["elapsed_ms"]
+                last_exit = max(last_exit, receipt["updated_ms"])
+            assert len(attempts) == len(programs)
+            # Both loopback workers share the controller's wall clock.
+            yield label, dict(wall_ms=(end - start) * 1000, preview_ms=(ready - start) * 1000,
+                              run_ms=(end - ready) * 1000, worker_ms=worker_ms,
+                              finalize_ms=result["updated_ms"] - last_exit,
+                              attempts=len(attempts), verified=len(outputs), grants=len(programs),
+                              model_calls=_calls(env, peer))
+
+
 def verified_samples(summary, into, tasks, digest):
     report = json.loads((into / "report.json").read_text())
     assert summary["tasks"] == summary["valid"] == summary["attempts"] == report["verified"] == tasks

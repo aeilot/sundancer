@@ -154,6 +154,21 @@ async fn send(tx: &mut SendStream, v: &Value, max: usize) -> Result<()> {
     Ok(())
 }
 
+/// Each new launch has two participants, the ledger writer and the
+/// supervisor reaper. A short job can exit while its attempt still reads
+/// as queued. In either order, only the second participant wakes readers.
+pub(super) fn completion_hint(
+    exits: tokio::sync::broadcast::Sender<Arc<str>>,
+) -> impl Fn(&str) + Clone {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let first_done = Arc::new(AtomicBool::new(false));
+    move |job| {
+        if first_done.swap(true, Ordering::AcqRel) {
+            let _ = exits.send(job.into());
+        }
+    }
+}
+
 // Subscribe before reading status. Losing a hint (lag, restart or a
 // supervisor launched by an earlier node) only delays the next check.
 pub(super) async fn wait_exit(exits: &mut tokio::sync::broadcast::Receiver<Arc<str>>, job: &str) {
@@ -365,6 +380,23 @@ impl Drop for Watch {
 mod tests {
     use super::*;
     use sundancer_pilot::quota::Quota;
+
+    #[test]
+    fn a_fast_exit_waits_for_its_own_launch_commit() {
+        let (tx, mut rx) = tokio::sync::broadcast::channel(4);
+        let commit_fast = completion_hint(tx.clone());
+        let exit_fast = commit_fast.clone();
+        let commit_slow = completion_hint(tx);
+        let exit_slow = commit_slow.clone();
+        exit_fast("fast");
+        commit_slow("slow");
+        assert!(rx.is_empty());
+        commit_fast("fast");
+        assert_eq!(&*rx.try_recv().unwrap(), "fast");
+        exit_slow("slow");
+        assert_eq!(&*rx.try_recv().unwrap(), "slow");
+        assert!(rx.is_empty());
+    }
 
     fn fixture(home: &std::path::Path) -> Result<Ledger> {
         let ledger = Ledger::open(home)?;

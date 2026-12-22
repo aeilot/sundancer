@@ -16,6 +16,16 @@ def sample(**metrics):
 
 
 class Scoring(unittest.TestCase):
+    def test_grant_sweep_checks_distinct_programs_and_includes_preview(self):
+        self.assertTrue(set(SUITES["grants"]).isdisjoint(SUITES["all"]))
+        row = sample(verified=16, attempts=16, grants=16, preview_ms=50, run_ms=950)
+        for label in SUITES["grants"]:
+            self.assertEqual(summarize(label, [row], PRICES)["verified_per_s"], 16)
+            for bad in [dict(row, grants=15), dict(row, preview_ms=1000), dict(row, attempts=17),
+                        dict(row, run_ms=0), dict(row, preview_ms=0, run_ms=1000)]:
+                with self.assertRaises(ValueError):
+                    summarize(label, [bad], PRICES)
+
     def test_many_file_trials_are_separate_and_require_the_full_manifest(self):
         self.assertEqual(len(SUITES["all"]), 7)
         self.assertNotIn("snapshot", SUITES["all"])
