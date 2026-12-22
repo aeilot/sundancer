@@ -45,17 +45,17 @@ impl Alert {
         let id = &self.id;
         let mission = &self.mission;
         match &self.kind {
-            Kind::Run => (ui_format!("Run {id}", "实验 {id}"), Action::Run(id.clone())),
+            Kind::Run => (ui_format!("Run {id}", id = id,), Action::Run(id.clone())),
             Kind::Pipeline => (
-                ui_format!("Pipeline {id}", "流水线 {id}"),
+                ui_format!("Pipeline {id}", id = id,),
                 Action::Pipeline(id.clone()),
             ),
             Kind::Plan => (
-                ui_format!("Plan {id}", "计划 {id}"),
+                ui_format!("Plan {id}", id = id,),
                 Action::ReviewPlan(mission.clone(), id.clone()),
             ),
             Kind::Script => (
-                ui_format!("Script {id}", "脚本 {id}"),
+                ui_format!("Script {id}", id = id,),
                 Action::ReviewScript(id.clone()),
             ),
             Kind::Direct(peer) => (
@@ -90,10 +90,7 @@ impl Feed {
         let p = home.join(FILE);
         ensure!(
             p.symlink_metadata().is_err() || p.symlink_metadata()?.is_file(),
-            ui_text!(
-                "expected a regular notification file",
-                "通知记录必须是普通文件"
-            )
+            ui_text!("expected a regular notification file")
         );
         let mut file = NamedTempFile::new_in(home)?;
         serde_json::to_writer(&mut file, &self.seen)?;
@@ -224,9 +221,9 @@ impl Feed {
         let a = items.next()?;
         let n = items.count();
         let prefix = if self.away.contains(&a.key()) {
-            ui_text!("While away", "离开期间")
+            ui_text!("While away")
         } else {
-            ui_text!("Update", "新动态")
+            ui_text!("Update")
         };
         let suffix = if n > 0 {
             format!("  +{n}")
@@ -251,11 +248,11 @@ impl Live {
         self.alerts
             .tick(&self.dev, &inbox, self.direct.as_mut(), true)?;
         let feed = &mut self.alerts;
-        let mut menu = picker::Picker::new(ui_text!("Notifications", "通知"));
+        let mut menu = picker::Picker::new(ui_text!("Notifications"));
         if feed.local.is_empty() && feed.direct.is_empty() {
             self.page(
-                ui_text!("Notifications", "通知"),
-                vec![ui_text!("No updates yet.", "暂无新动态。").into()],
+                ui_text!("Notifications"),
+                vec![ui_text!("No updates yet.").into()],
             );
             return Ok(());
         }
@@ -276,8 +273,7 @@ impl Live {
         feed.direct.clear();
         if feed.save(self.dev.home()).is_err() {
             self.note(ui_text!(
-                "Could not save read status. Notifications may reappear.",
-                "无法保存已读状态，通知可能再次出现。"
+                "Could not save read status. Notifications may reappear."
             ));
         }
         self.sheet = Some(Sheet::Picker(menu));

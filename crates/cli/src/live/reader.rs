@@ -42,16 +42,18 @@ pub(super) fn receipt(decision: &Value, fleet: &Fleet) -> String {
         }
     }
     let count = decision["handoffs"].as_u64().unwrap_or_default();
-    let plural = if count == 1 { "" } else { "s" };
+    let handoffs = super::language::handoffs(count);
     let unit = if complete {
         "tokens"
     } else {
-        ui_text!("reported tokens · partial", "个已上报的 Token · 部分数据")
+        ui_text!("reported tokens · partial")
     };
     let mut message = ui_format!(
-        "{}   ·   {count} handoff{plural}   ·   {total} {unit}",
-        "{}   ·   切换 {count} 次   ·   {total} {unit}",
-        labels.join(" → ")
+        "{}   ·   {handoffs}   ·   {total} {unit}",
+        labels.join(" → "),
+        handoffs = handoffs,
+        total = total,
+        unit = unit,
     );
     for reason in decision["skipped"]
         .as_array()
@@ -59,10 +61,7 @@ pub(super) fn receipt(decision: &Value, fleet: &Fleet) -> String {
         .flatten()
         .filter_map(Value::as_str)
     {
-        message.push_str(&ui_format!(
-            "   ·   Skipped {reason}",
-            "   ·   已跳过 {reason}"
-        ));
+        message.push_str(&ui_format!("   ·   Skipped {reason}", reason = reason,));
     }
     message
 }
@@ -113,7 +112,7 @@ impl Chat {
                 Some(details) => {
                     reader.add(
                         "",
-                        &ui_format!("Analysis   /   {agent}", "分析   /   {agent}"),
+                        &ui_format!("Analysis   /   {agent}", agent = agent,),
                         Style::new().fg(MINT).bold(),
                     );
                     reader.add("", &entry.text, Style::new().bold());
@@ -121,9 +120,9 @@ impl Chat {
                 }
                 None => {
                     let label = match entry.kind.as_str() {
-                        "design" => ui_text!("Design", "设计"),
-                        "plan" => ui_text!("Plan", "计划"),
-                        _ => ui_text!("Analysis", "分析"),
+                        "design" => ui_text!("Design"),
+                        "plan" => ui_text!("Plan"),
+                        _ => ui_text!("Analysis"),
                     };
                     let color = if completed { MINT } else { SUN };
                     reader.add(
@@ -183,11 +182,7 @@ impl Chat {
             }
             reader.question(field("question"));
             reader.anchor = reader.blocks.len();
-            reader.heading(&ui_format!(
-                "Master   /   {}",
-                "主 Agent   /   {}",
-                field("agent")
-            ));
+            reader.heading(&ui_format!("Master   /   {}", field("agent")));
             if let Some(model) = turn["model"].as_str() {
                 reader.add("", model, Style::new().fg(DIM));
             }
@@ -199,12 +194,12 @@ impl Chat {
                     .join("   ");
                 reader.add(
                     "",
-                    &ui_format!("Read   {paths}", "已读取   {paths}"),
+                    &ui_format!("Read   {paths}", paths = paths,),
                     Style::new().fg(DIM),
                 );
             }
             if field("state") == "thinking" {
-                reader.add("", ui_text!("Thinking…", "正在处理…"), Style::new().fg(DIM));
+                reader.add("", ui_text!("Thinking…"), Style::new().fg(DIM));
             }
             for line in field("answer").lines() {
                 reader.add("", line, Style::new().bold());
@@ -214,9 +209,9 @@ impl Chat {
                 let recipe = &exp["recipe"];
                 let split = exp["distribution"] == "split";
                 let kind = if split {
-                    ui_text!("Split", "分片")
+                    ui_text!("Split")
                 } else {
-                    ui_text!("Run on each device", "每台运行全量")
+                    ui_text!("Run on each device")
                 };
                 let count = items.len();
                 let language = recipe["language"].as_str().unwrap_or_default();
@@ -231,8 +226,7 @@ impl Chat {
                         .product::<usize>()
                         * recipe["repeats"].as_u64().unwrap_or(1) as usize
                 };
-                reader.add("",&ui_format!("{kind}   ·   {language}   ·   {count} device(s)   ·   {samples} attempt(s) each",
-                    "{kind}   ·   {language}   ·   {count} 台设备   ·   每台 {samples} 次"),Style::new().fg(BLUE).bold());
+                reader.add("",&ui_format!("{kind}   ·   {language}   ·   {count} device(s)   ·   {samples} attempt(s) each",kind=kind,language=language,count=count,samples=samples,),Style::new().fg(BLUE).bold());
                 for (index, target) in items.iter().enumerate() {
                     let label = fleet.label(target[0].as_str().unwrap_or_default());
                     let args = if split {
@@ -248,7 +242,7 @@ impl Chat {
                 }
                 reader.add(
                     "  ",
-                    &ui_format!("Outputs   {}", "输出   {}", recipe["outputs"]),
+                    &ui_format!("Outputs   {}", recipe["outputs"]),
                     Style::new().fg(DIM),
                 );
                 if field("state") == "shared" {
@@ -256,7 +250,6 @@ impl Chat {
                         "",
                         &ui_format!(
                             "Sent for review   ·   /launch {}",
-                            "已发送审批   ·   /launch {}",
                             exp["id"].as_str().unwrap_or_default()
                         ),
                         Style::new().fg(BLUE),
@@ -298,23 +291,17 @@ impl Chat {
             match field("state") {
                 "review" => reader.add(
                     "",
-                    ui_text!(
-                        "Awaiting approval   ·   /plan   ·   /dismiss",
-                        "等待批准   ·   /plan   ·   /dismiss"
-                    ),
+                    ui_text!("Awaiting approval   ·   /plan   ·   /dismiss"),
                     Style::new().fg(SUN),
                 ),
                 "accepted" if turn["progress"].is_null() => reader.add(
                     "",
-                    &ui_format!(
-                        "Accepted. Use /plan {id} to recover the launch.",
-                        "已接受。用 /plan {id} 恢复启动。"
-                    ),
+                    &ui_format!("Accepted. Use /plan {id} to recover the launch.", id = id,),
                     Style::new().fg(SUN),
                 ),
                 "declined" => reader.add(
                     "",
-                    ui_text!("Declined   ·   no work started", "已拒绝   ·   未启动任务"),
+                    ui_text!("Declined   ·   no work started"),
                     Style::new().fg(DIM),
                 ),
                 _ => {}
@@ -324,11 +311,7 @@ impl Chat {
             {
                 reader.add(
                     "",
-                    &ui_format!(
-                        "Request access   ·   /request @{}",
-                        "申请授权   ·   /request @{}",
-                        fleet.label(id)
-                    ),
+                    &ui_format!("Request access   ·   /request @{}", fleet.label(id)),
                     Style::new().fg(SUN),
                 );
             }
@@ -338,9 +321,9 @@ impl Chat {
             let report = &turn["progress"];
             if let Some(state) = report["state"].as_str() {
                 let (label, color) = match state {
-                    "succeeded" => (ui_text!("Complete", "已完成"), MINT),
+                    "succeeded" => (ui_text!("Complete"), MINT),
                     "running" | "waiting" | "pending" if turn["controller_active"] == false => {
-                        (ui_text!("Controller stopped", "控制端已停止"), SUN)
+                        (ui_text!("Controller stopped"), SUN)
                     }
                     "running" | "waiting" | "pending" => (super::language::state(state), BLUE),
                     _ => (super::language::state(state), SUN),
@@ -351,11 +334,7 @@ impl Chat {
                     Style::new().fg(color),
                 );
                 if turn["cancel_requested"] == true {
-                    reader.add(
-                        "",
-                        ui_text!("Cancellation requested", "已请求取消"),
-                        Style::new().fg(SUN),
-                    );
+                    reader.add("", ui_text!("Cancellation requested"), Style::new().fg(SUN));
                 }
             } else {
                 reader.add("", id, Style::new().fg(DIM));
@@ -402,7 +381,6 @@ impl Chat {
                         "    ",
                         &ui_format!(
                             "Verified   {}   ·   {} bytes   /results",
-                            "已校验   {}   ·   {} 字节   /results",
                             file["name"].as_str().unwrap_or_default(),
                             file["size"]
                         ),
@@ -469,7 +447,7 @@ impl Chat {
             let hint = if area.width < 56 {
                 "PgUp/PgDn"
             } else {
-                ui_text!("PgUp/PgDn Scroll    Home/End", "PgUp/PgDn 滚动    Home/End")
+                ui_text!("PgUp/PgDn Scroll    Home/End")
             };
             let bar = Rect::new(area.x, area.bottom() - 1, area.width, 1);
             frame.render_widget(Line::from(hint.fg(DIM)), bar);
@@ -516,17 +494,13 @@ impl Reader {
     }
 
     fn question(&mut self, text: &str) {
-        self.add(
-            ui_text!(" › You  ", " › 你  "),
-            text,
-            Style::new().bg(PROMPT),
-        );
+        self.add(ui_text!(" › You  "), text, Style::new().bg(PROMPT));
     }
 
     fn points(&mut self, details: AnalysisDetails) {
         for (label, prefix, points) in [
-            (ui_text!("Findings", "发现"), "•  ", details.findings),
-            (ui_text!("Next steps", "下一步"), "→  ", details.next_steps),
+            (ui_text!("Findings"), "•  ", details.findings),
+            (ui_text!("Next steps"), "→  ", details.next_steps),
         ] {
             if points.is_empty() {
                 continue;
@@ -539,10 +513,7 @@ impl Reader {
     }
 
     pub(super) fn history(scope: &str, entries: Vec<Entry>, fleet: &Fleet) -> Self {
-        let mut page = Self::new(ui_format!(
-            "Conversation   /   {scope}",
-            "对话   /   {scope}"
-        ));
+        let mut page = Self::new(ui_format!("Conversation   /   {scope}", scope = scope,));
         for entry in entries {
             let name = entry
                 .agent
@@ -561,7 +532,7 @@ impl Reader {
                 page.question(&question);
             }
             if let Some(details) = entry.details {
-                page.heading(ui_text!("Summary", "摘要"));
+                page.heading(ui_text!("Summary"));
                 page.add("", &entry.text, Style::new().bold());
                 page.points(details);
             } else {
@@ -647,14 +618,11 @@ impl Reader {
         }
         let footer = Rect::new(left, area.bottom() - 2, width, 1);
         let hint = if exiting {
-            ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
+            ui_text!("Press Ctrl+C again to exit")
         } else if width >= 66 {
-            ui_text!(
-                "↑↓ Scroll    PgUp/PgDn Page    Home/End    Esc Back",
-                "↑↓ 滚动    PgUp/PgDn 翻页    Home/End    Esc 返回"
-            )
+            ui_text!("↑↓ Scroll    PgUp/PgDn Page    Home/End    Esc Back")
         } else {
-            ui_text!("↑↓ Scroll   Esc Back", "↑↓ 滚动   Esc 返回")
+            ui_text!("↑↓ Scroll   Esc Back")
         };
         let range = format!("{}–{end} / {total}", *scroll + 1);
         frame.render_widget(Line::from(hint.fg(BLUE)), footer);

@@ -49,22 +49,16 @@ impl Fleet {
     /// A single-device action still has to resolve one unambiguous ID.
     pub(crate) fn select(&self, names: &[&str]) -> Result<Vec<String>> {
         if names.contains(&"@all") {
-            ensure!(
-                names.len() == 1,
-                ui_text!("use @all by itself", "请单独使用 @all")
-            );
+            ensure!(names.len() == 1, ui_text!("use @all by itself"));
             let mut ids = vec![self.local.clone()];
             ids.extend(self.members.keys().filter(|id| **id != self.local).cloned());
             return Ok(ids);
         }
         let mut ids = Vec::new();
         for name in names {
-            ensure!(
-                name.starts_with('@'),
-                ui_text!("choose devices with @name", "用 @name 选择设备")
-            );
+            ensure!(name.starts_with('@'), ui_text!("choose devices with @name"));
             let id = self.resolve(name)?;
-            ensure!(!ids.contains(&id), ui_text!("duplicate device", "设备重复"));
+            ensure!(!ids.contains(&id), ui_text!("duplicate device"));
             ids.push(id);
         }
         Ok(ids)
@@ -85,16 +79,15 @@ impl Fleet {
             matches.len() == 1,
             ui_format!(
                 "unknown or ambiguous device @{name}, see /fleet",
-                "设备 @{name} 不存在或名称有歧义，请查看 /fleet"
+                name = name,
             )
         );
         Ok(matches[0].0.clone())
     }
     pub(crate) fn rename(&self, dev: &Device, args: &str) -> Result<()> {
-        let (key, name) = args.split_once(' ').context(ui_text!(
-            "use /name @device arch",
-            "用法 /name @device arch"
-        ))?;
+        let (key, name) = args
+            .split_once(' ')
+            .context(ui_text!("use /name @device arch"))?;
         let id = self.resolve(key)?;
         ensure!(
             sundancer_runtime::valid_id(name)
@@ -110,7 +103,7 @@ impl Fleet {
                         .members
                         .keys()
                         .any(|other| other != &id && other.starts_with(name))),
-            ui_text!("choose a unique short name", "请选择不重复的短名称")
+            ui_text!("choose a unique short name")
         );
         let mut aliases = self.members.clone();
         aliases.insert(id, name.to_owned());

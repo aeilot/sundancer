@@ -38,10 +38,8 @@ pub(crate) fn settings(home: &Path, agent: Option<&str>, id: Option<&str>) -> Re
 
 pub(crate) fn label(home: &Path, name: &str) -> String {
     match Adapter::selected(home, name) {
-        Ok(a) => a
-            .model
-            .unwrap_or_else(|| ui_text!("CLI default", "CLI 默认模型").into()),
-        Err(_) => ui_text!("invalid model setting", "模型设置无效").into(),
+        Ok(a) => a.model.unwrap_or_else(|| ui_text!("CLI default").into()),
+        Err(_) => ui_text!("invalid model setting").into(),
     }
 }
 
@@ -101,10 +99,10 @@ pub(crate) fn choices(home: &Path, agent: &str) -> Result<Vec<Choice>> {
         }
     };
     if let Some(current) = adapter.model.as_deref() {
-        add(current, ui_text!("Current model", "当前模型"));
+        add(current, ui_text!("Current model"));
     }
-    add("default", ui_text!("CLI default", "CLI 默认模型"));
-    let recent = ui_text!("Recent model", "最近使用");
+    add("default", ui_text!("CLI default"));
+    let recent = ui_text!("Recent model");
     for value in cached(&home.join(format!("recent-models-{agent}.json")))
         .as_array()
         .into_iter()
@@ -130,7 +128,7 @@ pub(crate) fn choices(home: &Path, agent: &str) -> Result<Vec<Choice>> {
                     if item["visibility"] == "list"
                         && let Some(id) = item["slug"].as_str()
                     {
-                        add(id, ui_text!("Codex cache", "Codex 缓存"));
+                        add(id, ui_text!("Codex cache"));
                     }
                 }
             }
@@ -151,12 +149,12 @@ pub(crate) fn choices(home: &Path, agent: &str) -> Result<Vec<Choice>> {
         }
         "claude" => {
             for id in ["sonnet", "opus", "haiku"] {
-                add(id, ui_text!("Claude alias", "Claude 别名"));
+                add(id, ui_text!("Claude alias"));
             }
         }
         "gemini" => {
             for id in ["gemini-2.5-flash", "gemini-2.5-pro"] {
-                add(id, ui_text!("Example ID", "示例模型名"));
+                add(id, ui_text!("Example ID"));
             }
         }
         _ => {}

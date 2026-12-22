@@ -71,57 +71,39 @@ impl Profile {
     pub(super) fn lines(&self, app: &Live, width: usize) -> (String, Vec<String>, &'static str) {
         let local = self.peer == app.fleet.local;
         let name = app.fleet.label(&self.peer);
-        let title = ui_format!("Device   /   @{name}", "设备   /   @{name}");
+        let title = ui_format!("Device   /   @{name}", name = name,);
         if let Some(text) = &self.editing {
             let mut lines = vec![
-                ui_text!("Local nickname", "本地昵称").into(),
+                ui_text!("Local nickname").into(),
                 format!("› @{text}▏"),
-                ui_text!(
-                    "1–22 letters, digits, - or _",
-                    "1–22 个英文字母、数字、- 或 _"
-                )
-                .into(),
+                ui_text!("1–22 letters, digits, - or _").into(),
             ];
             if let Some(message) = &self.error {
                 lines.push(message.clone());
             }
             lines.push(self.peer.clone());
-            return (
-                title,
-                lines,
-                ui_text!("Enter Save   Esc Back", "Enter 保存   Esc 返回"),
-            );
+            return (title, lines, ui_text!("Enter Save   Esc Back"));
         }
         let mut lines = vec![];
         let Some(obs) = &self.data else {
-            lines.push(ui_format!(
-                "@{name}   ·   unavailable",
-                "@{name}   ·   不可用"
-            ));
+            lines.push(ui_format!("@{name}   ·   unavailable", name = name,));
             if local {
                 lines.push(
-                    ui_text!(
-                        "No local worker response. Press S to review starting one.",
-                        "本机工作节点没有响应。按 S 查看启动选项。"
-                    )
-                    .into(),
+                    ui_text!("No local worker response. Press S to review starting one.").into(),
                 );
                 lines.push(app.setup.summary());
             } else {
-                lines.push(ui_text!("Check /node on the other device. If its address changed, press F to enter a new route.", "请在另一台设备上检查 /node。如果地址已变更，按 F 填写新地址。").into());
-                lines.push(ui_text!("N Rename   ·   F Route", "N 改名   ·   F 地址").into());
+                lines.push(ui_text!("Check /node on the other device. If its address changed, press F to enter a new route.").into());
+                lines.push(ui_text!("N Rename   ·   F Route").into());
             }
             lines.push(self.peer.clone());
             return (
                 title,
                 lines,
                 if local {
-                    ui_text!("S Start   R Retry   Esc", "S 启动   R 重试   Esc")
+                    ui_text!("S Start   R Retry   Esc")
                 } else {
-                    ui_text!(
-                        "N Name   F Route   R Retry   Esc",
-                        "N 改名   F 地址   R 重试   Esc"
-                    )
+                    ui_text!("N Name   F Route   R Retry   Esc")
                 },
             );
         };
@@ -132,7 +114,6 @@ impl Profile {
         let version = c["version"].as_str().unwrap_or("unknown");
         lines.push(ui_format!(
             "Online   ·   {} {}   ·   Sundancer {}",
-            "在线   ·   {} {}   ·   Sundancer {}",
             value(&c["os"]),
             value(&c["arch"]),
             preview(version, 32)
@@ -140,49 +121,23 @@ impl Profile {
         if version != env!("CARGO_PKG_VERSION") || c["nearby_pairing"] != true {
             lines.push(ui_format!(
                 "Version mismatch   ·   UI {}. Finish active work, update and restart the worker.",
-                "版本不匹配   ·   界面版本 {}。请等待当前任务完成，再更新并重启工作节点。",
                 env!("CARGO_PKG_VERSION")
             ));
             if c["nearby_pairing"] != true {
-                lines.push(
-                    ui_text!(
-                        "Invitation only   ·   use M in /pair.",
-                        "仅支持邀请配对   ·   在 /pair 中按 M。"
-                    )
-                    .into(),
-                );
+                lines.push(ui_text!("Invitation only   ·   use M in /pair.").into());
             }
             lines.push(if local {
-                ui_text!(
-                    "Press U to review restarting the local worker.",
-                    "按 U 确认重启本机工作节点。"
-                )
-                .into()
+                ui_text!("Press U to review restarting the local worker.").into()
             } else {
-                ui_text!(
-                    "Use /restart on that device after active work finishes.",
-                    "请在该设备上等待任务完成，再输入 /restart。"
-                )
-                .into()
+                ui_text!("Use /restart on that device after active work finishes.").into()
             });
         }
         if !local {
-            lines.push(
-                ui_text!(
-                    "N Rename   ·   T Tasks   ·   G Grants",
-                    "N 改名   ·   T 任务   ·   G 授权"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("N Rename   ·   T Tasks   ·   G Grants").into());
         }
-        lines.push(ui_format!(
-            "System   {}",
-            "系统   {}",
-            value(&r["os_version"])
-        ));
+        lines.push(ui_format!("System   {}", value(&r["os_version"])));
         lines.push(ui_format!(
             "CPU   {}   ·   {} logical",
-            "CPU   {}   ·   {} 个逻辑核心",
             value(&r["cpu_model"]),
             count(&c["parallelism"])
         ));
@@ -194,14 +149,14 @@ impl Profile {
             .map_or("—".into(), |n| format!("{n:.2}"));
         lines.push(ui_format!(
             "RAM   {ram}   ·   GPU   {}",
-            "内存   {ram}   ·   GPU   {}",
-            value(&r["gpu_vendor"])
+            value(&r["gpu_vendor"]),
+            ram = ram,
         ));
         lines.push(ui_format!(
             "Load 1m   {load}   ·   {} running   ·   {} queued",
-            "1 分钟负载   {load}   ·   {} 个运行中   ·   {} 个排队中",
             count(&r["running"]),
-            count(&r["queued"])
+            count(&r["queued"]),
+            load = load,
         ));
         let tools = r["runtimes"]
             .as_array()
@@ -213,21 +168,20 @@ impl Profile {
             .join(", ");
         lines.push(ui_format!(
             "Runtimes   {}",
-            "运行环境   {}",
             if tools.is_empty() { "unknown" } else { &tools }
         ));
         if local {
             lines.push(app.setup.summary());
         }
         let analysts = if obs.agents.is_empty() {
-            ui_text!("none available", "暂无可用项").into()
+            ui_text!("none available").into()
         } else {
             obs.agents.join(", ")
         };
         lines.push(ui_format!(
             "Analysts   {}   ·   {analysts}",
-            "分析 Agent   {}   ·   {analysts}",
-            self.mission
+            self.mission,
+            analysts = analysts,
         ));
         let active = obs
             .grants
@@ -238,34 +192,24 @@ impl Profile {
             .count();
         lines.push(ui_format!(
             "Grants   {active} usable for {}   ·   {} listed",
-            "授权   {active} 个可用于 {}   ·   共列出 {} 个",
             self.mission,
-            obs.grants.len()
+            obs.grants.len(),
+            active = active,
         ));
         if obs.grants.iter().any(|g| {
             g.mission == self.mission && (g.expires_ms <= now_ms() || g.remaining_runs == Some(0))
         }) {
-            lines.push(
-                ui_text!(
-                    "Grant expired or spent. Press A to request new access.",
-                    "授权已过期或次数已用完。按 A 重新申请。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Grant expired or spent. Press A to request new access.").into());
         }
         if active == 0 {
             lines.push(
-                ui_text!(
-                    "No usable program. Press A to prepare a request for review.",
-                    "当前项目没有可用程序。按 A 准备授权申请。"
-                )
-                .into(),
+                ui_text!("No usable program. Press A to prepare a request for review.").into(),
             );
         }
         if let Some(tasks) = obs.tasks.as_ref().and_then(|t| t["tasks"].as_array()) {
-            lines.push(ui_text!("Recent tasks", "最近任务").into());
+            lines.push(ui_text!("Recent tasks").into());
             if tasks.is_empty() {
-                lines.push(ui_text!("No visible tasks.", "没有可见任务。").into());
+                lines.push(ui_text!("No visible tasks.").into());
             }
             for t in tasks.iter().take(5) {
                 lines.push(format!(
@@ -281,20 +225,11 @@ impl Profile {
             title,
             lines,
             if width < 50 {
-                ui_text!(
-                    "T Tasks  G Grants  R Refresh  Esc",
-                    "T 任务  G 授权  R 刷新  Esc"
-                )
+                ui_text!("T Tasks  G Grants  R Refresh  Esc")
             } else if local {
-                ui_text!(
-                    "G Grants   A Request   T Tasks   R Refresh   Esc",
-                    "G 授权   A 申请   T 任务   R 刷新   Esc"
-                )
+                ui_text!("G Grants   A Request   T Tasks   R Refresh   Esc")
             } else {
-                ui_text!(
-                    "N Rename   G Grants   A Request   T Tasks   R Refresh   Esc",
-                    "N 改名   G 授权   A 申请   T 任务   R 刷新   Esc"
-                )
+                ui_text!("N Rename   G Grants   A Request   T Tasks   R Refresh   Esc")
             },
         )
     }
@@ -307,7 +242,7 @@ impl Profile {
     ) -> Result<()> {
         ensure!(
             app.fleet.members.contains_key(&self.peer),
-            ui_text!("device is no longer paired", "设备已解除配对")
+            ui_text!("device is no longer paired")
         );
         let local = self.peer == app.fleet.local;
         if let Some(text) = &mut self.editing {
@@ -318,13 +253,13 @@ impl Profile {
                     let fleet = Fleet::read(&app.dev)?;
                     ensure!(
                         fleet.members.contains_key(&self.peer),
-                        ui_text!("device is no longer paired", "设备已解除配对")
+                        ui_text!("device is no longer paired")
                     );
                     match fleet.rename(&app.dev, &format!("@{} {text}", self.peer)) {
                         Ok(()) => {
                             self.editing = None;
                             app.refresh()?;
-                            app.note(ui_text!("Device name updated.", "已更新设备名称。"));
+                            app.note(ui_text!("Device name updated."));
                         }
                         Err(e) => self.error = Some(e.to_string()),
                     }
@@ -384,14 +319,13 @@ impl Profile {
                 Char('f' | 'F') if pressed && !local && self.data.is_none() => {
                     app.editor.paste(&format!("/route @{} ", self.peer))?;
                     app.note(ui_text!(
-                        "Add HOST:PORT, then press Enter to verify the device.",
-                        "请补全 HOST:PORT，再按 Enter 验证设备。"
+                        "Add HOST:PORT, then press Enter to verify the device."
                     ));
                     return Ok(());
                 }
                 Char('s' | 'S') if pressed && local && self.data.is_none() => {
                     app.scroll = 0;
-                    app.sheet=Some(Sheet::Confirm(ui_text!("Start local worker?", "要启动本机工作节点吗？").into(),vec![ui_text!("Allow paired devices to contact this workspace using their existing grants.", "允许已配对设备按已有授权访问此工作区。").into(),ui_text!("The worker stays online when this terminal closes.", "关闭终端后，工作节点会继续在线。").into()],Work::Serve));
+                    app.sheet=Some(Sheet::Confirm(ui_text!("Start local worker?").into(),vec![ui_text!("Allow paired devices to contact this workspace using their existing grants.").into(),ui_text!("The worker stays online when this terminal closes.").into()],Work::Serve));
                     return Ok(());
                 }
                 _ => app.scroll_page(key),
@@ -416,7 +350,7 @@ impl Live {
     pub(super) fn open_device(&mut self, id: String) -> Result<()> {
         ensure!(
             self.fleet.members.contains_key(&id),
-            ui_text!("device is no longer paired", "设备已解除配对")
+            ui_text!("device is no longer paired")
         );
         self.dispatch(Work::Device(id.clone(), self.mission_name()))?;
         if self.new_peer.as_ref() == Some(&id) {
@@ -425,15 +359,15 @@ impl Live {
         Ok(())
     }
     pub(super) fn choose_device(&mut self) -> Result<()> {
-        let mut menu = picker::Picker::new(ui_text!("Device details", "设备详情"));
+        let mut menu = picker::Picker::new(ui_text!("Device details"));
         for (id, alias) in &self.fleet.members {
             let state = if id == &self.fleet.local {
-                ui_text!("this device", "本机")
+                ui_text!("this device")
             } else {
                 match self.availability.status(id) {
-                    Some((true, _)) => ui_text!("online", "在线"),
-                    Some((false, _)) => ui_text!("unreachable", "无法连接"),
-                    None => ui_text!("paired", "已配对"),
+                    Some((true, _)) => ui_text!("online"),
+                    Some((false, _)) => ui_text!("unreachable"),
+                    None => ui_text!("paired"),
                 }
             };
             menu.add(

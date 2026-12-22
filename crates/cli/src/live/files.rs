@@ -57,7 +57,7 @@ impl Entry {
             valid_name(&self.name)
                 && self.digest.len() == 64
                 && self.digest.bytes().all(|b| b.is_ascii_hexdigit()),
-            ui_text!("invalid output receipt", "输出文件回执无效")
+            ui_text!("invalid output receipt")
         );
         Ok(())
     }
@@ -87,10 +87,7 @@ impl Entry {
         };
         ensure!(
             data["size"] == self.size && data["digest"] == self.digest,
-            ui_text!(
-                "result no longer matches this receipt",
-                "结果与此回执不再匹配"
-            )
+            ui_text!("result no longer matches this receipt")
         );
         Ok(data["content"]
             .as_str()
@@ -104,10 +101,7 @@ impl Entry {
             let path = PathBuf::from(path);
             ensure!(
                 path.is_absolute(),
-                ui_text!(
-                    "SUNDANCER_DOWNLOADS must be an absolute directory",
-                    "SUNDANCER_DOWNLOADS 必须为绝对目录"
-                )
+                ui_text!("SUNDANCER_DOWNLOADS must be an absolute directory")
             );
             path
         } else {
@@ -116,10 +110,7 @@ impl Entry {
         ensure!(
             root.to_str()
                 .is_some_and(|s| s.chars().all(sundancer_runtime::review::printable)),
-            ui_text!(
-                "choose a printable download path",
-                "请选择不含控制字符的下载路径"
-            )
+            ui_text!("choose a printable download path")
         );
         Ok(root)
     }
@@ -128,26 +119,14 @@ impl Entry {
         let dir = self.destination()?;
         app.scroll = 0;
         app.sheet = Some(Sheet::Confirm(
-            ui_text!("Download this result?", "下载此结果吗？").into(),
+            ui_text!("Download this result?").into(),
             vec![
                 self.label(),
-                ui_format!(
-                    "File   {}   ·   {} bytes",
-                    "文件   {}   ·   {} 字节",
-                    self.name,
-                    self.size
-                ),
+                ui_format!("File   {}   ·   {} bytes", self.name, self.size),
                 format!("SHA-256   {}", self.digest),
-                ui_format!(
-                    "Save to   {}",
-                    "保存到   {}",
-                    dir.join(&self.name).display()
-                ),
-                ui_text!(
-                    "Verify the bytes before saving. Existing files will not be overwritten.",
-                    "保存前会校验文件内容。不会覆盖已有文件。"
-                )
-                .into(),
+                ui_format!("Save to   {}", dir.join(&self.name).display()),
+                ui_text!("Verify the bytes before saving. Existing files will not be overwritten.")
+                    .into(),
             ],
             Work::File(Action::Save(Box::new(self), dir)),
         ));
@@ -160,8 +139,7 @@ impl Entry {
         ensure!(
             matches!(target.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
             ui_text!(
-                "output already exists or is inaccessible; choose another SUNDANCER_DOWNLOADS directory",
-                "文件已存在或不可访问，请更换 SUNDANCER_DOWNLOADS 目录"
+                "output already exists or is inaccessible; choose another SUNDANCER_DOWNLOADS directory"
             )
         );
         match &self.origin {
@@ -203,7 +181,7 @@ impl Action {
             Self::Save(entry, dir) => {
                 entry.save(dev, &dir).await?;
                 Ok(Answer::Page(
-                    ui_text!("Download verified", "下载已校验").into(),
+                    ui_text!("Download verified").into(),
                     vec![
                         dir.join(&entry.name).display().to_string(),
                         format!("SHA-256   {}", entry.digest),
@@ -272,7 +250,6 @@ impl Table {
         }
         let mut lines = vec![ui_format!(
             "{} records   ·   columns {}–{} / {}",
-            "{} 条记录   ·   第 {}–{} 列，共 {} 列",
             self.count,
             start + 1,
             start + cols.len(),
@@ -299,13 +276,7 @@ impl Table {
             }
         }
         if self.count > self.rows.len() {
-            lines.push(
-                ui_text!(
-                    "Showing the first 200 records. Download for all rows.",
-                    "仅显示前 200 条记录。可下载完整文件。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Showing the first 200 records. Download for all rows.").into());
         }
         lines
     }
@@ -367,35 +338,26 @@ impl View {
             lines.push(if file.size > INLINE_LIMIT {
                 ui_format!(
                     "{} bytes   ·   over 128 KiB. Verification runs on download.",
-                    "{} 字节   ·   超过 128 KiB。下载时校验。",
                     file.size
                 )
             } else {
-                ui_format!(
-                    "Verified   {} bytes   ·   binary file",
-                    "已校验   {} 字节   ·   二进制文件",
-                    file.size
-                )
+                ui_format!("Verified   {} bytes   ·   binary file", file.size)
             });
-            return (
-                file.name.clone(),
-                lines,
-                ui_text!("D Download   Esc Close", "D 下载   Esc 关闭"),
-            );
+            return (file.name.clone(), lines, ui_text!("D Download   Esc Close"));
         };
         let mode = if self.raw {
-            ui_text!("Raw text", "原文")
+            ui_text!("Raw text")
         } else if self.table.is_some() {
-            ui_text!("Table", "表格")
+            ui_text!("Table")
         } else if self.pretty.is_some() {
             "JSON"
         } else {
-            ui_text!("Text", "文本")
+            ui_text!("Text")
         };
         lines.push(ui_format!(
             "Verified   {} bytes   ·   {mode}",
-            "已校验   {} 字节   ·   {mode}",
-            file.size
+            file.size,
+            mode = mode,
         ));
         lines.push(String::new());
         if !self.raw
@@ -416,32 +378,18 @@ impl View {
                     .map(|(i, s)| format!("{:>4}  │  {}", i + 1, preview(s, 2048))),
             );
             if rows.next().is_some() {
-                lines.push(
-                    ui_text!(
-                        "Showing first 1000 lines. Download for the full file.",
-                        "仅显示前 1000 行。可下载完整文件。"
-                    )
-                    .into(),
-                );
+                lines
+                    .push(ui_text!("Showing first 1000 lines. Download for the full file.").into());
             }
         }
         let hint = if width < 48 {
-            ui_text!("D Save   V Raw   ←→   Esc", "D 保存   V 原文   ←→   Esc")
+            ui_text!("D Save   V Raw   ←→   Esc")
         } else if self.raw {
-            ui_text!(
-                "V Formatted   D Download   Esc Close",
-                "V 格式化   D 下载   Esc 关闭"
-            )
+            ui_text!("V Formatted   D Download   Esc Close")
         } else if self.table.is_some() {
-            ui_text!(
-                "←→ Columns   V Raw   D Download   Esc Close",
-                "←→ 切换列   V 原文   D 下载   Esc 关闭"
-            )
+            ui_text!("←→ Columns   V Raw   D Download   Esc Close")
         } else {
-            ui_text!(
-                "V Raw   D Download   ↑↓ Scroll   Esc Close",
-                "V 原文   D 下载   ↑↓ 滚动   Esc 关闭"
-            )
+            ui_text!("V Raw   D Download   ↑↓ Scroll   Esc Close")
         };
         (file.name.clone(), lines, hint)
     }
@@ -451,27 +399,24 @@ impl Live {
     fn file_list(&mut self, entries: Vec<Entry>, more: Option<(String, u32)>) -> Result<()> {
         if entries.is_empty() {
             self.page(
-                ui_text!("Results", "结果"),
-                vec![ui_text!("No results collected yet.", "暂未收集到结果。").into()],
+                ui_text!("Results"),
+                vec![ui_text!("No results collected yet.").into()],
             );
         } else {
-            let mut menu = picker::Picker::new(ui_text!(
-                "Results   /   select to preview",
-                "结果   /   选择文件预览"
-            ));
+            let mut menu = picker::Picker::new(ui_text!("Results   /   select to preview"));
             for file in entries {
                 file.validate()?;
                 menu.add(
                     file.name.clone(),
                     file.label(),
-                    ui_format!("{} bytes", "{} 字节", file.size),
+                    ui_format!("{} bytes", file.size),
                     picker::Action::File(Box::new(file)),
                 );
             }
             if let Some((run, offset)) = more {
                 menu.add(
-                    ui_text!("More results", "更多结果"),
-                    ui_text!("See the next 50 files", "查看下 50 个文件"),
+                    ui_text!("More results"),
+                    ui_text!("See the next 50 files"),
                     "→",
                     picker::Action::MoreFiles(run, offset),
                 );
@@ -504,7 +449,7 @@ impl Live {
         let t = self
             .direct
             .as_ref()
-            .context(ui_text!("no direct task selected", "尚未选择任务"))?;
+            .context(ui_text!("no direct task selected"))?;
         let origin = Origin::Task {
             peer: t.field("device").into(),
             mission: t.field("mission").into(),
@@ -553,7 +498,7 @@ impl Live {
         }
         ensure!(
             selected.is_none(),
-            ui_text!("not a collected pipeline output", "未收集到该流水线输出")
+            ui_text!("not a collected pipeline output")
         );
         self.file_list(entries, None)
     }
@@ -567,9 +512,7 @@ impl Live {
             [] if self.thread.is_some() => {
                 let mut entries = vec![];
                 for p in Pipelines::open(self.dev.home())?.list(self.thread.as_deref(), 20)? {
-                    let id = p["id"]
-                        .as_str()
-                        .context(ui_text!("missing pipeline", "缺少流水线"))?;
+                    let id = p["id"].as_str().context(ui_text!("missing pipeline"))?;
                     for a in p["artifacts"]
                         .as_array()
                         .into_iter()
@@ -581,20 +524,15 @@ impl Live {
                                 id: id.into(),
                                 stage: a["stage"]
                                     .as_str()
-                                    .context(ui_text!("missing stage", "缺少阶段"))?
+                                    .context(ui_text!("missing stage"))?
                                     .into(),
                             },
-                            name: a["name"]
-                                .as_str()
-                                .context(ui_text!("missing file", "缺少文件"))?
-                                .into(),
+                            name: a["name"].as_str().context(ui_text!("missing file"))?.into(),
                             digest: a["digest"]
                                 .as_str()
-                                .context(ui_text!("missing digest", "缺少摘要"))?
+                                .context(ui_text!("missing digest"))?
                                 .into(),
-                            size: a["size"]
-                                .as_u64()
-                                .context(ui_text!("missing file size", "缺少文件大小"))?,
+                            size: a["size"].as_u64().context(ui_text!("missing file size"))?,
                         });
                     }
                 }
@@ -609,8 +547,7 @@ impl Live {
             }
             [] if let Some(run) = self.current.clone() => self.sample_files(&run, 0),
             _ => bail!(ui_text!(
-                "use /results ID, /results run ID or /results task",
-                "用法 /results ID、/results run ID 或 /results task"
+                "use /results ID, /results run ID or /results task"
             )),
         }
     }
@@ -620,24 +557,18 @@ impl Live {
         let (id, stderr) = match words.as_slice() {
             [id] => (*id, false),
             [id, "--stderr"] => (*id, true),
-            _ => bail!(ui_text!(
-                "use /logs JOB [--stderr], see /jobs",
-                "用法 /logs JOB [--stderr]，可在 /jobs 中查看作业"
-            )),
+            _ => bail!(ui_text!("use /logs JOB [--stderr], see /jobs")),
         };
         let mut bytes = vec![];
         let skipped =
             Store::open(self.dev.home())?.log_tail(id, stderr, Some(32 * 1024), &mut bytes)?;
         let mut lines = vec![ui_format!(
             "{}   ·   {skipped} earlier bytes omitted",
-            "{}   ·   已省略前 {skipped} 字节",
-            if stderr { "stderr" } else { "stdout" }
+            if stderr { "stderr" } else { "stdout" },
+            skipped = skipped,
         )];
         lines.extend(String::from_utf8_lossy(&bytes).lines().map(String::from));
-        self.page(
-            &ui_format!("Local log   /   {id}", "本机日志   /   {id}"),
-            lines,
-        );
+        self.page(&ui_format!("Local log   /   {id}", id = id,), lines);
         self.scroll = usize::MAX;
         Ok(())
     }

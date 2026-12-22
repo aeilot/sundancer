@@ -192,8 +192,14 @@ class Terminal:
             elif ch >= " ":
                 size = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
                 if 0 <= self.x < self.cols and 0 <= self.y < self.rows:
-                    if self.x + 1 < self.cols and self.cells[self.y][self.x + 1] == "":
-                        self.cells[self.y][self.x + 1] = " "
+                    # Overwriting either half of a wide glyph clears the
+                    # other half. A two-column replacement can overlap the
+                    # first half of another glyph one cell to its right.
+                    if self.x and self.cells[self.y][self.x] == "":
+                        self.cells[self.y][self.x - 1] = " "
+                    after = self.x + size
+                    if after < self.cols and self.cells[self.y][after] == "":
+                        self.cells[self.y][after] = " "
                     self.cells[self.y][self.x] = ch
                     self.styles[self.y][self.x] = self.color, self.background, self.bold
                     # A wide glyph also overwrites the previous cell to its right.

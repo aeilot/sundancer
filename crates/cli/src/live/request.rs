@@ -9,13 +9,10 @@ use sundancer_runtime::review::{Dispatch, Limits, Recipe, printable};
 
 fn fields() -> [&'static str; 4] {
     [
-        ui_text!(
-            "Script (.py .sh .bash .js .rb)",
-            "脚本 (.py .sh .bash .js .rb)"
-        ),
-        ui_text!("Output names", "输出文件名"),
-        ui_text!("Arguments (optional)", "参数（可选）"),
-        ui_text!("Timeout in seconds", "超时秒数"),
+        ui_text!("Script (.py .sh .bash .js .rb)"),
+        ui_text!("Output names"),
+        ui_text!("Arguments (optional)"),
+        ui_text!("Timeout in seconds"),
     ]
 }
 pub(super) struct Form {
@@ -32,7 +29,6 @@ impl Form {
         let mut lines = vec![super::render::preview(
             &ui_format!(
                 "@{}   ·   {}   ·   1 run",
-                "@{}   ·   {}   ·   运行 1 次",
                 fleet.label(&self.peer),
                 self.mission
             ),
@@ -63,36 +59,25 @@ impl Form {
             lines.push(format!("{label}{value}{tail}"));
         }
         if let Some(err) = &self.error {
-            lines.push(ui_format!("Check   {err}", "请检查   {err}"));
+            lines.push(ui_format!("Check   {err}", err = err,));
         }
-        lines.extend([ui_text!("Use a local file path. Separate names and literal arguments with spaces. Quote values containing spaces.", "请输入本地文件路径。文件名和参数用空格分隔，含空格的值请加引号。").into(),
-            ui_text!("Review the exact source and permissions before sending. No model calls.", "发送前请核对完整源码和权限。本操作不调用模型。").into(), self.peer.clone()]);
+        lines.extend([ui_text!("Use a local file path. Separate names and literal arguments with spaces. Quote values containing spaces.").into(),
+            ui_text!("Review the exact source and permissions before sending. No model calls.").into(), self.peer.clone()]);
         (
-            ui_text!("Request access", "申请授权").into(),
+            ui_text!("Request access").into(),
             lines,
             if width < 49 {
-                ui_text!(
-                    "Tab Next   Enter Review   Esc",
-                    "Tab 下一项   Enter 审阅   Esc"
-                )
+                ui_text!("Tab Next   Enter Review   Esc")
             } else {
-                ui_text!(
-                    "↑↓ Field   Ctrl+U Clear   Enter Review   Esc",
-                    "↑↓ 选择   Ctrl+U 清空   Enter 审阅   Esc"
-                )
+                ui_text!("↑↓ Field   Ctrl+U Clear   Enter Review   Esc")
             },
         )
     }
     pub(super) fn input(&mut self, s: &str) {
         let field = &mut self.fields[self.selected];
         if s.contains("sd1.") || field.len() + s.len() > 2048 || !s.chars().all(printable) {
-            self.error = Some(
-                ui_text!(
-                    "Use one line without invitations or control characters.",
-                    "请输入单行内容，不含邀请或控制字符。"
-                )
-                .into(),
-            );
+            self.error =
+                Some(ui_text!("Use one line without invitations or control characters.").into());
         } else {
             field.push_str(s);
             self.error = None;
@@ -107,7 +92,7 @@ impl Form {
     ) -> Result<()> {
         ensure!(
             app.fleet.members.contains_key(&self.peer),
-            ui_text!("device is no longer paired", "设备已解除配对")
+            ui_text!("device is no longer paired")
         );
         if clear {
             self.fields[self.selected].clear();
@@ -144,44 +129,26 @@ impl Form {
         let [script, output, args, seconds] = &self.fields;
         ensure!(
             !self.fields.iter().any(|s| s.contains("sd1.")),
-            ui_text!("remove private invitations", "请移除私密邀请")
+            ui_text!("remove private invitations")
         );
         let path = app.workspace.path().join(script);
         let language = sundancer_runtime::review::Script::from_path(&path)
-            .context(ui_text!(
-                "choose a .py, .sh, .bash, .js or .rb file",
-                "请选择 .py、.sh、.bash、.js 或 .rb 文件"
-            ))?
+            .context(ui_text!("choose a .py, .sh, .bash, .js or .rb file"))?
             .name;
-        let outputs = shlex::split(output).context(ui_text!(
-            "unclosed quote in outputs",
-            "输出文件名中的引号未闭合"
-        ))?;
+        let outputs = shlex::split(output).context(ui_text!("unclosed quote in outputs"))?;
         ensure!(
             (1..=16).contains(&outputs.len()),
-            ui_text!(
-                "name 1 to 16 expected output files",
-                "请填写 1 至 16 个预期输出文件名"
-            )
+            ui_text!("name 1 to 16 expected output files")
         );
-        let values = shlex::split(args).context(ui_text!(
-            "unclosed quote in arguments",
-            "参数中的引号未闭合"
-        ))?;
+        let values = shlex::split(args).context(ui_text!("unclosed quote in arguments"))?;
         let timeout = seconds
             .parse::<u64>()
-            .context(ui_text!("choose a timeout in seconds", "请填写超时秒数"))?;
+            .context(ui_text!("choose a timeout in seconds"))?;
         ensure!(
             (1..=86400).contains(&timeout),
-            ui_text!(
-                "timeout must be 1–86400 seconds",
-                "超时应在 1 至 86400 秒之间"
-            )
+            ui_text!("timeout must be 1–86400 seconds")
         );
-        ensure!(
-            path.is_file(),
-            ui_text!("choose a regular source file", "请选择普通脚本文件")
-        );
+        ensure!(path.is_file(), ui_text!("choose a regular source file"));
         let mut source = String::new();
         File::open(path)?.take(65537).read_to_string(&mut source)?;
         let recipe = Recipe {
@@ -218,7 +185,6 @@ pub(super) async fn preview(dev: &Device, fleet: &Fleet, request: Dispatch) -> R
         .with_context(|| {
             ui_format!(
                 "Worker unavailable. Use /device @{} to check the connection.",
-                "工作节点不可用。用 /device @{} 检查连接。",
                 fleet.label(id)
             )
         })?;
@@ -226,10 +192,7 @@ pub(super) async fn preview(dev: &Device, fleet: &Fleet, request: Dispatch) -> R
     ensure!(
         info["script_review"] == true
             && (info["single_script"] == true || !offer.recipe.params.is_empty()),
-        ui_text!(
-            "update the worker to support this script request",
-            "请更新工作节点以支持此脚本申请"
-        )
+        ui_text!("update the worker to support this script request")
     );
     ensure!(
         request
@@ -243,17 +206,11 @@ pub(super) async fn preview(dev: &Device, fleet: &Fleet, request: Dispatch) -> R
                     .is_some_and(|list| list.iter().any(|v| v == s.runtime))
             })
             || (request.local.is_none() && info["guest_review"] == true),
-        ui_text!(
-            "interpreter unavailable on this device",
-            "此设备上没有可用的解释器"
-        )
+        ui_text!("interpreter unavailable on this device")
     );
     let notes = vec![
-        ui_text!(
-            "Continue in mission chat after approval. Starting still requires confirmation.",
-            "获批后回到项目对话，仍需单独确认才能启动。"
-        )
-        .into(),
+        ui_text!("Continue in mission chat after approval. Starting still requires confirmation.")
+            .into(),
     ];
     share::dispatch_page(fleet, request, notes)
 }
@@ -262,7 +219,7 @@ impl Live {
     pub(super) fn request_script(&mut self, peer: &str, mission: &str) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         self.dev.member(peer)?;
         self.scroll = 0;
@@ -286,10 +243,7 @@ impl Live {
         {
             return self.request_script(&peer, &mission);
         }
-        let mut menu = picker::Picker::new(ui_text!(
-            "Request access   /   choose a device",
-            "申请授权   /   选择设备"
-        ));
+        let mut menu = picker::Picker::new(ui_text!("Request access   /   choose a device"));
         for (id, name) in &self.fleet.members {
             menu.add(
                 format!("@{name}"),

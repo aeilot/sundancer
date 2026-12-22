@@ -1,0 +1,59 @@
+空行按 ↓ 或 Enter 選擇操作
+Tab 顯示或隱藏控制面板   ·   Shift+Tab 切換訊息模式
+/language [auto|en|zh|zh-TW|ja|ko|es]   介面語言
+/theme   ↑↓ 預覽   Enter 本次使用   S 儲存   Esc 返回   ·   /theme reset
+
+先用對話明確目標。切到計劃模式後再請求方案。
+/chat MISSION   跨裝置對話   ·   /chats 切換   ·   /chat off 返回執行
+/plan [ID]   審閱提案   ·   /dismiss [ID] 拒絕
+/model   ↑↓ 選擇 Agent   Enter 沿用目前模型   → 展開模型   ← 返回
+/model AGENT ID   儲存預設模型。輸入 @ 僅為本條訊息選擇。
+@claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
+@all 包含本機與已配對裝置。分享前請核對清單。
+/open PATH   開啟目錄   ·   /trust [off|session|always]
+信任後，主 Agent 可以自行讀取部分文字併傳送給模型提供商。
+/setup   檢查本機 Agent，分別確認安裝和登入。
+/agents   選擇主 Agent   ·   S 設定   ·   /usage 用量與限額
+/agents allow AGENT [CALLS]   ·   /agents list   ·   /agents revoke AGENT
+/mcp   接入設定   ·   設定頁 I 完整安裝，O 只讀，U 移除
+
+/node   啟動本機工作節點   ·   /restart 確認重新啟動
+/pair   兩端開啟，選擇所有者，按 Enter 再按 Y。所有者按 R 審閱。
+C 複製私密邀請   ·   M 手動   ·   V 顯示   ·   /join 貼上
+/fleet   請在兩端核對完整 ID。Y 核准   N 拒絕
+/device @arch   N 改名   G 授權   T 任務   R 重新整理
+/doctor   檢查連線   ·   /route @arch HOST:PORT 驗證新位址
+/name @device arch   ·   /approve PREFIX   ·   /reject PREFIX
+
+/start   試跑 CPU 對比，無需模型
+/request [@name]   審閱指令碼。核准與啟動分別確認。
+/draft sh @claude GOAL   ·   /drafts [ID]   ·   /design @codex @all GOAL
+/send squares @arch n=1..3 x2 --draft ID
+/send bench @local @arch n=1..3 --script bench.sh --output data.csv
+/inbox   ·   /review ID   ·   /decline ID   ·   /sent   ·   /launch ID
+/docker   為新的本機授權選擇離線新容器，或可信的執行中容器。
+/docker image NAME   ·   /docker container NAME   ·   /docker native
+/microvm PATH   實驗性 BoxLite，使用本機 Linux OCI 目錄   ·   /microvm off
+原生指令碼使用工作節點賬戶權限，沒有作業系統沙箱。用 ↓、PgDn 或 End 讀完原始碼。
+/grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
+/grants   Enter 詳情   T 準備任務   L 任務   ·   /grants here   ·   /revoke ID
+
+/alerts   結果與待審批事項   ·   /activity [MISSION] 最近工作
+/task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID
+/tasks @arch   ·   /tasks @arch MISSION ID   ·   /results task
+/pipeline start FILE   檢查階段、裝置分配和授權預算
+/pipeline ID   ·   /pipeline read ID STAGE FILE   ·   /pipeline resume ID   ·   /pipeline cancel ID
+/results [ID]   預覽已驗證的檔案   ·   /jobs   ·   /logs JOB [--stderr]
+
+/run compare mib=1..10 x5 --each --expect benchmark.json
+追加 @local @arch 指定兩台裝置。省略 --each 即共享隊列。
+使用 --offline 時，等待全部工作節點確認後再斷開。
+--top 3 --retest 5   每台裝置復測最快的三組，各五次
+/save quick   ·   /workflows   ·   /run quick x2   ·   /run quick --grant NEW
+/runs   Enter 開啟   H 歷史   ·   /watch ID   ·   /status   ·   /pause   ·   /resume [ID]
+/report   重新驗證檔案   ·   /history   ·   /note TEXT
+/analyze QUESTION   ·   /followup @arch/claude QUESTION
+追問會附帶上次問題與摘要。遠端分析需工作節點先用 sundancer agent allow 授權。
+
+PgUp/PgDn 滾動   ·   ↑ 還原失敗命令   ·   Ctrl+U 清空   ·   Esc 返回
+貼上不會自動提交。按兩次 Ctrl+C 離開。

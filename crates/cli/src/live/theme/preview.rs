@@ -45,18 +45,14 @@ impl Appearance {
         let line = |row| Rect::new(x, y + row, width, 1);
         let preset = &PRESETS[self.selected];
         let format = if preset.palette.is_none() {
-            ui_text!("No color", "无颜色")
+            ui_text!("No color")
         } else if current.indexed {
-            ui_text!("256 colors", "256 色")
+            ui_text!("256 colors")
         } else {
-            ui_text!("Truecolor", "真彩色")
+            ui_text!("Truecolor")
         };
         f.render_widget(
-            Line::from(
-                ui_text!("Appearance   /   Preview", "外观   /   预览")
-                    .fg(SUN)
-                    .bold(),
-            ),
+            Line::from(ui_text!("Appearance   /   Preview").fg(SUN).bold()),
             line(1),
         );
         let count = format!("{}/{}", self.selected + 1, PRESETS.len());
@@ -82,9 +78,9 @@ impl Appearance {
             let label = if selected { label.bold() } else { label.into() };
             f.render_widget(Line::from(label), r);
             let tag = match (p.mode == current.mode, Some(p.mode) == self.saved) {
-                (true, true) => ui_text!("active · saved ", "当前 · 已保存 "),
-                (true, false) => ui_text!("active ", "当前 "),
-                (false, true) => ui_text!("saved ", "已保存 "),
+                (true, true) => ui_text!("active · saved "),
+                (true, false) => ui_text!("active "),
+                (false, true) => ui_text!("saved "),
                 _ => "",
             };
             f.render_widget(Line::from(tag.fg(MINT)).right_aligned(), r);
@@ -100,11 +96,10 @@ impl Appearance {
             let row = |dy| Rect::new(sample.x, sample.y + dy, sample.width, 1);
             f.render_widget(Line::from(preset.name.fg(BLUE).bold()), row(0));
             f.render_widget(Line::from(format.fg(DIM)).right_aligned(), row(0));
-            f.render_widget(Line::from(preset.description.fg(DIM)), row(1));
+            f.render_widget(Line::from((preset.description)().fg(DIM)), row(1));
             f.render_widget(question(), row(3));
             f.render_widget(
-                Line::from(ui_text!("  Compare both devices.", "  比较两台设备。").bg(PROMPT))
-                    .bg(PROMPT),
+                Line::from(ui_text!("  Compare both devices.").bg(PROMPT)).bg(PROMPT),
                 row(4),
             );
             f.render_widget(answer(), row(6));
@@ -112,7 +107,7 @@ impl Appearance {
             if sample.height >= 13 {
                 f.render_widget(
                     Line::from(vec![
-                        ui_text!("  ● Online", "  ● 在线").fg(MINT),
+                        ui_text!("  ● Online").fg(MINT),
                         "    @local   @arch".fg(DIM),
                     ])
                     .bg(PANEL),
@@ -120,18 +115,14 @@ impl Appearance {
                 );
             }
             f.render_widget(
-                Line::from(vec![
-                    "  › ".fg(BLUE),
-                    ui_text!("Ask a follow-up…", "继续追问…").fg(DIM),
-                ])
-                .bg(INPUT),
+                Line::from(vec!["  › ".fg(BLUE), ui_text!("Ask a follow-up…").fg(DIM)]).bg(INPUT),
                 row(sample.height - 1),
             );
         } else {
             f.render_widget(
                 Line::from(vec![
-                    ui_text!("  › You    ", "  › 你    ").fg(BLUE).bold(),
-                    ui_text!("Compare both devices.", "比较两台设备。").into(),
+                    ui_text!("  › You    ").fg(BLUE).bold(),
+                    ui_text!("Compare both devices.").into(),
                 ])
                 .bg(PROMPT),
                 line(height - 7),
@@ -148,17 +139,11 @@ impl Appearance {
             f.render_widget(Line::from(format.fg(DIM)).right_aligned(), line(height - 3));
         }
         let keys = if exiting {
-            ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
+            ui_text!("Press Ctrl+C again to exit")
         } else if width >= 68 {
-            ui_text!(
-                "↑↓ Preview   Enter Use this session   S Save default   Esc Cancel",
-                "↑↓ 预览   Enter 本次使用   S 保存默认   Esc 取消"
-            )
+            ui_text!("↑↓ Preview   Enter Use this session   S Save default   Esc Cancel")
         } else {
-            ui_text!(
-                "↑↓ Try  Enter Use  S Save  Esc Back",
-                "↑↓ 预览  Enter 使用  S 保存  Esc 返回"
-            )
+            ui_text!("↑↓ Try  Enter Use  S Save  Esc Back")
         };
         f.render_widget(Line::from(keys.fg(DIM)), line(height - 2));
 
@@ -190,21 +175,21 @@ impl Appearance {
 }
 
 fn question() -> Line<'static> {
-    Line::from(ui_text!("  › You", "  › 你").fg(BLUE).bold()).bg(PROMPT)
+    Line::from(ui_text!("  › You").fg(BLUE).bold()).bg(PROMPT)
 }
 
 fn answer() -> Line<'static> {
     Line::from(vec![
-        ui_text!("  Master   ", "  主 Agent   ").fg(SUN).bold(),
+        ui_text!("  Master   ").fg(SUN).bold(),
         "✓ ".fg(MINT),
-        ui_text!("2 results verified", "已校验 2 个结果").into(),
+        ui_text!("2 results verified").into(),
     ])
 }
 
 fn grant() -> Line<'static> {
     Line::from(vec![
-        ui_text!("  ! Review grant", "  ! 审阅授权").fg(SUN).bold(),
-        ui_text!("   3 attempts left", "   还可尝试 3 次").into(),
+        ui_text!("  ! Review grant").fg(SUN).bold(),
+        ui_text!("   3 attempts left").into(),
     ])
     .bg(CAUTION)
 }

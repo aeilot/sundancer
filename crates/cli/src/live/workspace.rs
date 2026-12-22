@@ -14,9 +14,9 @@ impl Live {
             .and_then(|s| s.to_str())
             .unwrap_or("/");
         let access = match self.workspace.trust() {
-            Trust::Restricted => ui_text!("Restricted", "受限"),
-            Trust::Session => ui_text!("Read only · session", "只读 · 本次"),
-            Trust::Saved => ui_text!("Read only · saved", "只读 · 已记住"),
+            Trust::Restricted => ui_text!("Restricted"),
+            Trust::Session => ui_text!("Read only · session"),
+            Trust::Saved => ui_text!("Read only · saved"),
         };
         let runtime = self
             .execution
@@ -29,7 +29,7 @@ impl Live {
     pub(super) fn open_workspace(&mut self, arg: &str) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         if !arg.is_empty() {
             let path = if arg.starts_with(['"', '\'']) {
@@ -59,45 +59,30 @@ impl Live {
     pub(super) fn workspace_menu(&mut self) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
-        let mut menu = picker::Picker::new(ui_text!(
-            "Working directory   /   Read access",
-            "工作目录   /   只读访问"
-        ));
+        let mut menu = picker::Picker::new(ui_text!("Working directory   /   Read access"));
         menu.add(
             self.workspace.path().display().to_string(),
-            ui_text!(
-                "Open another directory with /open PATH",
-                "用 /open 路径 切换目录"
-            ),
+            ui_text!("Open another directory with /open PATH"),
             "/open",
             picker::Action::Command("/open "),
         );
         for (trust, title, detail) in [
             (
                 Trust::Restricted,
-                ui_text!("Restricted", "受限"),
-                ui_text!(
-                    "Revoke access. Send no workspace files.",
-                    "撤销信任。不发送工作目录中的文件。"
-                ),
+                ui_text!("Restricted"),
+                ui_text!("Revoke access. Send no workspace files."),
             ),
             (
                 Trust::Session,
-                ui_text!("Trust for this session", "仅本次信任"),
-                ui_text!(
-                    "The master may read and send text to its provider. No writes.",
-                    "允许主 Agent 读取文本并发送给模型服务商，不能写入。"
-                ),
+                ui_text!("Trust for this session"),
+                ui_text!("The master may read and send text to its provider. No writes."),
             ),
             (
                 Trust::Saved,
-                ui_text!("Remember this directory", "记住此目录"),
-                ui_text!(
-                    "Allow read-only sharing with the selected master on future visits.",
-                    "下次打开时也允许所选主 Agent 只读查看和发送文件。"
-                ),
+                ui_text!("Remember this directory"),
+                ui_text!("Allow read-only sharing with the selected master on future visits."),
             ),
         ] {
             menu.add(

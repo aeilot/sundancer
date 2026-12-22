@@ -1,75 +1,59 @@
 ↓ or Enter on an empty line   Choose an action
-Tab   Toggle Mission Control   ·   Shift+Tab   Change message mode for this run
-/language   Choose English, 简体中文 or Auto   ·   /language en | zh | auto
-/theme   ↑↓ Preview   ·   Enter Use this session   ·   S Save default   ·   Esc Cancel
-/theme NAME   Apply now   ·   /theme save [NAME]   Save for this workspace   ·   /theme reset
-/setup   Check Codex and Claude Code   ·   Enter to install, sign in or select
-I   Install Skill and MCP   ·   O Read-only   ·   U Remove a managed installation
-/agents   Choose a master agent   ·   S opens local setup
-PgUp/PgDn   Read older or newer messages   ·   Home/End   Jump when the line is empty
-/runs   ↑↓ Choose   ·   Enter Open   ·   H Read history without switching
-/history   Read full local answers and notes   ·   /usage   See reported tokens and quotas
+Tab   Toggle Mission Control   ·   Shift+Tab   Switch message mode
+/language [auto|en|zh|zh-TW|ja|ko|es]   Interface language
+/theme   ↑↓ Preview   Enter Use   S Save   Esc Back   ·   /theme reset
 
-/chat MISSION   Talk to one master across devices. /chat off returns to runs.
-/alerts   Open finished tasks and pending approvals from all missions
-/chats   Switch conversations and see how many plans await review
-/plan [ID]   Review a proposed plan   ·   /dismiss [ID]   Decline it
-/request [@name]   Prepare one script for review, then approve the exact plan in chat
-/device [@name]   Check a worker, N rename, G grants, T tasks, R refresh
-/node   Start the worker on this device   ·   /restart   Review a local restart
-/mcp   Connect your agent   ·   /grants   Inspect approved programs
-/task @arch MISSION GRANT ID [ARG ...]   Review one direct task
-/tasks @arch   List recent tasks   ·   /tasks @arch MISSION ID   Check progress and outputs
-/results [ID]   Preview verified files   ·   /results task   ·   /results run ID
-/logs JOB [--stderr]   Read the local log tail   ·   /jobs   Find a job ID
-/activity [MISSION]   Browse pipelines, matrices and direct tasks
-/pipeline start FILE   Review a JSON graph, placements and budgets before starting
-/pipeline ID   Follow stages   ·   /pipeline read ID STAGE FILE   Verify a collected result
-/pipeline resume ID   Recover   ·   /pipeline cancel ID   Review cancellation
-/cancel @arch MISSION ID   Review a request to stop one direct task
-/start   Try the built-in CPU experiment   ·   /doctor   Check devices
-/pair   Open on both devices. Choose the owner, press Enter then Y. Owner reviews with R.
-        C copies a private invitation. M opens manual pairing. V reveals the invitation. Pairing expires in 5 minutes.
-/join   Paste an invitation. Esc stops waiting for approval.
-/fleet   ↑↓ select a request. Enter reviews the full ID. Y approves and N rejects.
-Check the full ID on the other device. /approve PREFIX and /reject PREFIX also work.
-/name @device arch   Set a local nickname
-/route @arch HOST:PORT   Verify a new address. Pair with /join --via HOST:PORT INVITATION
-/draft sh @claude GOAL   Save a script to review, without running it
-/drafts   List local files   ·   /drafts ID   Review a saved script
-/design @codex @local @arch GOAL   Draft an experiment for approval
-/send squares @arch n=1..3 x2 --draft ID   Share reviewed code
+Chat to refine a goal. Switch to Plan to request a proposal.
+/chat MISSION   One conversation across devices   ·   /chats   ·   /chat off
+/plan [ID]   Review the proposal   ·   /dismiss [ID] Decline
+/model   ↑↓ Agent   Enter Current model   → Models   ← Back
+/model AGENT ID   Save a default. Type @ to choose for one message.
+@claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
+@all includes this device and paired peers. Check the list before sharing.
+/open PATH   Open a directory   ·   /trust [off|session|always]
+Trust lets the master read selected text and share it with its provider.
+/setup   Check local agents. Review install and sign-in separately.
+/agents   Select a master   ·   S Setup   ·   /usage Tokens and limits
+/agents allow AGENT [CALLS]   ·   /agents list   ·   /agents revoke AGENT
+/mcp   Agent settings   ·   In setup use I for full, O for read-only and U to remove
+
+/node   Start a local worker   ·   /restart Review restart
+/pair   Open on both devices. Pick the owner, press Enter then Y. Owner reviews with R.
+C Copy a private invitation   ·   M Manual   ·   V Show   ·   /join Paste
+/fleet   Compare full IDs on both screens. Y Approve   N Reject
+/device @arch   N Rename   G Grants   T Tasks   R Refresh
+/doctor   Check connections   ·   /route @arch HOST:PORT   Verify a new route
+/name @device arch   ·   /approve PREFIX   ·   /reject PREFIX
+
+/start   Try a CPU comparison without a model
+/request [@name]   Review a script. Approval and starting are separate.
+/draft sh @claude GOAL   ·   /drafts [ID]   ·   /design @codex @all GOAL
+/send squares @arch n=1..3 x2 --draft ID
 /send bench @local @arch n=1..3 --script bench.sh --output data.csv
-/inbox   Pending requests   ·   /review ID   Read the source   ·   /decline ID
-/sent   Recent deliveries   ·   /launch ID   Check approvals again
-On each worker, approve a reviewed script for its controller.
- /grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
-Use --draft ID with --interpreter instead of --script for local drafts.
-/grants here   Local grants   ·   /revoke ID   Stop new requests
-/grants   Enter for details   ·   T Draft task   ·   L Browse tasks in this mission
+/inbox   ·   /review ID   ·   /decline ID   ·   /sent   ·   /launch ID
+/docker   Choose a new offline container or a trusted running one for new local grants.
+/docker image NAME   ·   /docker container NAME   ·   /docker native
+/microvm PATH   Experimental BoxLite, local Linux OCI directory   ·   /microvm off
+Native scripts use the worker account with no OS sandbox. Read all source with ↓, PgDn or End.
+/grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
+/grants   Enter Details   T Prepare task   L Tasks   ·   /grants here   ·   /revoke ID
+
+/alerts   Results and pending approvals   ·   /activity [MISSION] Recent work
+/task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID
+/tasks @arch   ·   /tasks @arch MISSION ID   ·   /results task
+/pipeline start FILE   Review stages, placements and budgets
+/pipeline ID   ·   /pipeline read ID STAGE FILE   ·   /pipeline resume ID   ·   /pipeline cancel ID
+/results [ID]   Preview verified files   ·   /jobs   ·   /logs JOB [--stderr]
 
 /run compare mib=1..10 x5 --each --expect benchmark.json
-Add @local @arch to select devices. Omit --each to share the samples.
-Add --offline to queue all samples. Wait for every worker to acknowledge before disconnecting.
-Add --top 3 --retest 5 to repeat the fastest three combinations five times on each device.
-/save quick   Save this workflow   ·   /run quick x2   Replay it
-/run quick --grant NEW   Replay with an approved replacement grant
-/pause   Finish active work without scheduling more   ·   /resume
-/watch ID   Switch to a run and its conversation
-/report   Recheck files   ·   /analyze QUESTION   Ask Pilot
-/status   Recorded progress   ·   /history   Review this conversation
-/note TEXT   Keep a local note   ·   /history @mission-NAME   All runs
-/followup @arch/claude QUESTION   Review and share the last question and summary
+Add @local @arch for two devices. Omit --each for a shared queue.
+With --offline wait for every worker to acknowledge before disconnecting.
+--top 3 --retest 5   Repeat the fastest three combinations five times on each device
+/save quick   ·   /workflows   ·   /run quick x2   ·   /run quick --grant NEW
+/runs   Enter Open   H History   ·   /watch ID   ·   /status   ·   /pause   ·   /resume [ID]
+/report   Recheck files   ·   /history   ·   /note TEXT
+/analyze QUESTION   ·   /followup @arch/claude QUESTION
+Follow-up includes the prior question and summary. Remote analysis requires sundancer agent allow on the worker.
 
-New plan requests a proposal. Analyze results asks about this run.
-Follow up also sends the previous question and summary shown for review.
-Choose the agent and review any model request before sending.
-Read to the end of a preview before confirming. Use ↓, PgDn or End.
-Edit with ← → Home End and Delete. ↑ on an empty line restores a failed command.
-Paste one command at a time. Newlines separate arguments. Paste never submits.
-Use @codex or @claude to pin the next decision. Auto can hand off once.
-/analyze @codex @arch/claude Which batch is fastest?
-Remote analysis needs sundancer agent allow on that device.
-@arch/claude @mission-ffn Compare both machines   ·   needs --scope plan
-Monitoring, waiting, retrying and reporting never invoke a model.
-Esc closes a panel. Ctrl+U clears input. Press Ctrl+C twice to leave.
+PgUp/PgDn Scroll   ·   ↑ Restore failed command   ·   Ctrl+U Clear   ·   Esc Back
+Pasting never submits. Press Ctrl+C twice to exit.

@@ -43,7 +43,7 @@ pub(super) struct Preset {
     pub(super) mode: Mode,
     pub(super) slug: &'static str,
     pub(super) name: &'static str,
-    description: &'static str,
+    description: fn() -> &'static str,
     palette: Option<Palette>,
 }
 
@@ -240,10 +240,7 @@ impl Live {
 
     pub(super) fn change_theme(&mut self, args: &str) -> Result<()> {
         let parse = |name| {
-            Mode::parse(name).context(ui_text!(
-                "Unknown theme. Use /theme to preview choices.",
-                "未知主题。请用 /theme 预览可选项。"
-            ))
+            Mode::parse(name).context(ui_text!("Unknown theme. Use /theme to preview choices."))
         };
         match args {
             "" => {
@@ -257,7 +254,6 @@ impl Live {
                 self.theme = Theme::detect(self.dev.home());
                 self.theme_notice(ui_format!(
                     "Workspace theme reset. Using {}.",
-                    "工作区主题已重置。当前使用 {}。",
                     self.theme.mode.preset().name
                 ));
             }
@@ -276,16 +272,9 @@ impl Live {
     pub(super) fn save_theme(&mut self, mode: Mode) -> Result<()> {
         mode.save(self.dev.home())?;
         self.theme.mode = mode;
-        let mut message = ui_format!(
-            "Saved {} for this workspace.",
-            "此工作区已保存 {}。",
-            mode.preset().name
-        );
+        let mut message = ui_format!("Saved {} for this workspace.", mode.preset().name);
         if Theme::detect(self.dev.home()).mode != mode {
-            message.push_str(ui_text!(
-                " The environment overrides it at startup.",
-                " 启动时会优先使用环境变量。"
-            ));
+            message.push_str(ui_text!(" The environment overrides it at startup."));
         }
         self.theme_notice(message);
         Ok(())

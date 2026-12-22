@@ -35,20 +35,15 @@ pub(super) struct Browser {
 pub(super) fn connection_error(error: anyhow::Error) -> anyhow::Error {
     let failure = error.downcast_ref::<sundancer_beacon::wire::Failure>();
     let message = match failure.map(|e| e.code.as_str()) {
-        Some("DENIED") => ui_text!(
-            "Request declined by the owner. No membership changed.",
-            "所有者已拒绝申请。设备组成员未变更。"
-        ),
+        Some("DENIED") => ui_text!("Request declined by the owner. No membership changed."),
         Some("NOT_READY") => {
             ui_text!(
-                "The owner is not accepting requests. Open /pair on both devices and keep both windows open.",
-                "所有者当前未接受申请。请在两台设备上同时打开 /pair 并保持窗口开启。"
+                "The owner is not accepting requests. Open /pair on both devices and keep both windows open."
             )
         }
         _ => {
             ui_text!(
-                "Pairing connection interrupted. Check that both workers run 1.4+ and reopen /pair, or use M for an invitation.",
-                "配对连接中断。请确认两个工作节点都运行 1.4 或更高版本，然后重新打开 /pair，也可按 M 使用邀请。"
+                "Pairing connection interrupted. Check that both workers run 1.4+ and reopen /pair, or use M for an invitation."
             )
         }
     };
@@ -102,14 +97,12 @@ impl Browser {
         if let Some((peer, since)) = &self.approving {
             if fleet.members.contains_key(peer) {
                 return Ok(Some(ui_text!(
-                    "Approved. Device paired. No execution rights granted.",
-                    "已批准并完成配对。未授予执行权限。"
+                    "Approved. Device paired. No execution rights granted."
                 )));
             }
             if since.elapsed() > Duration::from_secs(10) {
                 return Ok(Some(ui_text!(
-                    "Pairing was interrupted. Check /fleet before retrying.",
-                    "配对已中断。重试前请查看 /fleet。"
+                    "Pairing was interrupted. Check /fleet before retrying."
                 )));
             }
             return Ok(None);
@@ -163,35 +156,21 @@ impl Browser {
     pub(super) fn lines(&self, local: &str, width: usize) -> (String, Vec<String>, &'static str) {
         if self.manual_only {
             return (
-                ui_text!("Pair device", "配对设备").into(),
+                ui_text!("Pair device").into(),
                 vec![
-                    ui_text!(
-                        "This worker supports invitations only.",
-                        "此工作节点仅支持邀请配对。"
-                    )
-                    .into(),
-                    ui_text!(
-                        "Use /restart on this device with Sundancer 1.4+ for nearby pairing.",
-                        "请在本机用 Sundancer 1.4 或更高版本执行 /restart，再使用附近配对。"
-                    )
-                    .into(),
-                    ui_text!(
-                        "To pair now, send a private invitation to the other device.",
-                        "要立即配对，请私下向另一台设备发送邀请。"
-                    )
-                    .into(),
+                    ui_text!("This worker supports invitations only.").into(),
+                    ui_text!("Use /restart on this device with Sundancer 1.4+ for nearby pairing.")
+                        .into(),
+                    ui_text!("To pair now, send a private invitation to the other device.").into(),
                 ],
-                ui_text!(
-                    "M View   C Copy invitation   Esc",
-                    "M 查看   C 复制邀请   Esc"
-                ),
+                ui_text!("M View   C Copy invitation   Esc"),
             );
         }
         if let Some((id, _)) = &self.approving {
             return (
-                ui_text!("Finishing pairing", "正在完成配对").into(),
-                vec![ui_format!("Waiting for {id}", "等待 {id}")],
-                ui_text!("Esc Close", "Esc 关闭"),
+                ui_text!("Finishing pairing").into(),
+                vec![ui_format!("Waiting for {id}", id = id,)],
+                ui_text!("Esc Close"),
             );
         }
         if self.review
@@ -199,66 +178,45 @@ impl Browser {
         {
             if matches!(selected, Choice::Owner(_, false)) {
                 return (
-                    ui_text!("Use an invitation", "使用邀请").into(),
+                    ui_text!("Use an invitation").into(),
                     vec![
-                        ui_text!("The other worker did not advertise nearby pairing.", "对方工作节点未声明支持附近配对。").into(),
-                        ui_text!("On the owner, open /pair and copy the invitation with C.", "请在所有者设备打开 /pair 并按 C 复制邀请。").into(),
-                        ui_text!("Paste it here at an empty prompt. Check both full IDs before approving.", "将邀请粘贴到这里的空输入框中。批准前请核对双方完整 ID。")
+                        ui_text!("The other worker did not advertise nearby pairing.").into(),
+                        ui_text!("On the owner, open /pair and copy the invitation with C.").into(),
+                        ui_text!("Paste it here at an empty prompt. Check both full IDs before approving.")
                             .into(),
-                        ui_text!("For nearby pairing, update and restart both workers with Sundancer 1.4+.", "如要使用附近配对，请将两端更新到 Sundancer 1.4 或更高版本，并重启工作节点。")
+                        ui_text!("For nearby pairing, update and restart both workers with Sundancer 1.4+.")
                             .into(),
                     ],
-                    ui_text!("Esc Back", "Esc 返回"),
+                    ui_text!("Esc Back"),
                 );
             }
             let incoming = matches!(selected, Choice::Request(_));
-            let mut lines = vec![
-                ui_text!(
-                    "Compare both full IDs on the other screen.",
-                    "请在另一台设备上核对双方的完整 ID。"
-                )
-                .into(),
-            ];
-            identity(&mut lines, ui_text!("Your ID", "你的 ID"), local, width);
+            let mut lines = vec![ui_text!("Compare both full IDs on the other screen.").into()];
+            identity(&mut lines, ui_text!("Your ID"), local, width);
             identity(
                 &mut lines,
                 if incoming {
-                    ui_text!("Joining device", "申请加入的设备")
+                    ui_text!("Joining device")
                 } else {
-                    ui_text!("Fleet owner", "设备组所有者")
+                    ui_text!("Fleet owner")
                 },
                 selected.id(),
                 width,
             );
-            lines.push(
-                ui_text!(
-                    "Membership only. No execution, files or model access.",
-                    "仅加入设备组。不会授予执行、文件或模型访问权限。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Membership only. No execution, files or model access.").into());
             let hint = if !self.selected_live() {
-                lines.push(
-                    ui_text!(
-                        "Device unavailable. No membership changed.",
-                        "设备不可用。设备组成员未变更。"
-                    )
-                    .into(),
-                );
-                ui_text!("Esc Back", "Esc 返回")
+                lines.push(ui_text!("Device unavailable. No membership changed.").into());
+                ui_text!("Esc Back")
             } else if incoming {
-                ui_text!(
-                    "Y Approve   N Reject   Esc Back",
-                    "Y 批准   N 拒绝   Esc 返回"
-                )
+                ui_text!("Y Approve   N Reject   Esc Back")
             } else {
-                ui_text!("Y Request to join   Esc Back", "Y 申请加入   Esc 返回")
+                ui_text!("Y Request to join   Esc Back")
             };
             return (
                 if incoming {
-                    ui_text!("Review nearby request", "审阅附近设备的申请")
+                    ui_text!("Review nearby request")
                 } else {
-                    ui_text!("Join nearby fleet?", "加入附近的设备组吗？")
+                    ui_text!("Join nearby fleet?")
                 }
                 .into(),
                 lines,
@@ -274,35 +232,13 @@ impl Browser {
             .unwrap_or(0)
             .saturating_sub(count / 2)
             .min(all.len().saturating_sub(count));
-        let mut lines = vec![ui_format!(
-            "Nearby   ·   {} unpaired",
-            "附近设备   ·   {} 台未配对",
-            all.len()
-        )];
+        let mut lines = vec![ui_format!("Nearby   ·   {} unpaired", all.len())];
         if !self.requests.is_empty() {
-            lines.push(
-                ui_text!(
-                    "Request received. R to review.",
-                    "收到配对申请。按 R 审阅。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Request received. R to review.").into());
         } else if !self.can_join {
-            lines.push(
-                ui_text!(
-                    "Choose this owner on the device that is joining.",
-                    "请在要加入的设备上选择本机作为所有者。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Choose this owner on the device that is joining.").into());
         } else if !all.is_empty() {
-            lines.push(
-                ui_text!(
-                    "Select the fleet owner to join.",
-                    "请选择要加入的设备组所有者。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Select the fleet owner to join.").into());
         }
         for choice in all.iter().skip(start).take(count) {
             let mark = if Some(choice) == self.selected.as_ref() {
@@ -312,8 +248,8 @@ impl Browser {
             };
             let id = choice.id();
             let label = match choice {
-                Choice::Request(_) => ui_text!("Incoming request", "收到申请").to_owned(),
-                Choice::Owner(_, false) => ui_text!("Invitation only", "仅限邀请").to_owned(),
+                Choice::Request(_) => ui_text!("Incoming request").to_owned(),
+                Choice::Owner(_, false) => ui_text!("Invitation only").to_owned(),
                 Choice::Owner(_, true) => self
                     .routes
                     .iter()
@@ -329,46 +265,26 @@ impl Browser {
             lines.push(render::preview(&row, width));
         }
         if index.is_none() && self.selected.is_some() {
-            lines.push(
-                ui_text!(
-                    "Device gone. ↑↓ to reselect.",
-                    "设备已离线。按 ↑↓ 重新选择。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Device gone. ↑↓ to reselect.").into());
         } else if self.failure {
-            lines.push(ui_text!("Multicast unavailable. Use M.", "组播不可用。请按 M。").into());
+            lines.push(ui_text!("Multicast unavailable. Use M.").into());
         } else if all.is_empty() {
-            lines
-                .push(ui_text!("Looking for devices on your LAN…", "正在局域网内查找设备…").into());
-            lines.push(
-                ui_text!(
-                    "Open /pair on the other device.",
-                    "请在另一台设备上打开 /pair。"
-                )
-                .into(),
-            );
+            lines.push(ui_text!("Looking for devices on your LAN…").into());
+            lines.push(ui_text!("Open /pair on the other device.").into());
         }
         lines.push(if compact {
-            ui_text!("M Manual   C Copy invitation", "M 手动   C 复制邀请").into()
+            ui_text!("M Manual   C Copy invitation").into()
         } else {
-            ui_text!(
-                "M Manual invitation   ·   C Copy invitation",
-                "M 手动邀请   ·   C 复制邀请"
-            )
-            .into()
+            ui_text!("M Manual invitation   ·   C Copy invitation").into()
         });
         lines.push(String::new());
-        identity(&mut lines, ui_text!("Your ID", "你的 ID"), local, width);
+        identity(&mut lines, ui_text!("Your ID"), local, width);
         let hint = if compact {
-            ui_text!("↑↓ Pick   Enter Review   Esc", "↑↓ 选择   Enter 审阅   Esc")
+            ui_text!("↑↓ Pick   Enter Review   Esc")
         } else {
-            ui_text!(
-                "↑↓ Choose   Enter Review   PgDn Your ID   Esc Close",
-                "↑↓ 选择   Enter 审阅   PgDn 本机 ID   Esc 关闭"
-            )
+            ui_text!("↑↓ Choose   Enter Review   PgDn Your ID   Esc Close")
         };
-        (ui_text!("Pair device", "配对设备").into(), lines, hint)
+        (ui_text!("Pair device").into(), lines, hint)
     }
 }
 
@@ -389,8 +305,7 @@ impl Live {
             self.scroll = 0;
             match result {
                 Ok(Some(message)) => self.note(message),
-                Err(e) => self
-                    .failed(e.context(ui_text!("Close or reopen /pair", "关闭或重新打开 /pair"))),
+                Err(e) => self.failed(e.context(ui_text!("Close or reopen /pair"))),
                 _ => {}
             }
         }
@@ -426,10 +341,7 @@ impl Live {
                             if approve {
                                 browser.approving = Some((req.endpoint.clone(), Instant::now()));
                             } else {
-                                self.note(ui_text!(
-                                    "Request declined. No membership changed.",
-                                    "已拒绝申请。设备组成员未变更。"
-                                ));
+                                self.note(ui_text!("Request declined. No membership changed."));
                                 return Ok(());
                             }
                         }

@@ -1,0 +1,59 @@
+Pulsa ↓ o Enter en una línea vacía para elegir una acción
+Tab Panel de control   ·   Shift+Tab Cambiar de modo
+/language [auto|en|zh|zh-TW|ja|ko|es]   Idioma de la interfaz
+/theme   ↑↓ Vista previa   Enter Usar   S Guardar   Esc Volver   ·   /theme reset
+
+Concreta el objetivo en el chat. Cambia al modo Plan para pedir una propuesta.
+/chat MISSION   Una conversación entre equipos   ·   /chats Cambiar   ·   /chat off Salir
+/plan [ID]   Revisar la propuesta   ·   /dismiss [ID] Rechazar
+/model   ↑↓ Agente   Enter Modelo actual   → Modelos   ← Volver
+/model AGENT ID   Guardar un valor predeterminado. Escribe @ para elegir solo para este mensaje.
+@claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
+@all incluye este equipo y los emparejados. Revisa la lista antes de compartir.
+/open PATH   Abrir directorio   ·   /trust [off|session|always]
+La confianza permite al agente principal leer texto y enviarlo a su proveedor.
+/setup   Comprobar agentes locales. Revisa la instalación y el inicio de sesión por separado.
+/agents   Elegir agente principal   ·   S Configurar   ·   /usage Uso y cuotas
+/agents allow AGENT [CALLS]   ·   /agents list   ·   /agents revoke AGENT
+/mcp   Conexión   ·   En configuración, I instalación completa, O solo lectura y U quitar
+
+/node   Iniciar el nodo local   ·   /restart Revisar reinicio
+/pair   Abre en ambos equipos. Elige al propietario y pulsa Enter e Y. El propietario revisa con R.
+C Copiar invitación privada   ·   M Manual   ·   V Mostrar   ·   /join Pegar
+/fleet   Compara los ID completos en ambas pantallas. Y Aprobar   N Rechazar
+/device @arch   N Renombrar   G Permisos   T Tareas   R Actualizar
+/doctor   Comprobar conexiones   ·   /route @arch HOST:PORT Verificar una ruta nueva
+/name @device arch   ·   /approve PREFIX   ·   /reject PREFIX
+
+/start   Comparar CPU sin usar un modelo
+/request [@name]   Revisar un script. La aprobación y el inicio se confirman por separado.
+/draft sh @claude GOAL   ·   /drafts [ID]   ·   /design @codex @all GOAL
+/send squares @arch n=1..3 x2 --draft ID
+/send bench @local @arch n=1..3 --script bench.sh --output data.csv
+/inbox   ·   /review ID   ·   /decline ID   ·   /sent   ·   /launch ID
+/docker   Para permisos locales nuevos, elige un contenedor sin red nuevo o uno de confianza en ejecución.
+/docker image NAME   ·   /docker container NAME   ·   /docker native
+/microvm PATH   BoxLite experimental, directorio OCI local de Linux   ·   /microvm off
+Los scripts nativos usan la cuenta del nodo sin aislamiento del SO. Lee todo el código con ↓, PgDn o End.
+/grant compare @mac --script bench.sh --interpreter /bin/sh --arg 1..10 --output benchmark.json --max-runs 50
+/grants   Enter Detalles   T Preparar tarea   L Tareas   ·   /grants here   ·   /revoke ID
+
+/alerts   Resultados y aprobaciones pendientes   ·   /activity [MISSION] Trabajo reciente
+/task @arch MISSION GRANT ID [ARG ...]   ·   /cancel @arch MISSION ID
+/tasks @arch   ·   /tasks @arch MISSION ID   ·   /results task
+/pipeline start FILE   Revisar etapas, asignaciones y presupuesto
+/pipeline ID   ·   /pipeline read ID STAGE FILE   ·   /pipeline resume ID   ·   /pipeline cancel ID
+/results [ID]   Ver archivos verificados   ·   /jobs   ·   /logs JOB [--stderr]
+
+/run compare mib=1..10 x5 --each --expect benchmark.json
+Añade @local @arch para dos dispositivos. Omite --each para compartir la cola.
+Con --offline espera la confirmación de todos los nodos antes de desconectar.
+--top 3 --retest 5   Repetir las tres combinaciones más rápidas cinco veces por equipo
+/save quick   ·   /workflows   ·   /run quick x2   ·   /run quick --grant NEW
+/runs   Enter Abrir   H Historial   ·   /watch ID   ·   /status   ·   /pause   ·   /resume [ID]
+/report   Volver a verificar archivos   ·   /history   ·   /note TEXT
+/analyze QUESTION   ·   /followup @arch/claude QUESTION
+El seguimiento incluye la pregunta y el resumen anteriores. El análisis remoto requiere sundancer agent allow en el nodo.
+
+PgUp/PgDn Desplazar   ·   ↑ Recuperar comando fallido   ·   Ctrl+U Borrar   ·   Esc Volver
+Pegar no envía nada. Pulsa Ctrl+C dos veces para salir.

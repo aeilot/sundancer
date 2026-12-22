@@ -6,359 +6,279 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_INPUT: usize = 16384;
 
-const COMMANDS: &[(&str, &str, &str, bool)] = &[
+type Command = (&'static str, fn() -> &'static str, bool);
+const COMMANDS: &[Command] = &[
     (
         "run",
-        "Plan an experiment or rerun a workflow",
-        "规划实验或重跑工作流",
+        || ui_text!("Plan an experiment or rerun a workflow"),
         true,
     ),
     (
         "chat",
-        "Open a mission conversation or use off to leave",
-        "打开项目对话，用 off 退出",
+        || ui_text!("Open a mission conversation or use off to leave"),
         true,
     ),
     (
         "chats",
-        "Switch mission chats and find pending plans",
-        "切换对话，查看待审批计划",
+        || ui_text!("Switch mission chats and find pending plans"),
         false,
     ),
     (
         "plan",
-        "Review a proposal in mission chat",
-        "审阅当前对话中的计划",
+        || ui_text!("Review a proposal in mission chat"),
         false,
     ),
     (
         "dismiss",
-        "Decline a pending chat proposal",
-        "拒绝待审批的计划",
+        || ui_text!("Decline a pending chat proposal"),
         false,
     ),
     (
         "task",
-        "Review a direct task on one device",
-        "在单台设备上审阅任务",
+        || ui_text!("Review a direct task on one device"),
         true,
     ),
     (
         "tasks",
-        "Inspect direct tasks and outputs",
-        "查看单个任务及其输出",
+        || ui_text!("Inspect direct tasks and outputs"),
         false,
     ),
     (
         "alerts",
-        "Results and pending approvals across missions",
-        "查看各项目的结果和待审批申请",
+        || ui_text!("Results and pending approvals across missions"),
         false,
     ),
     (
         "activity",
-        "Browse pipelines, matrices and tasks",
-        "浏览流水线、实验矩阵和单个任务",
+        || ui_text!("Browse pipelines, matrices and tasks"),
         false,
     ),
     (
         "pipeline",
-        "Review a graph, follow stages or read results",
-        "审阅计划、跟踪各阶段、查看结果",
+        || ui_text!("Review a graph, follow stages or read results"),
         true,
     ),
     (
         "cancel",
-        "Review cancellation of a direct task",
-        "确认取消单个任务",
+        || ui_text!("Review cancellation of a direct task"),
         true,
     ),
     (
         "mcp",
-        "Connect an existing agent over stdio",
-        "通过 stdio 接入已有 Agent",
+        || ui_text!("Connect an existing agent over stdio"),
         false,
     ),
     (
         "start",
-        "Review a first CPU experiment with no model calls",
-        "预览首个 CPU 实验，不调用模型",
+        || ui_text!("Review a first CPU experiment with no model calls"),
         false,
     ),
     (
         "doctor",
-        "Check device connections and available interpreters",
-        "检查连接和可用的解释器",
+        || ui_text!("Check device connections and available interpreters"),
         false,
     ),
     (
         "design",
-        "Draft a script and matrix for selected devices",
-        "为所选设备起草脚本和实验矩阵",
+        || ui_text!("Draft a script and matrix for selected devices"),
         true,
     ),
     (
         "send",
-        "Share an existing script or draft for review",
-        "分享本地脚本或草稿，供对方审阅",
+        || ui_text!("Share an existing script or draft for review"),
         true,
     ),
     (
         "inbox",
-        "Pending script requests for this device",
-        "查看本机待审的脚本申请",
+        || ui_text!("Pending script requests for this device"),
         false,
     ),
     (
         "review",
-        "Read a request and choose local permissions",
-        "阅读申请，选择本地授权范围",
+        || ui_text!("Read a request and choose local permissions"),
         false,
     ),
     (
         "decline",
-        "Decline a pending script request",
-        "拒绝待审的脚本申请",
+        || ui_text!("Decline a pending script request"),
         false,
     ),
-    (
-        "sent",
-        "View recent deliveries",
-        "查看最近发送的申请",
-        false,
-    ),
+    ("sent", || ui_text!("View recent deliveries"), false),
     (
         "launch",
-        "Resume a delivery and check approvals",
-        "继续检查之前提交的申请",
+        || ui_text!("Resume a delivery and check approvals"),
         true,
     ),
-    ("control", "Toggle Mission Control", "切换控制面板", false),
+    ("control", || ui_text!("Toggle Mission Control"), false),
     (
         "theme",
-        "Preview a theme or save a default",
-        "预览主题或保存为默认",
+        || ui_text!("Preview a theme or save a default"),
         false,
     ),
-    (
-        "language",
-        "Interface language / 界面语言",
-        "界面语言 / Language",
-        false,
-    ),
+    ("language", || ui_text!("Interface language"), false),
     (
         "runs",
-        "Switch runs or read a saved answer",
-        "切换实验或查看已保存的回答",
+        || ui_text!("Switch runs or read a saved answer"),
         false,
     ),
-    (
-        "watch",
-        "Switch to a run or @mission",
-        "切换到指定实验或 @mission",
-        true,
-    ),
+    ("watch", || ui_text!("Switch to a run or @mission"), true),
     (
         "status",
-        "Read progress without inference",
-        "查看进度，不调用模型",
+        || ui_text!("Read progress without inference"),
         false,
     ),
     (
         "history",
-        "Read full answers and local notes",
-        "阅读完整回答和本地笔记",
+        || ui_text!("Read full answers and local notes"),
         false,
     ),
     (
         "note",
-        "Save a private note on the current run",
-        "为当前实验保存私密笔记",
+        || ui_text!("Save a private note on the current run"),
         true,
     ),
     (
         "followup",
-        "Ask with the last question and summary",
-        "带上次问题和摘要追问",
+        || ui_text!("Ask with the last question and summary"),
         true,
     ),
     (
         "report",
-        "Verify results and compare measurements",
-        "校验结果并比较测量数据",
+        || ui_text!("Verify results and compare measurements"),
         false,
     ),
-    ("pause", "Hold new samples", "暂停调度新样本", false),
-    ("resume", "Continue this experiment", "继续本次实验", false),
+    ("pause", || ui_text!("Hold new samples"), false),
+    ("resume", || ui_text!("Continue this experiment"), false),
     (
         "save",
-        "Save current configuration as a workflow",
-        "将当前配置保存为工作流",
+        || ui_text!("Save current configuration as a workflow"),
         true,
     ),
-    (
-        "workflows",
-        "List saved workflows",
-        "查看已保存的工作流",
-        false,
-    ),
+    ("workflows", || ui_text!("List saved workflows"), false),
     (
         "analyze",
-        "Ask a question about verified results",
-        "针对已校验的结果提问",
+        || ui_text!("Ask a question about verified results"),
         true,
     ),
     (
         "docker",
-        "Choose a local container or image",
-        "选择本机容器或镜像",
+        || ui_text!("Choose a local container or image"),
         false,
     ),
     (
         "microvm",
-        "Use a local OCI image in BoxLite",
-        "在 BoxLite 中使用本地 OCI 镜像",
+        || ui_text!("Use a local OCI image in BoxLite"),
         true,
     ),
-    ("open", "Open a working directory", "打开工作目录", true),
+    ("open", || ui_text!("Open a working directory"), true),
     (
         "trust",
-        "Choose read access for this directory",
-        "设置此目录的只读访问权限",
+        || ui_text!("Choose read access for this directory"),
         false,
     ),
     (
         "matrix",
-        "Propose a matrix using existing grants",
-        "用现有授权提议参数矩阵",
+        || ui_text!("Propose a matrix using existing grants"),
         true,
     ),
     (
         "model",
-        "Choose or reset a model for a local agent",
-        "选择或重置本机 Agent 的模型",
+        || ui_text!("Choose or reset a model for a local agent"),
         false,
     ),
-    ("agents", "Choose the master agent", "选择主 Agent", false),
+    ("agents", || ui_text!("Choose the master agent"), false),
     (
         "setup",
-        "Set up Codex or Claude Code, including Skill + MCP",
-        "配置 Codex 或 Claude Code、Skill 和 MCP",
+        || ui_text!("Set up Codex or Claude Code, including Skill + MCP"),
         false,
     ),
     (
         "refresh",
-        "Read Codex limits without inference",
-        "查询 Codex 额度，不调用模型",
+        || ui_text!("Read Codex limits without inference"),
         false,
     ),
     (
         "usage",
-        "Observed quotas and token usage",
-        "查看已知额度和 Token 用量",
+        || ui_text!("Observed quotas and token usage"),
         false,
     ),
     (
         "request",
-        "Request a one-run script grant",
-        "申请脚本单次运行权限",
+        || ui_text!("Request a one-run script grant"),
         false,
     ),
     (
         "device",
-        "Inspect a paired device, worker and access",
-        "查看已配对设备、工作节点和权限",
+        || ui_text!("Inspect a paired device, worker and access"),
         false,
     ),
     (
         "fleet",
-        "Devices, identity and pairing requests",
-        "管理设备、身份和配对申请",
+        || ui_text!("Devices, identity and pairing requests"),
         false,
     ),
     (
         "restart",
-        "Review a restart of the local background worker",
-        "确认重启本机后台工作节点",
+        || ui_text!("Review a restart of the local background worker"),
         false,
     ),
-    ("node", "Start local worker", "启动本机工作节点", false),
+    ("node", || ui_text!("Start local worker"), false),
     (
         "pair",
-        "Find nearby devices or copy an invitation",
-        "查找附近设备或复制邀请",
+        || ui_text!("Find nearby devices or copy an invitation"),
         false,
     ),
-    ("join", "Paste an invitation", "粘贴配对邀请", true),
-    ("approve", "Approve a pending device", "批准设备加入", true),
-    ("reject", "Decline a pending device", "拒绝设备加入", true),
+    ("join", || ui_text!("Paste an invitation"), true),
+    ("approve", || ui_text!("Approve a pending device"), true),
+    ("reject", || ui_text!("Decline a pending device"), true),
     (
         "route",
-        "Verify a private address for a paired device",
-        "为已配对设备验证私有地址",
+        || ui_text!("Verify a private address for a paired device"),
         true,
     ),
     (
         "name",
-        "Give a paired device a short name",
-        "设置设备的本地昵称",
+        || ui_text!("Give a paired device a short name"),
         true,
     ),
     (
         "grants",
-        "List available programs on paired devices",
-        "查看已配对设备上的可用程序",
+        || ui_text!("List available programs on paired devices"),
         false,
     ),
     (
         "drafts",
-        "Review local drafts without calling a model",
-        "审阅本地草稿，不调用模型",
+        || ui_text!("Review local drafts without calling a model"),
         false,
     ),
     (
         "draft",
-        "Ask a local CLI for a script to review",
-        "让本地 CLI 生成待审脚本",
+        || ui_text!("Ask a local CLI for a script to review"),
         true,
     ),
     (
         "grant",
-        "Approve a local script for a controller",
-        "为控制端授权本地脚本",
+        || ui_text!("Approve a local script for a controller"),
         true,
     ),
     (
         "revoke",
-        "Revoke a script grant on this device",
-        "撤销本机的脚本授权",
+        || ui_text!("Revoke a script grant on this device"),
         true,
     ),
     (
         "results",
-        "Browse verified files and download a copy",
-        "查看已校验文件，下载副本",
+        || ui_text!("Browse verified files and download a copy"),
         false,
     ),
     (
         "logs",
-        "Read local job output or --stderr",
-        "阅读本机作业日志或 --stderr",
+        || ui_text!("Read local job output or --stderr"),
         true,
     ),
-    (
-        "jobs",
-        "Local processes and CPU time",
-        "查看本机进程和 CPU 时间",
-        false,
-    ),
-    ("help", "Shortcuts and examples", "快捷键和示例", false),
-    (
-        "quit",
-        "Leave jobs running and close",
-        "退出界面，保留后台作业",
-        false,
-    ),
+    ("jobs", || ui_text!("Local processes and CPU time"), false),
+    ("help", || ui_text!("Shortcuts and examples"), false),
+    ("quit", || ui_text!("Leave jobs running and close"), false),
 ];
 
 #[derive(Clone)]
@@ -453,14 +373,14 @@ impl Editor {
             .map(|choice| {
                 OptionRow::reference(
                     format!("{agent}:{}", choice.id),
-                    ui_format!("{} · ← Back", "{} · ← 返回", choice.detail),
+                    ui_format!("{} · ← Back", choice.detail),
                     MentionKind::Agent,
                 )
             })
             .collect();
         rows.push(OptionRow::reference(
             format!("{agent}:"),
-            ui_text!("Enter a custom ID · ← Back", "手动输入模型名 · ← 返回"),
+            ui_text!("Enter a custom ID · ← Back"),
             MentionKind::Agent,
         ));
         self.models = Some((self.selected, rows));
@@ -475,14 +395,9 @@ impl Editor {
             let mut matches: Vec<_> = COMMANDS
                 .iter()
                 .filter(|(n, ..)| n.starts_with(query))
-                .map(|(name, detail, zh, needs_args)| OptionRow {
+                .map(|(name, detail, needs_args)| OptionRow {
                     name: name.to_string(),
-                    detail: if super::language::chinese() {
-                        *zh
-                    } else {
-                        *detail
-                    }
-                    .to_string(),
+                    detail: detail().to_string(),
                     kind: None,
                     needs_args: *needs_args,
                 })
@@ -621,8 +536,7 @@ impl Editor {
                 .any(|(name, ..)| cmd.strip_prefix('/') == Some(*name))
         }) {
             anyhow::bail!(ui_text!(
-                "Paste one command at a time. Nothing was submitted.",
-                "请一次粘贴一条命令。未提交任何内容。"
+                "Paste one command at a time. Nothing was submitted."
             ));
         }
         let mut value = value.replace("\r\n", "\n").replace(['\r', '\n', '\t'], " ");
@@ -642,10 +556,7 @@ impl Editor {
         let current = self.menu.as_ref().map_or(self.text.len(), |s| s.len() + 1);
         ensure!(
             current + prefix.len() + value.len() <= MAX_INPUT,
-            ui_text!(
-                "Paste too long. Input unchanged.",
-                "粘贴内容太长。已保留原输入。"
-            )
+            ui_text!("Paste too long. Input unchanged.")
         );
         self.edit_menu();
         self.models = None;

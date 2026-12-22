@@ -127,12 +127,10 @@ impl Plan {
         );
         ensure!(
             executable(program),
-            ui_text!("Agent executable unavailable.", "Agent 可执行文件不可用。")
+            ui_text!("Agent executable unavailable.")
         );
         let meta = fs::metadata(program)?;
-        let user = PathBuf::from(
-            env::var_os("HOME").context(ui_text!("Set HOME first.", "请先设置 HOME。"))?,
-        );
+        let user = PathBuf::from(env::var_os("HOME").context(ui_text!("Set HOME first."))?);
         let (key, default) = match agent {
             Agent::Codex => ("CODEX_HOME", ".codex"),
             Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
@@ -143,18 +141,14 @@ impl Plan {
         let server = env::current_exe()?;
         ensure!(
             !home.as_os_str().is_empty(),
-            ui_text!(
-                "Set a nonempty SUNDANCER_HOME.",
-                "请将 SUNDANCER_HOME 设为非空值。"
-            )
+            ui_text!("Set a nonempty SUNDANCER_HOME.")
         );
         let workspace = std::path::absolute(home)?;
         for path in [&user, &config, &workspace, &server] {
             ensure!(
                 path.is_absolute() && path.to_str().is_some_and(|s| s.chars().all(printable)),
                 ui_text!(
-                    "Use absolute, printable paths for the CLI, agent settings and workspace.",
-                    "请为 CLI、Agent 设置和工作区指定不含控制字符的绝对路径。"
+                    "Use absolute, printable paths for the CLI, agent settings and workspace."
                 )
             );
         }
@@ -207,53 +201,35 @@ impl Plan {
             return info.review(self);
         }
         let mode = if self.read_only {
-            ui_text!("read-only", "只读")
+            ui_text!("read-only")
         } else if self.allow_agents {
-            ui_text!("full with agent stages", "完整权限，含 Agent 阶段")
+            ui_text!("full with agent stages")
         } else {
-            ui_text!("full", "完整权限")
+            ui_text!("full")
         };
         let command = shlex::try_join(self.registration().iter().map(String::as_str))
             .expect("paths validated for display");
         (
-            ui_format!("Connect {}", "连接 {}", self.agent.name()),
+            ui_format!("Connect {}", self.agent.name()),
             vec![
-                ui_format!(
-                    "User Skill   {}",
-                    "用户 Skill   {}",
-                    self.destination().display()
-                ),
-                ui_text!(
-                    "Includes the CPU and accelerator benchmark scripts.",
-                    "包含 CPU 和加速器基准脚本。"
-                )
-                .into(),
-                ui_format!(
-                    "User MCP   sundancer ({mode})",
-                    "用户 MCP   sundancer（{mode}）"
-                ),
+                ui_format!("User Skill   {}", self.destination().display()),
+                ui_text!("Includes the CPU and accelerator benchmark scripts.").into(),
+                ui_format!("User MCP   sundancer ({mode})", mode = mode,),
                 format!(
                     "{} {command}",
                     shlex::try_quote(&self.program.to_string_lossy()).unwrap()
                 ),
                 if self.read_only {
-                    ui_text!(
-                        "Can read shared files, tasks and results.",
-                        "可以读取共享文件、任务和结果。"
-                    )
-                    .into()
+                    ui_text!("Can read shared files, tasks and results.").into()
                 } else if self.allow_agents {
-                    ui_text!("Can read shares, run or cancel granted work and spend separately granted agent calls.", "可以读取共享数据、运行或取消已授权任务，还可消耗单独授予的 Agent 调用次数。").into()
+                    ui_text!("Can read shares, run or cancel granted work and spend separately granted agent calls.").into()
                 } else {
-                    ui_text!("Can read shared files and results, start granted work and request cancellation.", "可以读取共享文件和结果，启动已授权任务，并请求取消任务。").into()
+                    ui_text!("Can read shared files and results, start granted work and request cancellation.").into()
                 },
-                ui_text!(
-                    "No new grants, jobs or model calls. Existing conflicts stop setup.",
-                    "不会新增授权、启动作业或调用模型。存在配置冲突时会停止安装。"
-                )
-                .into(),
+                ui_text!("No new grants, jobs or model calls. Existing conflicts stop setup.")
+                    .into(),
             ],
-            ui_text!("Y Connect   Esc Back", "Y 连接   Esc 返回"),
+            ui_text!("Y Connect   Esc Back"),
         )
     }
 
@@ -265,10 +241,7 @@ impl Plan {
         }
         ensure!(
             current == *self,
-            ui_text!(
-                "Setup changed. Review the connection again.",
-                "设置已变更。请重新审阅连接。"
-            )
+            ui_text!("Setup changed. Review the connection again.")
         );
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -281,19 +254,13 @@ impl Plan {
         fs::create_dir_all(&skills)?;
         ensure!(
             skills.symlink_metadata()?.is_dir(),
-            ui_text!(
-                "Use a regular skills directory.",
-                "请选择普通的 skills 目录。"
-            )
+            ui_text!("Use a regular skills directory.")
         );
         let mut allow_new_registration = true;
         let staged = if dest.is_symlink() || dest.try_exists()? {
             ensure!(
                 dest.symlink_metadata()?.is_dir(),
-                ui_text!(
-                    "Skill destination is not a regular directory.",
-                    "Skill 目标必须是普通目录。"
-                )
+                ui_text!("Skill destination is not a regular directory.")
             );
             allow_new_registration = managed::Install::reuse(self)?.registered;
             for (file, text) in SKILL {
@@ -328,8 +295,7 @@ impl Plan {
         if let Some(staging) = staged {
             managed::Install::record(self, staging.path(), registered)?;
             fs::rename(staging.path(), &dest).context(ui_text!(
-                "MCP configured but Skill installation failed. Check the destination and retry.",
-                "MCP 已配置，但 Skill 安装失败。请检查目标目录后重试。"
+                "MCP configured but Skill installation failed. Check the destination and retry."
             ))?;
         }
         Ok(())
@@ -355,10 +321,7 @@ impl Plan {
                 let out = timeout(Duration::from_secs(15), cmd.output()).await??;
                 ensure!(
                     out.status.success(),
-                    ui_text!(
-                        "Could not inspect Codex MCP settings.",
-                        "无法检查 Codex MCP 设置。"
-                    )
+                    ui_text!("Could not inspect Codex MCP settings.")
                 );
                 let list: Vec<Value> = serde_json::from_slice(&out.stdout)?;
                 list.into_iter()
@@ -411,8 +374,7 @@ impl Plan {
         ensure!(
             allow_new_registration,
             ui_text!(
-                "Independent MCP entry disappeared. Disconnect this Skill before adding a managed server.",
-                "单独注册的 MCP 条目已消失。请先断开此 Skill，再添加托管服务。"
+                "Independent MCP entry disappeared. Disconnect this Skill before adding a managed server."
             )
         );
         let mut cmd = self.command();
@@ -437,8 +399,7 @@ impl Plan {
                     &json!(self.server_args())
                 )),
             ui_text!(
-                "The agent did not confirm the requested MCP registration. Check its user settings.",
-                "Agent 未确认请求的 MCP 注册。请检查用户设置。"
+                "The agent did not confirm the requested MCP registration. Check its user settings."
             )
         );
         Ok(true)

@@ -26,16 +26,15 @@ pub(super) enum Action {
 impl Action {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Request(_) => ui_text!("Checking script request…", "正在检查脚本申请…"),
-            Self::Doctor(_) => ui_text!("Checking device connections…", "正在检查设备连接…"),
-            Self::Example(_) | Self::File(_) => ui_text!(
-                "Checking the script and selected workers…",
-                "正在检查脚本和所选工作节点…"
-            ),
-            Self::Deliver(_) => ui_text!("Sharing the reviewed source…", "正在分享已审阅的源码…"),
-            Self::Check(..) => ui_text!("Checking approvals…", "正在检查批准状态…"),
+            Self::Request(_) => ui_text!("Checking script request…"),
+            Self::Doctor(_) => ui_text!("Checking device connections…"),
+            Self::Example(_) | Self::File(_) => {
+                ui_text!("Checking the script and selected workers…")
+            }
+            Self::Deliver(_) => ui_text!("Sharing the reviewed source…"),
+            Self::Check(..) => ui_text!("Checking approvals…"),
             Self::Approve(_) | Self::Decline(_) => {
-                ui_text!("Saving this decision…", "正在保存审批结果…")
+                ui_text!("Saving this decision…")
             }
         }
     }
@@ -84,8 +83,7 @@ fn names(fleet: &Fleet, tokens: &str) -> Result<Vec<String>> {
 }
 
 fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
-    let words =
-        shlex::split(line).context(ui_text!("unclosed quote in /send", "/send 中的引号未闭合"))?;
+    let words = shlex::split(line).context(ui_text!("unclosed quote in /send"))?;
     let mut args =
         SendArgs::try_parse_from(std::iter::once("/send").chain(words.iter().map(String::as_str)))?;
     let mut params = Vec::new();
@@ -95,14 +93,8 @@ fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
         if word.starts_with('@') {
             selectors.push(word);
         } else if let Some(n) = word.strip_prefix('x').filter(|s| !s.contains('=')) {
-            ensure!(
-                repeats.is_none(),
-                ui_text!("choose one repeat count", "只需指定一个重复次数")
-            );
-            repeats = Some(
-                n.parse()
-                    .context(ui_text!("use x2 for two repeats", "重复两次请用 x2"))?,
-            );
+            ensure!(repeats.is_none(), ui_text!("choose one repeat count"));
+            repeats = Some(n.parse().context(ui_text!("use x2 for two repeats"))?);
         } else {
             params.push(crate::net::parse_param(&word).map_err(anyhow::Error::msg)?);
         }
@@ -110,10 +102,7 @@ fn read_file(fleet: &Fleet, line: &str) -> Result<DispatchInput> {
     let devices = fleet.select(&selectors.iter().map(String::as_str).collect::<Vec<_>>())?;
     ensure!(
         !devices.is_empty(),
-        ui_text!(
-            "name at least one target such as @arch",
-            "请指定至少一个目标，例如 @arch"
-        )
+        ui_text!("name at least one target such as @arch")
     );
     Ok(DispatchInput {
         args,
@@ -141,19 +130,17 @@ impl DispatchInput {
             let d = draft::review(dev.home(), &id)?;
             ensure!(
                 self.params.iter().map(|(n, _)| n).eq(&d.parameters),
-                "use draft parameters in this order: {}",
-                d.parameters.join(", ")
+                ui_format!(
+                    "Use this order for draft parameters   {}",
+                    d.parameters.join(", ")
+                )
             );
             (d.path, d.source, d.outputs)
         } else {
-            let path = args.script.context(ui_text!(
-                "choose --script or --draft",
-                "请选择 --script 或 --draft"
-            ))?;
-            ensure!(
-                path.is_file(),
-                ui_text!("choose a regular source file", "请选择普通脚本文件")
-            );
+            let path = args
+                .script
+                .context(ui_text!("choose --script or --draft"))?;
+            ensure!(path.is_file(), ui_text!("choose a regular source file"));
             let mut source = String::new();
             File::open(&path)?.take(65537).read_to_string(&mut source)?;
             (path, source, args.outputs)
@@ -162,8 +149,7 @@ impl DispatchInput {
             Some(s) => s,
             None => review::Script::from_path(&path)
                 .context(ui_text!(
-                    "set --language sh, python, bash, javascript or ruby",
-                    "请设置 --language sh、python、bash、javascript 或 ruby"
+                    "set --language sh, python, bash, javascript or ruby"
                 ))?
                 .name
                 .into(),
@@ -194,14 +180,13 @@ impl DispatchInput {
 fn source_lines(recipe: &Recipe) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(rule) = recipe.retest {
-        lines.push(ui_format!("After verification, retest the top {} inputs {} times each. Both stages count toward this grant.", "校验完成后，对前 {} 组输入各复测 {} 次。两个阶段都会占用本次授权。",
+        lines.push(ui_format!("After verification, retest the top {} inputs {} times each. Both stages count toward this grant.",
             rule.top, rule.repeats
         ));
     }
     lines.push(String::new());
     lines.push(ui_format!(
         "Source   ·   {}   ·   untrusted text",
-        "源码   ·   {}   ·   未受信任的文本",
         recipe.language
     ));
     lines.extend(
@@ -211,7 +196,7 @@ fn source_lines(recipe: &Recipe) -> Vec<String> {
             .enumerate()
             .map(|(i, line)| format!("{:>4}  │  {}", i + 1, line.replace('\t', "    "))),
     );
-    lines.push(ui_text!("End of source", "源码结束").into());
+    lines.push(ui_text!("End of source").into());
     lines
 }
 
@@ -227,57 +212,49 @@ pub(super) fn dispatch_page(
     let summary = if !d.partitions.is_empty() {
         ui_format!(
             "{}   ·   Split across {} devices   ·   1 partition each",
-            "{}   ·   分配给 {} 台设备   ·   每台运行 1 个分片",
             o.mission,
             d.targets.len()
         )
     } else if d.mission_chat {
-        ui_format!(
-            "{}   ·   Single script run",
-            "{}   ·   单次脚本运行",
-            o.mission
-        )
+        ui_format!("{}   ·   Single script run", o.mission)
     } else {
         let size = match samples {
-            1 => ui_text!("1 sample per device", "每台设备 1 个样本").into(),
-            n => ui_format!("{n} samples per device", "每台设备 {n} 个样本"),
+            1 => ui_text!("1 sample per device").into(),
+            n => ui_format!("{n} samples per device", n = n,),
         };
         ui_format!(
             "{}   ·   {size}   ·   Repeats {}",
-            "{}   ·   {size}   ·   重复 {} 次",
             o.mission,
-            recipe.repeats
+            recipe.repeats,
+            size = size,
         )
     };
     let limit = match o.max_runs {
-        1 => ui_text!("1 attempt per device", "每台设备最多尝试 1 次").into(),
-        n => ui_format!("Up to {n} attempts per device", "每台设备最多尝试 {n} 次"),
+        1 => ui_text!("1 attempt per device").into(),
+        n => ui_format!("Up to {n} attempts per device", n = n,),
     };
     let approval = if d.targets.len() == 1 && dispatch.local.is_some() {
         ui_text!(
-            "Confirm to grant local permission. Starting the job requires a separate decision.",
-            "确认后授予本机执行权限，启动仍需单独确认。"
+            "Confirm to grant local permission. Starting the job requires a separate decision."
         )
     } else {
         ui_text!(
-            "Send the source and limits for approval. No job or further model call starts here.",
-            "将源码和限制发送给对方独立审批。此操作不会启动作业或再次调用模型。"
+            "Send the source and limits for approval. No job or further model call starts here."
         )
     };
     let mut lines = vec![
         summary,
         ui_format!(
             "{limit}   ·   {}s each   ·   grant valid for 24h",
-            "{limit}   ·   每次限时 {} 秒   ·   授权有效期 24 小时",
-            o.timeout_secs
+            o.timeout_secs,
+            limit = limit,
         ),
-        ui_format!("Return only   {}", "仅返回   {}", recipe.outputs.join(", ")),
+        ui_format!("Return only   {}", recipe.outputs.join(", ")),
         match dispatch.local.as_ref() {
             Some(grant) => crate::containers::warning(grant.details().execution.as_ref()),
-            None => ui_text!(
-                "Each worker chooses the runtime. Native scripts run without a sandbox.",
-                "由各工作节点选择运行环境。原生脚本无沙箱。"
-            ),
+            None => {
+                ui_text!("Each worker chooses the runtime. Native scripts run without a sandbox.")
+            }
         }
         .into(),
         approval.into(),
@@ -293,7 +270,6 @@ pub(super) fn dispatch_page(
         }
         lines.push(ui_format!(
             "Local approval   {}   ·   pool {}",
-            "本机批准   {}   ·   资源池 {}",
             local.details().interpreter.as_deref().unwrap_or_default(),
             local.details().pool
         ));
@@ -316,15 +292,15 @@ pub(super) fn dispatch_page(
         }
     }
     lines.extend([
-        ui_format!("Request   {}", "申请   {}", o.id),
+        ui_format!("Request   {}", o.id),
         format!("SHA-256   {}", recipe.digest()),
     ]);
     lines.extend(source_lines(recipe));
     Ok(Answer::Confirm(
         if d.mission_chat && d.partitions.is_empty() {
-            ui_text!("Review access request", "审阅授权申请").into()
+            ui_text!("Review access request").into()
         } else {
-            ui_text!("Review experiment", "审阅实验").into()
+            ui_text!("Review experiment").into()
         },
         lines,
         Work::Share(Action::Deliver(Box::new(dispatch))),
@@ -334,7 +310,7 @@ pub(super) fn dispatch_page(
 async fn observe(dev: &Device, fleet: &Fleet, devices: &[String]) -> Result<Vec<Value>> {
     ensure!(
         (1..=16).contains(&devices.len()),
-        ui_text!("choose 1 to 16 targets", "请选择 1 至 16 个目标")
+        ui_text!("choose 1 to 16 targets")
     );
     let mut observations = Vec::new();
     for target in devices {
@@ -343,15 +319,11 @@ async fn observe(dev: &Device, fleet: &Fleet, devices: &[String]) -> Result<Vec<
             .await
             .with_context(|| {
                 if target == &fleet.local {
-                    ui_text!(
-                        "Local worker unavailable. Use /node here, then try again.",
-                        "本机工作节点不可用。请在此处输入 /node 后重试。"
-                    )
-                    .to_owned()
+                    ui_text!("Local worker unavailable. Use /node here, then try again.").to_owned()
                 } else {
                     ui_format!(
                         "@{name} unavailable. Start /node there or use /route here",
-                        "@{name} 不可用。请在对方设备上启动 /node，或在此处使用 /route"
+                        name = name,
                     )
                 }
             })?;
@@ -359,7 +331,7 @@ async fn observe(dev: &Device, fleet: &Fleet, devices: &[String]) -> Result<Vec<
             info["script_review"] == true && info["offline_queue"] == true,
             ui_format!(
                 "update Sundancer on @{name} and restart its worker",
-                "请更新 @{name} 上的 Sundancer 并重启工作节点"
+                name = name,
             )
         );
         info["name"] = Value::String(name);
@@ -396,21 +368,23 @@ pub(super) fn hardware(info: &Value) -> Option<String> {
     let gpu = r["gpu_vendor"].as_str().unwrap_or("unknown");
     Some(ui_format!(
         "{cpu}   ·   RAM {memory}   ·   GPU {gpu}   ·   load {load}",
-        "{cpu}   ·   内存 {memory}   ·   GPU {gpu}   ·   负载 {load}"
+        cpu = cpu,
+        memory = memory,
+        gpu = gpu,
+        load = load,
     ))
 }
 
 fn capabilities(info: &Value) -> String {
     let found = |key: &str| {
         if info[key] == true {
-            ui_text!("found", "已找到")
+            ui_text!("found")
         } else {
-            ui_text!("not found", "未找到")
+            ui_text!("not found")
         }
     };
     let mut summary = ui_format!(
         "{} CPUs   ·   sh {}   ·   python3 {}",
-        "{} 个逻辑核心   ·   sh {}   ·   python3 {}",
         info["parallelism"].as_u64().unwrap_or_default(),
         found("sh"),
         found("python")
@@ -427,8 +401,10 @@ fn capabilities(info: &Value) -> String {
 
 async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Answer> {
     let mut lines = vec![
-        ui_text!("Checks connections and available programs without running a script or calling a model.", "检查连接和可用程序，不运行脚本或调用模型。")
-            .into(),
+        ui_text!(
+            "Checks connections and available programs without running a script or calling a model."
+        )
+        .into(),
     ];
     for id in devices {
         let name = fleet.label(&id);
@@ -442,12 +418,12 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
                 );
                 lines.push(ui_format!(
                     "@{name:<14}   ·   online   ·   {platform:<16}   ·   Sundancer {}",
-                    "@{name:<14}   ·   在线   ·   {platform:<16}   ·   Sundancer {}",
                     info["version"].as_str().unwrap_or("unknown"),
+                    name = name,
+                    platform = platform,
                 ));
                 lines.push(ui_format!(
                     "  {}   ·   worker pools {}",
-                    "  {}   ·   工作节点资源池 {}",
                     capabilities(&info),
                     info["slots"]
                 ));
@@ -457,45 +433,35 @@ async fn doctor(dev: &Device, fleet: &Fleet, devices: Vec<String>) -> Result<Ans
                 if let Some(hint) = info["accelerator_hint"].as_str() {
                     lines.push(ui_format!(
                         "  {hint} detected. GPU drivers and Python packages untested.",
-                        "  检测到 {hint}。GPU 驱动和 Python 包尚未测试。"
+                        hint = hint,
                     ));
                 }
                 if info["script_review"] != true || info["offline_queue"] != true {
                     lines.push(
-                        ui_text!(
-                            "  Upgrade this worker before sending scripts or offline queues.",
-                            "  发送脚本或离线队列前请升级此工作节点。"
-                        )
-                        .into(),
+                        ui_text!("  Upgrade this worker before sending scripts or offline queues.")
+                            .into(),
                     );
                 }
             }
             Err(e) => {
                 lines.push(ui_format!(
                     "@{name:<14}   ·   unavailable   ·   {e}",
-                    "@{name:<14}   ·   不可用   ·   {e}"
+                    name = name,
+                    e = e,
                 ));
                 lines.push(if id == fleet.local {
-                    ui_text!("  Use /node to start this worker.", "  用 /node 启动此工作节点。").into()
+                    ui_text!("  Use /node to start this worker.").into()
                 } else {
-                    ui_format!("  Start /node there. After a network change, use /route @{name} HOST:PORT.", "  请在对方设备上启动 /node。如网络已变更，用 /route @{name} HOST:PORT 更新。"
-                    )
+                    ui_format!("  Start /node there. After a network change, use /route @{name} HOST:PORT.",name=name,)
                 });
             }
         }
     }
     lines.extend([
         String::new(),
-        ui_text!(
-            "Use /start to try the CPU comparison or /grants for approved scripts.",
-            "用 /start 尝试 CPU 对比实验，或用 /grants 查看已批准脚本。"
-        )
-        .into(),
+        ui_text!("Use /start to try the CPU comparison or /grants for approved scripts.").into(),
     ]);
-    Ok(Answer::Page(
-        ui_text!("Device check", "设备检查").into(),
-        lines,
-    ))
+    Ok(Answer::Page(ui_text!("Device check").into(), lines))
 }
 
 async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> Result<Answer> {
@@ -504,7 +470,7 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
     if runs.exists(id)? {
         return Ok(Answer::Message(ui_format!(
             "Already submitted. Use /watch {id} or /resume {id}.",
-            "已提交。用 /watch {id} 查看，或用 /resume {id} 继续。"
+            id = id,
         )));
     }
     let mut config = settings(dev, id);
@@ -513,7 +479,8 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
     let pending = delivery.check(dev, &config, send).await.map_err(|error| {
         anyhow::anyhow!(ui_format!(
             "{error:#}. Check /sent for request {id}.",
-            "{error:#}。请在 /sent 中检查申请 {id}。"
+            error = error,
+            id = id,
         ))
     })?;
     if !pending.is_empty() {
@@ -529,36 +496,22 @@ async fn check(dev: &Device, fleet: &Fleet, delivery: Delivery, send: bool) -> R
             sundancer_runtime::conversation::Conversation::reviewed_script(dev, &delivery).await?;
         return match turn.state.as_str() {
             "review" if delivery.origin.is_some() => Ok(Answer::Message(
-                ui_text!(
-                    "All partitions approved   ·   /plan to review startup",
-                    "全部分片已授权   ·   用 /plan 审阅启动计划"
-                )
-                .into(),
+                ui_text!("All partitions approved   ·   /plan to review startup").into(),
             )),
             "review" => super::conversation::review(dev, fleet, turn, None).await,
             "accepted" => Ok(Answer::Message(ui_format!(
                 "Already accepted. Check /pipeline {id}.",
-                "已接受。请查看 /pipeline {id}。"
+                id = id,
             ))),
             _ => Ok(Answer::Message(
-                ui_text!(
-                    "Plan declined. No work started.",
-                    "已拒绝计划。未启动任务。"
-                )
-                .into(),
+                ui_text!("Plan declined. No work started.").into(),
             )),
         };
     }
     let plan = delivery.preview(dev, config).await?;
     Ok(Answer::Plan(
         Box::new(plan),
-        vec![
-            ui_text!(
-                "Every target approved the same source. No further model calls.",
-                "所有目标均已批准相同源码。不会再次调用模型。"
-            )
-            .into(),
-        ],
+        vec![ui_text!("Every target approved the same source. No further model calls.").into()],
     ))
 }
 
@@ -577,10 +530,7 @@ pub(super) async fn perform(
             if targets.is_empty() {
                 ensure!(
                     fleet.members.len() <= 2,
-                    ui_text!(
-                        "choose devices, for example /start @local @arch",
-                        "请选择设备，例如 /start @local @arch"
-                    )
+                    ui_text!("choose devices, for example /start @local @arch")
                 );
                 targets.push(fleet.local.clone());
                 targets.extend(
@@ -641,7 +591,6 @@ pub(super) async fn perform(
             let grant = review::approve(dev, *request)?;
             Ok(Answer::Message(ui_format!(
                 "Approved {}. Waiting for the controller to start.",
-                "已批准 {}。等待控制端启动。",
                 grant.id
             )))
         }
@@ -649,7 +598,7 @@ pub(super) async fn perform(
             review::decline(dev, &id)?;
             Ok(Answer::Message(ui_format!(
                 "Declined {id}. No grant issued.",
-                "已拒绝 {id}。未授予权限。"
+                id = id,
             )))
         }
     }
@@ -662,10 +611,7 @@ impl Live {
             _ => {
                 let pending = review::pending(&self.dev)?;
                 let [request] = pending.as_slice() else {
-                    bail!(ui_text!(
-                        "select a request from /inbox",
-                        "请从 /inbox 中选择申请"
-                    ))
+                    bail!(ui_text!("select a request from /inbox"))
                 };
                 Ok(request.id.clone())
             }
@@ -688,13 +634,8 @@ impl Live {
                 sundancer_runtime::conversation::Mode::Design,
             )?,
             "/inbox" => {
-                let mut lines = vec![
-                    ui_text!(
-                        "Only approve code you trust. Decline with /decline ID.",
-                        "仅批准可信代码。拒绝请用 /decline ID。"
-                    )
-                    .into(),
-                ];
+                let mut lines =
+                    vec![ui_text!("Only approve code you trust. Decline with /decline ID.").into()];
                 for p in review::pending(&self.dev)? {
                     lines.push(format!(
                         "/review {}   ·   @{}   ·   {}",
@@ -704,15 +645,12 @@ impl Live {
                     ));
                 }
                 if lines.len() == 1 {
-                    lines.push(ui_text!("No requests are waiting.", "暂无待审申请。").into());
+                    lines.push(ui_text!("No requests are waiting.").into());
                 }
-                self.page(ui_text!("Script requests", "脚本申请"), lines);
+                self.page(ui_text!("Script requests"), lines);
             }
             "/review" => {
-                let words = shlex::split(args).context(ui_text!(
-                    "unclosed quote in /review",
-                    "/review 中的引号未闭合"
-                ))?;
+                let words = shlex::split(args).context(ui_text!("unclosed quote in /review"))?;
                 let input = ReviewArgs::try_parse_from(
                     std::iter::once("/review").chain(words.iter().map(String::as_str)),
                 )?;
@@ -726,13 +664,15 @@ impl Live {
                 )?;
                 let mut lines = vec![
                     crate::containers::warning(review.grant.details().execution.as_ref()).into(),
-                    ui_text!("Approve only after reading all the source. No model or job will start now.", "请阅读全部源码后再批准。此操作不会调用模型或启动作业。")
-                        .into(),
+                    ui_text!(
+                        "Approve only after reading all the source. No model or job will start now."
+                    )
+                    .into(),
                 ];
                 lines.extend(grants::lines(review.grant.details(), &self.fleet));
                 lines.extend(source_lines(&review.offer.recipe));
                 self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Review incoming script", "审阅收到的脚本").into(),
+                    ui_text!("Review incoming script").into(),
                     lines,
                     Work::Share(Action::Approve(Box::new(review))),
                 ));
@@ -740,32 +680,24 @@ impl Live {
             "/decline" => {
                 let id = self.review_id(Some(args.to_owned()))?;
                 self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Decline script request?", "拒绝脚本申请吗？").into(),
+                    ui_text!("Decline script request?").into(),
                     vec![id.clone()],
                     Work::Share(Action::Decline(id)),
                 ));
             }
             "/sent" => {
                 let mut lines = vec![
-                    ui_text!(
-                        "Resume a delivery with /launch ID. Each request has one run ID.",
-                        "用 /launch ID 继续处理申请。每个申请对应一个运行 ID。"
-                    )
-                    .into(),
+                    ui_text!("Resume a delivery with /launch ID. Each request has one run ID.")
+                        .into(),
                 ];
                 for d in review::sent(&self.dev)? {
                     let o = d.offer;
                     let scope = if let (true, [(peer, _)]) = (d.mission_chat, d.targets.as_slice())
                     {
-                        ui_format!(
-                            "1 attempt   ·   @{}",
-                            "尝试 1 次   ·   @{}",
-                            self.fleet.label(peer)
-                        )
+                        ui_format!("1 attempt   ·   @{}", self.fleet.label(peer))
                     } else {
                         ui_format!(
                             "Devices {}   ·   Samples per device {}",
-                            "设备数量 {}   ·   每台 {} 个样本",
                             d.targets.len(),
                             o.recipe.samples()?
                         )
@@ -773,18 +705,15 @@ impl Live {
                     lines.push(format!("{}   ·   {}   ·   {scope}", o.id, o.mission));
                 }
                 if lines.len() == 1 {
-                    lines.push(ui_text!("No recent deliveries.", "暂无发送记录。").into());
+                    lines.push(ui_text!("No recent deliveries.").into());
                 }
-                self.page(ui_text!("Sent for review", "已发送待审"), lines);
+                self.page(ui_text!("Sent for review"), lines);
             }
             "/launch" => {
-                ensure!(
-                    !args.is_empty(),
-                    ui_text!("choose a request from /sent", "请从 /sent 中选择申请")
-                );
+                ensure!(!args.is_empty(), ui_text!("choose a request from /sent"));
                 self.dispatch(Work::Share(Action::Check(args.to_owned(), true)))?;
             }
-            _ => bail!(ui_text!("unknown review action", "未知的审批操作")),
+            _ => bail!(ui_text!("unknown review action")),
         }
         Ok(())
     }

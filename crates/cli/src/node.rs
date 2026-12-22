@@ -24,15 +24,13 @@ impl Status {
         ensure!(
             self.state != "unresponsive",
             ui_text!(
-                "worker not responding. Check sundancer node status and job logs. No process was stopped",
-                "工作节点没有响应。请查看 sundancer node status 和作业日志。未停止任何进程"
+                "worker not responding. Check sundancer node status and job logs. No process was stopped"
             )
         );
         ensure!(
             self.state == "stopped" || self.job.is_some(),
             ui_text!(
-                "worker is in the foreground or managed elsewhere. Stop it in its own terminal after work finishes. No process was stopped",
-                "工作节点正在前台或由其他程序管理。请等待任务完成，在原终端停止它。未停止任何进程"
+                "worker is in the foreground or managed elsewhere. Stop it in its own terminal after work finishes. No process was stopped"
             )
         );
         Ok(())
@@ -128,10 +126,7 @@ pub(crate) async fn status(dev: &Device) -> Result<Status> {
         if managed(dev, &store, &job, &info)? {
             ensure!(
                 s.job.is_none(),
-                ui_text!(
-                    "more than one worker matched. Check job list",
-                    "匹配到多个工作节点。请查看 job list"
-                )
+                ui_text!("more than one worker matched. Check job list")
             );
             s.job = Some(job.id);
         }
@@ -149,16 +144,13 @@ fn stop(dev: &Device, id: &str) -> Result<()> {
     Ledger::open(dev.home())?.restart_idle_worker(&store, || {
         ensure!(
             store.cancel(id)?.active(),
-            ui_text!("the worker already exited", "工作节点已退出")
+            ui_text!("the worker already exited")
         );
         let deadline = Instant::now() + Duration::from_secs(6);
         while store.status(id)?.active() || dev.listener_active()? {
             ensure!(
                 Instant::now() < deadline,
-                ui_text!(
-                    "shutdown is still pending. Check sundancer node status",
-                    "正在关闭。请查看 sundancer node status"
-                )
+                ui_text!("shutdown is still pending. Check sundancer node status")
             );
             std::thread::sleep(Duration::from_millis(60));
         }
@@ -182,7 +174,6 @@ async fn launch(dev: &Device) -> Result<Serving> {
             return Ok(Serving {
                 message: ui_format!(
                     "Serving as {}  ·  job {}",
-                    "正在提供服务，设备 {}  ·  作业 {}",
                     &dev.id().to_string()[..8],
                     job.id
                 ),
@@ -202,11 +193,10 @@ pub(crate) async fn ensure_running(dev: &Device) -> Result<Serving> {
     if let Some(v) = probe(dev).await {
         let nearby = v["nearby_pairing"] == true;
         let message = if nearby {
-            ui_text!("This device is already serving.", "本机工作节点已启动。")
+            ui_text!("This device is already serving.")
         } else {
             ui_text!(
-                "This device is already serving. Use /restart to upgrade its worker for nearby pairing.",
-                "本机工作节点已运行。可用 /restart 升级工作节点以支持附近配对。"
+                "This device is already serving. Use /restart to upgrade its worker for nearby pairing."
             )
         };
         return Ok(Serving {
@@ -216,10 +206,7 @@ pub(crate) async fn ensure_running(dev: &Device) -> Result<Serving> {
     }
     ensure!(
         !dev.listener_active()?,
-        ui_text!(
-            "a worker holds this workspace. Check sundancer node status",
-            "工作区已被一个工作节点占用。请查看 sundancer node status"
-        )
+        ui_text!("a worker holds this workspace. Check sundancer node status")
     );
     launch(dev).await
 }
@@ -229,10 +216,7 @@ pub(crate) async fn restart(dev: &Device, reviewed: Option<&Status>) -> Result<S
     let old = status(dev).await?;
     ensure!(
         reviewed.is_none_or(|expected| expected == &old),
-        ui_text!(
-            "worker changed. Review /restart again",
-            "工作节点已变化，请重新审阅 /restart"
-        )
+        ui_text!("worker changed. Review /restart again")
     );
     old.check_managed()?;
     if let Some(job) = old.job {
@@ -242,10 +226,7 @@ pub(crate) async fn restart(dev: &Device, reviewed: Option<&Status>) -> Result<S
     let running = status(dev).await?;
     ensure!(
         running.job.is_some() && running.version.as_deref() == Some(env!("CARGO_PKG_VERSION")),
-        ui_text!(
-            "could not confirm the new worker. Check sundancer node status",
-            "无法确认新工作节点。请查看 sundancer node status"
-        )
+        ui_text!("could not confirm the new worker. Check sundancer node status")
     );
     Ok(running)
 }

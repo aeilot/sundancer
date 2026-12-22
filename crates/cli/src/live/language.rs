@@ -1,20 +1,22 @@
 //! Only trusted interface strings are localized. Paths, source, arguments,
-//! IDs, agent text and user input stay unchanged in either language.
+//! IDs, agent text and user input stay unchanged in every language.
 use super::{Live, Sheet, picker};
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
 const FILE: &str = "terminal-language";
-pub(super) use crate::i18n::{chinese, set};
+pub(super) use crate::i18n::{Language, current, set};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Language {
-    #[default]
-    Auto,
-    English,
-    Chinese,
-}
+const CHOICES: [Language; 7] = [
+    Language::Auto,
+    Language::English,
+    Language::Chinese,
+    Language::Traditional,
+    Language::Japanese,
+    Language::Korean,
+    Language::Spanish,
+];
 
 impl Language {
     fn code(self) -> &'static str {
@@ -22,38 +24,68 @@ impl Language {
             Self::Auto => "auto",
             Self::English => "en",
             Self::Chinese => "zh",
+            Self::Traditional => "zh-TW",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::Spanish => "es",
         }
     }
+
     fn name(self) -> &'static str {
         match self {
-            Self::Auto => "Auto / 跟随系统",
+            Self::Auto => ui_text!("Auto / System language"),
             Self::English => "English",
             Self::Chinese => "简体中文",
+            Self::Traditional => "繁體中文",
+            Self::Japanese => "日本語",
+            Self::Korean => "한국어",
+            Self::Spanish => "Español",
         }
     }
+
     fn parse(code: &str) -> Option<Self> {
-        match code.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+        let normalized = code
+            .trim()
+            .split(['.', '@'])
+            .next()?
+            .to_lowercase()
+            .replace('_', "-");
+        let mut parts = normalized.split('-');
+        match parts.next()? {
             "auto" => Some(Self::Auto),
             "en" | "english" => Some(Self::English),
-            "zh" | "zh-hans" | "zh-cn" | "简体中文" => Some(Self::Chinese),
+            "简体中文" => Some(Self::Chinese),
+            "繁體中文" => Some(Self::Traditional),
+            "zh" => {
+                let tags = parts.collect::<Vec<_>>();
+                if tags.contains(&"hans") {
+                    Some(Self::Chinese)
+                } else if tags
+                    .iter()
+                    .any(|t| matches!(*t, "hant" | "tw" | "hk" | "mo"))
+                {
+                    Some(Self::Traditional)
+                } else {
+                    Some(Self::Chinese)
+                }
+            }
+            "ja" | "日本語" => Some(Self::Japanese),
+            "ko" | "한국어" => Some(Self::Korean),
+            "es" | "español" => Some(Self::Spanish),
             _ => None,
         }
     }
 
-    fn resolve(self, locales: impl IntoIterator<Item = String>) -> bool {
-        match self {
-            Self::English => false,
-            Self::Chinese => true,
-            Self::Auto => locales
-                .into_iter()
-                .find(|s| !s.trim().is_empty())
-                .is_some_and(|s| {
-                    s.trim()
-                        .split(['_', '-', '.', '@'])
-                        .next()
-                        .is_some_and(|v| v.eq_ignore_ascii_case("zh"))
-                }),
+    fn resolve(self, locales: impl IntoIterator<Item = String>) -> Self {
+        if self != Self::Auto {
+            return self;
         }
+        locales
+            .into_iter()
+            .find(|s| !s.trim().is_empty())
+            .and_then(|s| Self::parse(&s))
+            .filter(|&l| l != Self::Auto)
+            .unwrap_or(Self::English)
     }
 
     fn activate(self) {
@@ -88,10 +120,7 @@ impl Language {
         if let Ok(meta) = p.symlink_metadata() {
             ensure!(
                 meta.is_file(),
-                ui_text!(
-                    "Language preference must be a regular file.",
-                    "语言偏好设置必须是普通文件。"
-                )
+                ui_text!("Language preference must be a regular file.")
             );
         }
         let mut out = NamedTempFile::new_in(home)?;
@@ -105,11 +134,11 @@ impl Live {
     pub(super) fn change_language(&mut self, value: &str) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         if value.is_empty() {
             let mut menu = picker::Picker::new("Language / 界面语言");
-            for lang in [Language::Auto, Language::English, Language::Chinese] {
+            for lang in CHOICES {
                 let tag = if lang == self.language { "✓" } else { "" };
                 menu.add(
                     lang.name(),
@@ -120,7 +149,10 @@ impl Live {
             }
             self.sheet = Some(Sheet::Picker(menu));
         } else {
-            self.set_language(Language::parse(value).context("/language auto | en | zh")?)?;
+            self.set_language(
+                Language::parse(value)
+                    .context("/language auto | en | zh | zh-TW | ja | ko | es")?,
+            )?;
         }
         Ok(())
     }
@@ -131,58 +163,66 @@ impl Live {
         lang.activate();
         self.chat = None;
         self.refresh()?;
-        self.note(ui_format!(
-            "Language saved   ·   {}",
-            "已保存界面语言   ·   {}",
-            lang.name()
-        ));
+        self.note(ui_format!("Language saved   ·   {}", lang.name()));
         Ok(())
     }
 }
 
 /// Only for protocol states. Values used for matching and persistence stay canonical.
 pub(super) fn state(s: &str) -> &str {
-    if !chinese() {
+    if current() == Language::English {
         return s;
     }
     match s {
-        "awaiting approval" => "等待批准",
-        "script review" => "待审脚本",
-        "active" => "活动中",
-        "pending" => "待处理",
-        "running" => "运行中",
-        "waiting" => "等待中",
-        "succeeded" | "completed" => "已完成",
-        "failed" => "失败",
-        "cancelled" => "已取消",
-        "cancelling" => "取消中",
-        "blocked" => "受阻",
-        "expired" => "已过期",
-        "revoked" => "已撤销",
-        "queued" => "排队中",
-        "starting" => "启动中",
-        "skipped" => "已跳过",
-        "paused" => "已暂停",
-        "online" => "在线",
-        "offline" => "离线",
-        "unreachable" => "无法连接",
-        "unavailable" => "不可用",
-        "unknown" => "未知",
-        "exhausted" => "已用完",
-        "available" => "可用",
-        "declined" => "已拒绝",
-        "approved" => "已批准",
-        "denied" => "未获授权",
-        "stopped" => "已停止",
+        "awaiting approval" => ui_text!("awaiting approval"),
+        "script review" => ui_text!("script review"),
+        "active" => ui_text!("active"),
+        "pending" => ui_text!("pending"),
+        "running" => ui_text!("running"),
+        "waiting" => ui_text!("waiting"),
+        "succeeded" => ui_text!("succeeded"),
+        "completed" => ui_text!("completed"),
+        "failed" => ui_text!("failed"),
+        "cancelled" => ui_text!("cancelled"),
+        "cancelling" => ui_text!("cancelling"),
+        "blocked" => ui_text!("blocked"),
+        "expired" => ui_text!("expired"),
+        "revoked" => ui_text!("revoked"),
+        "queued" => ui_text!("queued"),
+        "starting" => ui_text!("starting"),
+        "skipped" => ui_text!("skipped"),
+        "paused" => ui_text!("paused"),
+        "online" => ui_text!("online"),
+        "offline" => ui_text!("offline"),
+        "unreachable" => ui_text!("unreachable"),
+        "unavailable" => ui_text!("unavailable"),
+        "unknown" => ui_text!("unknown"),
+        "exhausted" => ui_text!("exhausted"),
+        "available" => ui_text!("available"),
+        "declined" => ui_text!("declined"),
+        "approved" => ui_text!("approved"),
+        "denied" => ui_text!("denied"),
+        "stopped" => ui_text!("stopped"),
         _ => s,
     }
 }
 
-pub(super) fn help() -> &'static str {
-    if chinese() {
-        include_str!("help.zh-CN.txt")
+pub(super) fn handoffs(count: u64) -> String {
+    if count == 1 {
+        ui_text!("1 handoff").to_owned()
     } else {
-        include_str!("help.txt")
+        ui_format!("{} handoffs", count)
+    }
+}
+
+pub(super) fn help() -> &'static str {
+    match current() {
+        Language::Auto | Language::English => include_str!("help.txt"),
+        Language::Chinese => include_str!("help.zh-CN.txt"),
+        Language::Traditional => include_str!("help.zh-TW.txt"),
+        Language::Japanese => include_str!("help.ja.txt"),
+        Language::Korean => include_str!("help.ko.txt"),
+        Language::Spanish => include_str!("help.es.txt"),
     }
 }
 
@@ -193,11 +233,26 @@ mod tests {
     fn auto_uses_first_nonempty_locale_and_explicit_choice_wins() {
         let resolve =
             |lang: Language, locales: &[&str]| lang.resolve(locales.iter().map(|s| s.to_string()));
-        assert!(resolve(Language::Auto, &["", "zh_CN.UTF-8", "C"]));
-        assert!(resolve(Language::Auto, &["zh-Hans"]));
-        assert!(!resolve(Language::Auto, &["C", "zh_CN"]));
-        assert!(!resolve(Language::English, &["zh_CN"]));
-        assert!(resolve(Language::Chinese, &[]));
+        use Language::*;
+        assert_eq!(resolve(Auto, &["", "zh_CN.UTF-8", "C"]), Chinese);
+        assert_eq!(resolve(Auto, &["zh-Hans-TW"]), Chinese);
+        assert_eq!(resolve(Auto, &["C", "zh_CN"]), English);
+        assert_eq!(resolve(English, &["zh_CN"]), English);
+        assert_eq!(resolve(Chinese, &[]), Chinese);
+        for (code, locale) in [
+            ("zh_TW.UTF-8", Traditional),
+            ("zh-Hant", Traditional),
+            ("zh-HK", Traditional),
+            ("ja_JP.utf8", Japanese),
+            ("ko", Korean),
+            ("es-MX", Spanish),
+            ("fr_FR", English),
+        ] {
+            assert_eq!(resolve(Auto, &[code]), locale);
+        }
+        for lang in CHOICES {
+            assert_eq!(Language::parse(lang.code()), Some(lang));
+        }
     }
     #[test]
     fn save_only_local_regular_preferences() -> Result<()> {
@@ -211,5 +266,40 @@ mod tests {
         assert!(Language::English.save(tmp.path()).is_err());
         assert_eq!(fs::read_to_string(target)?, "zh\n");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    #[test]
+    fn localization_keeps_the_right_identity_and_limits_in_the_message() {
+        let original = current();
+        for locale in CHOICES {
+            set(locale.resolve(["en".into()]));
+            let grant = ui_format!(
+                "Granted {} to @{}. Use /grants here to review.",
+                "permit-73",
+                "arch"
+            );
+            assert!(
+                grant.contains("@arch")
+                    && grant.contains("permit-73")
+                    && !grant.contains("@permit")
+            );
+            let ranking = ui_format!("Top {} on @{}   ·   {} repeats per winner", 3, "mac", 25);
+            assert!(ranking.contains("@mac") && ranking.contains("25"));
+            let direct = ui_format!(
+                "Mission {mission}   ·   grant {grant}   ·   task {task}",
+                mission = "lab",
+                grant = "permit-73",
+                task = "task-54"
+            );
+            for id in ["lab", "permit-73", "task-54"] {
+                assert!(direct.contains(id));
+            }
+            assert_eq!(state("Untrusted message"), "Untrusted message");
+        }
+        set(original);
     }
 }

@@ -126,19 +126,22 @@ impl Availability {
         let (id, (mission, name), grant) = unread.next()?;
         let others = unread.count();
         let count = match grant.remaining {
-            Some(1) => ui_text!("1 attempt left", "剩余 1 次").into(),
-            Some(n) => ui_format!("{n} attempts left", "剩余 {n} 次"),
-            None => ui_text!("uncapped", "不限次数").into(),
+            Some(1) => ui_text!("1 attempt left").into(),
+            Some(n) => ui_format!("{n} attempts left", n = n,),
+            None => ui_text!("uncapped").into(),
         };
         let extra = if others == 0 {
             String::new()
         } else {
-            ui_format!("   +{others} more", "   另有 {others} 项")
+            ui_format!("   +{others} more", others = others,)
         };
         Some(ui_format!(
             "New grant   @{}   {mission} / {name}   ·   {count}{extra}",
-            "新授权   @{}   {mission} / {name}   ·   {count}{extra}",
-            fleet.label(id)
+            fleet.label(id),
+            mission = mission,
+            name = name,
+            count = count,
+            extra = extra,
         ))
     }
 

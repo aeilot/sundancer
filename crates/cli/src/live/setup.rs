@@ -52,14 +52,14 @@ enum Status {
 impl Status {
     fn label(self) -> &'static str {
         match self {
-            Self::Missing => ui_text!("Missing", "未安装"),
-            Self::Custom => ui_text!("Custom CLI", "自定义 CLI"),
-            Self::Found => ui_text!("Found", "已检测到"),
-            Self::Checking => ui_text!("Checking…", "正在检查…"),
-            Self::Ready => ui_text!("Signed in", "已登录"),
-            Self::SignIn => ui_text!("Sign in", "请登录"),
-            Self::Unverified => ui_text!("Check login", "检查登录状态"),
-            Self::Failed => ui_text!("Check failed", "检查失败"),
+            Self::Missing => ui_text!("Missing"),
+            Self::Custom => ui_text!("Custom CLI"),
+            Self::Found => ui_text!("Found"),
+            Self::Checking => ui_text!("Checking…"),
+            Self::Ready => ui_text!("Signed in"),
+            Self::SignIn => ui_text!("Sign in"),
+            Self::Unverified => ui_text!("Check login"),
+            Self::Failed => ui_text!("Check failed"),
         }
     }
 }
@@ -214,21 +214,19 @@ impl Request {
     fn review(&self) -> (String, Vec<String>, &'static str) {
         let (action, impact, hint) = if self.install {
             (
-                ui_text!("Install", "安装"),
+                ui_text!("Install"),
                 ui_text!(
-                    "This downloads and installs software globally using your package manager. Package scripts may run.",
-                    "将使用包管理器下载并全局安装软件。安装过程中可能运行包内脚本。"
+                    "This downloads and installs software globally using your package manager. Package scripts may run."
                 ),
-                ui_text!("Y Install   Esc Back", "Y 安装   Esc 返回"),
+                ui_text!("Y Install   Esc Back"),
             )
         } else {
             (
-                ui_text!("Sign in to", "登录"),
+                ui_text!("Sign in to"),
                 ui_text!(
-                    "This opens the agent's own login flow in your terminal or browser. Enter credentials only there.",
-                    "将在终端或浏览器中打开 Agent 自己的登录流程。请只在那里输入凭据。"
+                    "This opens the agent's own login flow in your terminal or browser. Enter credentials only there."
                 ),
-                ui_text!("Y Sign in   Esc Back", "Y 登录   Esc 返回"),
+                ui_text!("Y Sign in   Esc Back"),
             )
         };
         let program = self
@@ -240,14 +238,10 @@ impl Request {
             format!("{action} {}", self.agent.name()),
             vec![
                 format!("{} {}", program, self.args.join(" ")),
-                ui_format!("Executable   {}", "可执行文件   {}", self.program.display()),
+                ui_format!("Executable   {}", self.program.display()),
                 String::new(),
                 impact.into(),
-                ui_text!(
-                    "Only on this device. No model request or task will be sent.",
-                    "只在本机操作。不会发送模型请求或任务。"
-                )
-                .into(),
+                ui_text!("Only on this device. No model request or task will be sent.").into(),
             ],
             hint,
         )
@@ -309,7 +303,6 @@ impl Setup {
         let tool = &self.tools[index];
         ui_format!(
             "{}   ·   {} on this device",
-            "{}   ·   本机状态为 {}",
             tool.agent.name(),
             tool.status.label()
         )
@@ -402,25 +395,16 @@ impl Setup {
             .collect();
         let tool = &self.tools[selected];
         let prompt = if self.checking() {
-            ui_text!(
-                "Checking versions and sign-in status…",
-                "正在检查版本和登录状态…"
-            )
-            .to_owned()
+            ui_text!("Checking versions and sign-in status…").to_owned()
         } else if tool.custom {
             ui_format!(
                 "Check {} in your shell. Custom commands are never probed or replaced.",
-                "请在终端中检查 {}。不会探测或替换自定义命令。",
                 tool.agent.override_key()
             )
         } else if tool.status == Status::Ready && compact {
-            ui_text!("Enter   Use as default", "Enter   设为默认").into()
+            ui_text!("Enter   Use as default").into()
         } else if tool.status == Status::Ready {
-            ui_format!(
-                "Enter   Use {} as the master agent",
-                "Enter   将 {} 设为主 Agent",
-                tool.agent.name()
-            )
+            ui_format!("Enter   Use {} as the master agent", tool.agent.name())
         } else if let Some(req) = self.request(selected) {
             if req.install {
                 let manager = if req.args.contains(&"--cask") {
@@ -429,29 +413,24 @@ impl Setup {
                     "npm"
                 };
                 if compact {
-                    ui_format!(
-                        "Enter   Install via {manager}…",
-                        "Enter   使用 {manager} 安装…"
-                    )
+                    ui_format!("Enter   Install via {manager}…", manager = manager,)
                 } else {
                     ui_format!(
                         "Enter   Review installation with {manager}",
-                        "Enter   审阅通过 {manager} 安装的操作"
+                        manager = manager,
                     )
                 }
             } else {
-                ui_text!("Enter   Review sign-in", "Enter   审阅登录操作").into()
+                ui_text!("Enter   Review sign-in").into()
             }
         } else if tool.status == Status::Missing {
             ui_text!(
-                "Install npm with Node.js, then restart Sundancer. Or install the CLI yourself.",
-                "请随 Node.js 安装 npm，然后重新启动 Sundancer。也可以自行安装 CLI。"
+                "Install npm with Node.js, then restart Sundancer. Or install the CLI yourself."
             )
             .into()
         } else {
             ui_format!(
                 "Check {} --version in your shell, then press R.",
-                "请在终端中检查 {} --version，再按 R。",
                 tool.agent.bin()
             )
         };
@@ -464,40 +443,20 @@ impl Setup {
         rows.push(prompt);
         if tool.connection_path().is_some() {
             rows.push(if compact {
-                ui_text!(
-                    "I Full   O Read-only   U Remove",
-                    "I 完整   O 只读   U 移除"
-                )
-                .into()
+                ui_text!("I Full   O Read-only   U Remove").into()
             } else {
-                ui_text!(
-                    "I   Install Skill + MCP (full)   O   Read-only MCP   U   Remove",
-                    "I   安装 Skill + MCP（完整）   O   只读 MCP   U   移除"
-                )
-                .into()
+                ui_text!("I   Install Skill + MCP (full)   O   Read-only MCP   U   Remove").into()
             });
         }
         if compact && let Some(version) = &tool.version {
-            rows.push(ui_format!("Version   {version}", "版本   {version}"));
+            rows.push(ui_format!("Version   {version}", version = version,));
         }
         if let Some(path) = &tool.path {
-            rows.push(ui_format!("CLI   {}", "CLI   {}", path.display()));
+            rows.push(ui_format!("CLI   {}", path.display()));
         }
         rows.push(String::new());
-        rows.push(
-            ui_text!(
-                "Agents are optional. Local tasks work without either CLI.",
-                "Agent 为可选项。未安装这两个 CLI 时也可以运行本地任务。"
-            )
-            .into(),
-        );
-        rows.push(
-            ui_text!(
-                "Login and quota are separate. See /usage for reported limits.",
-                "登录状态和额度独立显示。用 /usage 查看已上报的额度。"
-            )
-            .into(),
-        );
+        rows.push(ui_text!("Agents are optional. Local tasks work without either CLI.").into());
+        rows.push(ui_text!("Login and quota are separate. See /usage for reported limits.").into());
         rows
     }
 }
@@ -506,10 +465,7 @@ impl Live {
     pub(super) fn open_setup(&mut self) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!(
-                "finish the current request before setup",
-                "请先等待当前请求完成，再打开设置"
-            )
+            ui_text!("finish the current request before setup")
         );
         self.selected = self.agent.saturating_sub(1).min(1);
         self.rescan();
@@ -546,10 +502,8 @@ impl Live {
         {
             Ok(plan) => self.sheet = Some(Sheet::SetupReview(Action::Connect(Box::new(plan)))),
             Err(e) => {
-                self.setup.outcome = Some((
-                    tool.agent,
-                    ui_format!("Connection failed. {e}", "连接失败。{e}"),
-                ))
+                self.setup.outcome =
+                    Some((tool.agent, ui_format!("Connection failed. {e}", e = e,)))
             }
         }
     }
@@ -561,26 +515,16 @@ impl Live {
                 let agent = self.setup.tools[self.selected].agent;
                 println!(
                     "{}",
-                    ui_format!(
-                        "Updating Sundancer settings for {}…",
-                        "正在更新 {} 的 Sundancer 设置…",
-                        agent.name()
-                    )
+                    ui_format!("Updating Sundancer settings for {}…", agent.name())
                 );
                 let message = match plan.apply() {
                     Ok(()) if plan.removing() => {
-                        ui_format!(
-                            "Managed installation removed. Restart {}.",
-                            "已移除托管安装。请重启 {}。",
-                            agent.name()
-                        )
+                        ui_format!("Managed installation removed. Restart {}.", agent.name())
                     }
-                    Ok(()) => ui_format!(
-                        "Skill and MCP ready. Start a new {} session.",
-                        "Skill 和 MCP 已就绪。请开始新的 {} 会话。",
-                        agent.name()
-                    ),
-                    Err(e) => ui_format!("Connection failed. {e}", "连接失败。{e}"),
+                    Ok(()) => {
+                        ui_format!("Skill and MCP ready. Start a new {} session.", agent.name())
+                    }
+                    Err(e) => ui_format!("Connection failed. {e}", e = e,),
                 };
                 self.setup.outcome = Some((agent, message));
                 self.scroll = 0;
@@ -615,28 +559,16 @@ impl Live {
         let message = match result {
             Some(Ok(status)) if status.success() && req.install => {
                 if self.setup.tools[self.selected].path.is_some() {
-                    ui_text!(
-                        "Installed. Review sign-in separately.",
-                        "已安装。请另行确认登录。"
-                    )
+                    ui_text!("Installed. Review sign-in separately.")
                 } else {
-                    ui_text!(
-                        "Installed, but not on PATH. Restart from a new shell.",
-                        "已安装，但未加入 PATH。请从新终端启动。"
-                    )
+                    ui_text!("Installed, but not on PATH. Restart from a new shell.")
                 }
             }
             Some(Ok(status)) if status.success() => {
-                ui_text!("Login command finished.", "登录命令已结束。")
+                ui_text!("Login command finished.")
             }
-            Some(_) => ui_text!(
-                "Command failed or cancelled. Check terminal output and retry.",
-                "命令失败或已取消。请检查终端输出后重试。"
-            ),
-            None => ui_text!(
-                "Command changed. Review it again.",
-                "命令已变更。请重新审阅。"
-            ),
+            Some(_) => ui_text!("Command failed or cancelled. Check terminal output and retry."),
+            None => ui_text!("Command changed. Review it again."),
         };
         self.setup.outcome = Some((req.agent, message.into()));
     }

@@ -48,9 +48,9 @@ impl Live {
             let installed = Adapter::named(name)
                 .is_ok_and(|a| agents::find(&path, a.bin.as_os_str()).is_some());
             let label = if installed {
-                ui_text!("found", "已找到")
+                ui_text!("found")
             } else {
-                ui_text!("not found", "未找到")
+                ui_text!("not found")
             };
             format!("{}   ·   {label}", AGENTS[index + 1])
         };
@@ -60,10 +60,7 @@ impl Live {
     pub(super) fn model_picker(&mut self, index: usize) -> Result<()> {
         use super::picker::{Action, Picker};
         let name = LOCAL_AGENTS[index - 1];
-        let mut picker = Picker::new(ui_format!(
-            "Default model   ·   {name}",
-            "默认模型   ·   {name}"
-        ));
+        let mut picker = Picker::new(ui_format!("Default model   ·   {name}", name = name,));
         for entry in models::choices(self.dev.home(), name)? {
             let id = entry.id;
             picker.add(
@@ -76,9 +73,9 @@ impl Live {
         // Ctrl+K can open the palette above an unsent draft. Do not replace it.
         if self.editor.text.is_empty() {
             picker.add(
-                ui_text!("Custom model ID", "自定义模型名"),
+                ui_text!("Custom model ID"),
                 format!("/model {name} MODEL_ID"),
-                ui_text!("Type ID", "手动输入"),
+                ui_text!("Type ID"),
                 Action::Model(name, None),
             );
         }
@@ -90,7 +87,7 @@ impl Live {
     pub(super) fn model(&mut self, args: &str) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         let mut words = args.split_whitespace();
         let Some(first) = words.next() else {
@@ -121,7 +118,8 @@ impl Live {
         let choice = models::label(self.dev.home(), agent);
         self.note(ui_format!(
             "Model saved   ·   {agent}   ·   {choice}",
-            "已保存模型   ·   {agent}   ·   {choice}"
+            agent = agent,
+            choice = choice,
         ));
         Ok(())
     }
@@ -150,16 +148,13 @@ impl Analyst {
                 delegation::allow_local(dev, &mission, &agent, model, calls)?;
                 ui_format!(
                     "Local analyst enabled   ·   {mission}   ·   {agent}   ·   /agents list",
-                    "已授权本机分析 Agent   ·   {mission}   ·   {agent}   ·   /agents list"
+                    mission = mission,
+                    agent = agent,
                 )
             }
             Self::Revoke(id) => {
                 delegation::revoke(dev, &id)?;
-                ui_text!(
-                    "Analyst access revoked. In-flight calls can still finish.",
-                    "已撤销分析权限。进行中的调用仍可完成。"
-                )
-                .into()
+                ui_text!("Analyst access revoked. In-flight calls can still finish.").into()
             }
         }))
     }
@@ -173,19 +168,15 @@ impl Live {
             .unwrap_or_else(|| self.workspace.mission());
         let args = args.split_whitespace().collect::<Vec<_>>();
         let words = args.as_slice();
-        let usage = ui_text!(
-            "Use /agents list, /agents allow AGENT [CALLS] or /agents revoke AGENT",
-            "用法 /agents list、/agents allow Agent [次数] 或 /agents revoke Agent"
-        );
+        let usage =
+            ui_text!("Use /agents list, /agents allow AGENT [CALLS] or /agents revoke AGENT");
         if let ["allow", agent, ..] = words {
             ensure!(words.len() <= 3 && LOCAL_AGENTS.contains(agent), usage);
             let calls = words
                 .get(2)
                 .map_or(Some(1), |n| n.parse::<u32>().ok())
                 .filter(|n| (1..=100).contains(n))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(ui_text!("Choose 1 to 100 calls", "请选择 1 到 100 次调用"))
-                })?;
+                .ok_or_else(|| anyhow::anyhow!(ui_text!("Choose 1 to 100 calls")))?;
             let adapter = Adapter::configured(self.dev.home(), agent)?;
             ensure!(
                 agents::find(
@@ -193,26 +184,18 @@ impl Live {
                     adapter.bin.as_os_str()
                 )
                 .is_some(),
-                ui_text!(
-                    "Agent CLI missing. Check /setup.",
-                    "未找到 Agent CLI，请检查 /setup。"
-                )
+                ui_text!("Agent CLI missing. Check /setup.")
             );
             let model = adapter.model;
-            let label = model
-                .as_deref()
-                .unwrap_or(ui_text!("CLI default", "CLI 默认模型"));
+            let label = model.as_deref().unwrap_or(ui_text!("CLI default"));
             let details=vec![
                 format!("{mission}   ·   {agent} / {label}"),
-                ui_format!("Up to {calls} calls in one hour, including failed calls. May use paid quota.",
-                        "一小时内最多调用 {calls} 次，失败也计次。可能消耗付费额度。"),
-                ui_text!("Replaces this analyst's local grant for the current mission. No calls start now.",
-                        "替换此 Agent 在当前项目中的本机分析授权。现在不会发起调用。").into(),
-                ui_text!("A reviewed plan may send its question, linked metrics, file names, checksums and earlier answers. No command execution.",
-                        "经审阅的计划可发送问题、相关指标、文件名、校验值及先前回答。此权限不允许运行命令。").into(),
+                ui_format!("Up to {calls} calls in one hour, including failed calls. May use paid quota.",calls=calls,),
+                ui_text!("Replaces this analyst's local grant for the current mission. No calls start now.").into(),
+                ui_text!("A reviewed plan may send its question, linked metrics, file names, checksums and earlier answers. No command execution.").into(),
             ];
             self.sheet = Some(Sheet::Confirm(
-                ui_text!("Allow a local analyst?", "允许本机分析 Agent 吗？").into(),
+                ui_text!("Allow a local analyst?").into(),
                 details,
                 super::Work::Analyst(Analyst::Allow {
                     mission,
@@ -231,43 +214,33 @@ impl Live {
             ["list"] => {
                 let mut lines = vec![mission.clone()];
                 for g in local {
-                    let model = g["model"]
-                        .as_str()
-                        .unwrap_or(ui_text!("CLI default", "CLI 默认模型"));
+                    let model = g["model"].as_str().unwrap_or(ui_text!("CLI default"));
                     lines.push(ui_format!(
                         "{} / {model}   ·   {}/{} calls left",
-                        "{} / {model}   ·   剩余 {}/{} 次调用",
                         g["agent"].as_str().unwrap_or("?"),
                         g["remaining"],
-                        g["max_calls"]
+                        g["max_calls"],
+                        model = model,
                     ));
                 }
                 if lines.len() == 1 {
-                    lines.push(
-                        ui_text!("No local analysts enabled.", "暂无已授权的本机分析 Agent。")
-                            .into(),
-                    );
+                    lines.push(ui_text!("No local analysts enabled.").into());
                 }
                 lines.push(String::new());
                 lines.push(usage.into());
-                self.page(ui_text!("Local analysts", "本机分析 Agent"), lines);
+                self.page(ui_text!("Local analysts"), lines);
             }
             ["revoke", name] => {
                 let grant = local
                     .into_iter()
                     .find(|g| g["agent"] == *name)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(ui_text!(
-                            "No active grant in this mission.",
-                            "当前项目中没有有效授权。"
-                        ))
-                    })?;
+                    .ok_or_else(|| anyhow::anyhow!(ui_text!("No active grant in this mission.")))?;
                 let id = grant["id"]
                     .as_str()
                     .ok_or_else(|| anyhow::anyhow!("invalid grant ID"))?
                     .to_owned();
                 self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Revoke local analyst access?", "撤销本机分析权限吗？").into(),
+                    ui_text!("Revoke local analyst access?").into(),
                     vec![format!("{mission}   ·   {name}"), id.clone()],
                     super::Work::Analyst(Analyst::Revoke(id)),
                 ));

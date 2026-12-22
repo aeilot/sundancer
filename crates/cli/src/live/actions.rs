@@ -76,7 +76,7 @@ async fn catalogue(
                 if matches.is_empty() {
                     skipped.push(ui_format!(
                         "@{alias} · no matching grant. Try /request @{alias}",
-                        "@{alias} · 无匹配授权。可用 /request @{alias} 申请"
+                        alias = alias,
                     ));
                 }
                 list.append(&mut matches);
@@ -88,8 +88,7 @@ async fn catalogue(
 }
 
 async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) -> Result<Answer> {
-    let words =
-        shlex::split(line).context(ui_text!("unclosed quote in /run", "/run 中的引号未闭合"))?;
+    let words = shlex::split(line).context(ui_text!("unclosed quote in /run"))?;
     let input =
         Run::try_parse_from(std::iter::once("/run").chain(words.iter().map(String::as_str)))?;
     let mut params = Vec::new();
@@ -99,13 +98,10 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) ->
         if item.starts_with('@') {
             selected.push(item.as_str());
         } else if let Some(n) = item.strip_prefix('x').filter(|n| !n.contains('=')) {
-            ensure!(
-                repeats.is_none(),
-                ui_text!("supply one repeat count", "请指定一个重复次数")
-            );
+            ensure!(repeats.is_none(), ui_text!("supply one repeat count"));
             repeats = Some(
                 n.parse::<u32>()
-                    .context(ui_text!("use x5 for five repeats", "重复五次请用 x5"))?,
+                    .context(ui_text!("use x5 for five repeats"))?,
             );
         } else {
             params.push(net::parse_param(item).map_err(anyhow::Error::msg)?);
@@ -124,10 +120,7 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) ->
     let spec = if workflow::list(dev.home())?.iter().any(|w| w.name == name) {
         ensure!(
             selected.is_empty() && input.expect.is_empty() && !input.each,
-            ui_text!(
-                "saved workflow keeps devices, mode and expected files",
-                "已保存的工作流会保留设备、模式和预期文件"
-            )
+            ui_text!("saved workflow keeps devices, mode and expected files")
         );
         let overrides = workflow::Overrides {
             retest: input.rule.rule(),
@@ -152,28 +145,21 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) ->
                 selected
                     .iter()
                     .all(|id| options.iter().any(|c| &c.device == id)),
-                ui_text!(
-                    "The selected grant is missing on a requested device.",
-                    "所选授权在部分指定设备上不可用。"
-                )
+                ui_text!("The selected grant is missing on a requested device.")
             );
         }
         ensure!(
             !options.is_empty(),
             ui_format!(
                 "No active grant for {name}. Check /grants, use /request or approve a script with /grant on the worker.",
-                "{name} 暂无有效授权。用 /grants 查看、/request 申请，或在工作节点上用 /grant 批准脚本。"
+                name = name,
             )
         );
         let mut targets = Vec::<Target>::new();
         for option in options {
             ensure!(
                 !targets.iter().any(|t| t.device == option.device),
-                ui_format!(
-                    "Multiple grants on @{}. Choose --grant ID.",
-                    "@{} 有多项授权。请用 --grant ID 指定。",
-                    option.alias
-                )
+                ui_format!("Multiple grants on @{}. Choose --grant ID.", option.alias)
             );
             targets.push(Target {
                 device: option.device,
@@ -184,14 +170,11 @@ async fn run(dev: &Device, fleet: &Fleet, line: &str, root: &std::path::Path) ->
             selected
                 .iter()
                 .all(|d| targets.iter().any(|t| t.device == *d)),
-            ui_text!("a selected device lacks this grant", "所选设备缺少此授权")
+            ui_text!("a selected device lacks this grant")
         );
         ensure!(
             !input.each || targets.len() >= 2,
-            ui_text!(
-                "a comparison needs at least two granted devices",
-                "比较需要至少两台已授权设备"
-            )
+            ui_text!("a comparison needs at least two granted devices")
         );
         if selected.is_empty() {
             let local = dev.id().to_string();
@@ -225,36 +208,24 @@ fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
         None => "/absolute/path/to/interpreter".to_owned(),
     };
     let mut lines = vec![
-        ui_text!(
-            "Saved without execution. Review the file before granting access.",
-            "已保存，尚未执行。授予权限前请审阅文件。"
-        )
-        .into(),
+        ui_text!("Saved without execution. Review the file before granting access.").into(),
         draft.path.display().to_string(),
-        ui_format!(
-            "Agent   {}   ·   {} handoffs",
-            "Agent   {}   ·   切换 {} 次",
-            draft.agent,
-            draft.handoffs
-        ),
-        ui_format!("Arguments   {}", "参数   {}", draft.parameters.join("  ")),
-        ui_format!("Outputs   {}", "输出   {}", draft.outputs.join("  ")),
+        ui_format!("Agent   {}   ·   {} handoffs", draft.agent, draft.handoffs),
+        ui_format!("Arguments   {}", draft.parameters.join("  ")),
+        ui_format!("Outputs   {}", draft.outputs.join("  ")),
         ui_format!(
             "For /grant   --draft {} --interpreter {interpreter}",
-            "用于 /grant   --draft {} --interpreter {interpreter}",
-            draft.id
+            draft.id,
+            interpreter = interpreter,
         ),
         String::new(),
-        ui_text!("Model description", "模型说明").into(),
+        ui_text!("Model description").into(),
         draft.summary,
         String::new(),
-        ui_text!("Source preview", "源码预览").into(),
+        ui_text!("Source preview").into(),
     ];
     lines.extend(draft.source.lines().map(|s| format!("  {s}")));
-    Answer::Page(
-        ui_format!("Script draft   /   {}", "脚本草稿   /   {}", draft.id),
-        lines,
-    )
+    Answer::Page(ui_format!("Script draft   /   {}", draft.id), lines)
 }
 
 pub(super) async fn perform(
@@ -292,23 +263,17 @@ pub(super) async fn perform(
             let status = crate::node::status(dev).await?;
             status.check_managed()?;
             let mut lines=vec![
-                ui_format!("This device   {}", "本机   {}",status.endpoint),
-                ui_format!("Workspace   {}", "工作区   {}",dev.home().display()),
-                ui_format!("Worker   {}   ·   {} → {}", "工作节点   {}   ·   {} → {}",status.job.as_deref().unwrap_or("stopped"),status.version.as_deref().unwrap_or("—"),status.cli_version),
-                ui_text!("Only the managed worker in this workspace will change. Active or queued tasks block restart.", "只更改当前工作区托管的工作节点。存在运行中或排队任务时会拒绝重启。").into(),
-                ui_text!("Connections may briefly drop. Existing identity, grants and results are kept.", "连接可能短暂中断。现有身份、授权和结果会保留。").into(),
+                ui_format!("This device   {}",status.endpoint),
+                ui_format!("Workspace   {}",dev.home().display()),
+                ui_format!("Worker   {}   ·   {} → {}",status.job.as_deref().unwrap_or("stopped"),status.version.as_deref().unwrap_or("—"),status.cli_version),
+                ui_text!("Only the managed worker in this workspace will change. Active or queued tasks block restart.").into(),
+                ui_text!("Connections may briefly drop. Existing identity, grants and results are kept.").into(),
             ];
             if status.job.is_none() {
-                lines.push(
-                    ui_text!(
-                        "No worker is running. Start one in the background.",
-                        "当前没有运行中的工作节点。确认后将在后台启动一个。"
-                    )
-                    .into(),
-                );
+                lines.push(ui_text!("No worker is running. Start one in the background.").into());
             }
             Ok(Answer::Confirm(
-                ui_text!("Restart local worker?", "重启本机工作节点吗？").into(),
+                ui_text!("Restart local worker?").into(),
                 lines,
                 Work::Restart(Some(status)),
             ))
@@ -317,7 +282,6 @@ pub(super) async fn perform(
             let current = crate::node::restart(dev, Some(&status)).await?;
             Ok(Answer::Message(ui_format!(
                 "Worker ready   ·   Sundancer {}   ·   {}",
-                "工作节点已就绪   ·   Sundancer {}   ·   {}",
                 current.cli_version,
                 current.job.unwrap_or_default()
             )))
@@ -325,10 +289,7 @@ pub(super) async fn perform(
         Work::Explore => {
             ensure!(
                 dev.roster()?.owner == dev.id().to_string(),
-                ui_text!(
-                    "Open /pair on the fleet owner.",
-                    "请在设备组所有者的设备上打开 /pair。"
-                )
+                ui_text!("Open /pair on the fleet owner.")
             );
             let worker = node(dev).await?;
             Ok(Answer::Nearby {
@@ -353,25 +314,20 @@ pub(super) async fn perform(
             let remaining = expires.saturating_sub(now_ms()).max(0) as u64;
             let offer = tokio::select! {
                 biased;
-                _ = stop.notified() => return Ok(Answer::Message(ui_text!("Pairing cancelled.", "已取消配对。").into())),
-                _ = tokio::time::sleep(Duration::from_millis(remaining)) => bail!(ui_text!("Nearby pairing expired. Open /pair again.", "附近配对已过期。请重新打开 /pair。")),
+                _ = stop.notified() => return Ok(Answer::Message(ui_text!("Pairing cancelled.").into())),
+                _ = tokio::time::sleep(Duration::from_millis(remaining)) => bail!(ui_text!("Nearby pairing expired. Open /pair again.")),
                 result = route.request_nearby(dev) => result.map_err(super::nearby::connection_error)?
             };
             // Once both people have confirmed, finish the receipt even if
             // the user closes the waiting indicator while it is in flight.
             offer.finish().await.map_err(|_| {
                 anyhow::anyhow!(ui_text!(
-                    "Pairing receipt missing. Check /fleet on both devices before retrying.",
-                    "缺少配对回执。重试前请在两端查看 /fleet。"
+                    "Pairing receipt missing. Check /fleet on both devices before retrying."
                 ))
             })?;
             Ok(Answer::Paired(
                 route.endpoint.clone(),
-                ui_format!(
-                    "Paired with {}. No work authorized.",
-                    "已与 {} 配对。未授予工作权限。",
-                    &route.endpoint[..8]
-                ),
+                ui_format!("Paired with {}. No work authorized.", &route.endpoint[..8]),
             ))
         }
         Work::Invite(target) => {
@@ -394,18 +350,17 @@ pub(super) async fn perform(
             session.close().await;
             ensure!(
                 result?["endpoint"] == peer,
-                ui_text!("unexpected device identity", "设备身份不匹配")
+                ui_text!("unexpected device identity")
             );
             Ok(Answer::Message(ui_format!(
                 "Address verified for @{}. Reconnects will use the saved route.",
-                "已为 @{} 验证地址。重新连接将使用保存的地址。",
                 fleet.label(&peer)
             )))
         }
         Work::Join(invite, via, stop) => {
             let owner = invite.owner.clone();
             let remaining = invite.expires_ms.saturating_sub(now_ms());
-            ensure!(remaining > 0, ui_text!("invitation expired", "邀请已过期"));
+            ensure!(remaining > 0, ui_text!("invitation expired"));
             let dial = Dial {
                 no_mdns: via.is_some(),
                 via,
@@ -416,8 +371,8 @@ pub(super) async fn perform(
             // with Esc while the transport is closing the session.
             let stopped = tokio::select! {
                 biased;
-                _ = stop.notified() => Some(ui_text!("Stopped waiting. The owner may still see the request until it expires.", "已停止等待。所有者可能仍可看到该申请，直到它过期。")),
-                _ = tokio::time::sleep(Duration::from_millis(remaining as u64)) => Some(ui_text!("Invitation expired. Ask the owner for a new invitation.", "邀请已过期。请向所有者索取新邀请。")),
+                _ = stop.notified() => Some(ui_text!("Stopped waiting. The owner may still see the request until it expires.")),
+                _ = tokio::time::sleep(Duration::from_millis(remaining as u64)) => Some(ui_text!("Invitation expired. Ask the owner for a new invitation.")),
                 result = dial.join(dev, invite) => {
                     result?;
                     None
@@ -429,23 +384,12 @@ pub(super) async fn perform(
                 return Ok(Answer::Message(reason.into()));
             }
             let message = match node(dev).await {
-                Ok(_) => ui_text!(
-                    "Worker ready. No work authorized.",
-                    "工作节点已就绪。未授予工作权限。"
-                )
-                .to_string(),
-                Err(e) => ui_format!(
-                    "Use /node to start the worker. {e}",
-                    "请用 /node 启动工作节点。{e}"
-                ),
+                Ok(_) => ui_text!("Worker ready. No work authorized.").to_string(),
+                Err(e) => ui_format!("Use /node to start the worker. {e}", e = e,),
             };
             Ok(Answer::Paired(
                 owner.clone(),
-                ui_format!(
-                    "Paired with {}. {message}",
-                    "已与 {} 配对。{message}",
-                    &owner[..8]
-                ),
+                ui_format!("Paired with {}. {message}", &owner[..8], message = message,),
             ))
         }
         Work::PreviewGrant(args) => Ok(Answer::Grant(Box::new(super::grants::preview_in(
@@ -456,7 +400,6 @@ pub(super) async fn perform(
             let g = sundancer_runtime::Ledger::open(dev.home())?.approve_grant(dev, *preview)?;
             Ok(Answer::Message(ui_format!(
                 "Granted {} to @{}. Use /grants here to review.",
-                "已将 {} 授予 @{}。用 /grants here 查看。",
                 g.id,
                 fleet.label(&g.peer)
             )))
@@ -465,7 +408,7 @@ pub(super) async fn perform(
             sundancer_runtime::Ledger::open(dev.home())?.revoke(&id)?;
             Ok(Answer::Message(ui_format!(
                 "Revoked {id}. Running processes continue.",
-                "已撤销 {id}。已启动的进程会继续执行。"
+                id = id,
             )))
         }
         Work::Grants => {
@@ -478,10 +421,9 @@ pub(super) async fn perform(
             let (mut lines, _, _) = super::usage(dev, fleet)?;
             lines.push(ui_format!(
                 "Source   {}   ·   no model call",
-                "来源   {}   ·   不调用模型",
                 v["source"].as_str().unwrap_or_default()
             ));
-            Ok(Answer::Page(ui_text!("Usage", "用量").into(), lines))
+            Ok(Answer::Page(ui_text!("Usage").into(), lines))
         }
         Work::Report(run) => {
             let runs = Runs::open(dev.home())?;
@@ -490,19 +432,17 @@ pub(super) async fn perform(
             let mut lines = vec![
                 ui_format!(
                     "{} / {} verified    {} missing or invalid    {} attempts",
-                    "已校验 {} / {}    {} 个缺失或无效    尝试 {} 次",
                     report.verified,
                     report.summary.tasks,
                     report.missing,
                     report.summary.attempts
                 ),
-                ui_format!("Results   {}", "结果   {}", root.display()),
+                ui_format!("Results   {}", root.display()),
                 String::new(),
             ];
             if let Some(progress) = &report.summary.retest {
                 lines.push(ui_format!(
                     "Top {} on @{}   ·   {} repeats per winner",
-                    "前 {} 项，基准 @{}   ·   每项复测 {} 次",
                     progress.rule.top,
                     fleet.label(&progress.baseline),
                     progress.rule.repeats
@@ -522,23 +462,16 @@ pub(super) async fn perform(
             }
             let tag = |stage| {
                 if stage == 2 {
-                    ui_text!("Retest   ", "复测   ")
+                    ui_text!("Retest   ")
                 } else {
                     ""
                 }
             };
             if !report.comparisons.is_empty() {
-                lines.push(
-                    ui_text!(
-                        "Relative throughput   ·   complete matching groups",
-                        "相对吞吐量   ·   完整匹配的组"
-                    )
-                    .into(),
-                );
+                lines.push(ui_text!("Relative throughput   ·   complete matching groups").into());
                 for pair in &report.comparisons {
                     lines.push(ui_format!(
                         "{}{}   @{} / @{}   {:.3}×   n={} each",
-                        "{}{}   @{} / @{}   {:.3}×   各 {} 个样本",
                         tag(pair.stage),
                         pair.args.join(", "),
                         fleet.label(&pair.device),
@@ -569,7 +502,7 @@ pub(super) async fn perform(
                 }
             }
             Ok(Answer::Page(
-                ui_format!("Report   /   {run}", "报告   /   {run}"),
+                ui_format!("Report   /   {run}", run = run,),
                 lines,
             ))
         }
@@ -582,13 +515,7 @@ pub(super) async fn perform(
             &id,
         )?)),
         Work::Drafts(_) => {
-            let mut lines = vec![
-                ui_text!(
-                    "Use /drafts ID to review. No model call.",
-                    "用 /drafts ID 审阅。不调用模型。"
-                )
-                .into(),
-            ];
+            let mut lines = vec![ui_text!("Use /drafts ID to review. No model call.").into()];
             for d in sundancer_runtime::draft::list(dev.home())? {
                 lines.push(format!(
                     "{}   ·   {}   ·   {}",
@@ -599,17 +526,10 @@ pub(super) async fn perform(
             }
             if lines.len() == 1 {
                 lines.push(
-                    ui_text!(
-                        "No drafts yet. Use /draft sh or /draft python and a goal.",
-                        "暂无草稿。请在 /draft sh 或 /draft python 后填写目标。"
-                    )
-                    .into(),
+                    ui_text!("No drafts yet. Use /draft sh or /draft python and a goal.").into(),
                 );
             }
-            Ok(Answer::Page(
-                ui_text!("Local drafts", "本地草稿").into(),
-                lines,
-            ))
+            Ok(Answer::Page(ui_text!("Local drafts").into(), lines))
         }
         Work::Analyze(run, question, agents, prior) => {
             let results = Runs::open(dev.home())?.settings(&run)?.into;
@@ -644,16 +564,12 @@ pub(super) async fn perform(
             let mission = missions.next();
             ensure!(
                 missions.next().is_none(),
-                ui_text!("select one mission per plan", "每个计划请选择一个项目")
+                ui_text!("select one mission per plan")
             );
             let (grants, mut notes) = catalogue(dev, fleet, &selected, mission).await?;
             ensure!(
                 selected.is_empty() || notes.is_empty(),
-                ui_format!(
-                    "{}. Use /design for a new script.",
-                    "{}。用 /design 设计新脚本。",
-                    notes.join(", ")
-                )
+                ui_format!("{}. Use /design for a new script.", notes.join(", "))
             );
             let id = identifier();
             let config = settings(dev, &id);
@@ -670,14 +586,20 @@ pub(super) async fn perform(
                 |(name, id)| format!("@{}/{name}", fleet.label(id)),
             );
             let count = planner.handoffs;
-            let plural = if count == 1 { "" } else { "s" };
-            notes.insert(0, ui_format!("Planner   {agent}   ·   {count} handoff{plural}   ·   /usage for recorded tokens", "规划器   {agent}   ·   切换 {count} 次   ·   用 /usage 查看 Token 记录"
-            ));
+            let handoffs = super::language::handoffs(count as u64);
+            notes.insert(
+                0,
+                ui_format!(
+                    "Planner   {agent}   ·   {handoffs}   ·   /usage for recorded tokens",
+                    agent = agent,
+                    handoffs = handoffs
+                ),
+            );
             notes.extend(
                 planner
                     .skipped
                     .into_iter()
-                    .map(|s| ui_format!("Skipped   {s}", "已跳过   {s}")),
+                    .map(|s| ui_format!("Skipped   {s}", s = s,)),
             );
             Ok(Answer::Plan(Box::new(plan), notes))
         }

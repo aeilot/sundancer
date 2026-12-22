@@ -51,21 +51,18 @@ pub(super) enum Action {
 impl Action {
     pub(super) fn label(&self) -> &'static str {
         match self {
-            Self::Ask(..) => ui_text!("Asking the master agent…", "正在询问主 Agent…"),
-            Self::Review(..) => ui_text!("Checking grants and devices…", "正在检查授权和设备…"),
-            Self::Approve(..) => ui_text!("Starting the reviewed plan…", "正在启动已审阅的计划…"),
-            Self::Decline(..) => ui_text!("Closing the plan…", "正在关闭计划…"),
+            Self::Ask(..) => ui_text!("Asking the master agent…"),
+            Self::Review(..) => ui_text!("Checking grants and devices…"),
+            Self::Approve(..) => ui_text!("Starting the reviewed plan…"),
+            Self::Decline(..) => ui_text!("Closing the plan…"),
         }
     }
     pub(super) fn hint(&self) -> &'static str {
         match self {
-            Self::Ask(..) => ui_text!(
-                "Y Send   A This session   Esc Back",
-                "Y 发送   A 本次会话   Esc 返回"
-            ),
-            Self::Approve(..) => ui_text!("Y Start   Esc Keep for later", "Y 启动   Esc 稍后处理"),
-            Self::Decline(..) => ui_text!("Y Decline plan   Esc Back", "Y 拒绝计划   Esc 返回"),
-            Self::Review(..) => ui_text!("Esc Back", "Esc 返回"),
+            Self::Ask(..) => ui_text!("Y Send   A This session   Esc Back"),
+            Self::Approve(..) => ui_text!("Y Start   Esc Keep for later"),
+            Self::Decline(..) => ui_text!("Y Decline plan   Esc Back"),
+            Self::Review(..) => ui_text!("Esc Back"),
         }
     }
     pub(super) async fn perform(
@@ -85,28 +82,22 @@ impl Action {
                 } = *ask;
                 ensure!(
                     fleet.members.iter().eq(roster.iter().map(|(k, v)| (k, v))),
-                    ui_text!(
-                        "The device list changed. Review your message again.",
-                        "设备列表已变更，请重新确认消息。"
-                    )
+                    ui_text!("The device list changed. Review your message again.")
                 );
                 let turn =
                     conversation::submit(dev, &mission, &fleet.members, question, &agent, options)
                         .await?;
                 if turn.plan.is_some() || turn.experiment.is_some() {
                     Ok(Answer::Message(
-                        ui_text!(
-                            "Draft ready   ·   Keep talking, /plan to review or /dismiss",
-                            "方案已生成   ·   可继续对话、/plan 审阅或 /dismiss 放弃"
-                        )
-                        .into(),
+                        ui_text!("Draft ready   ·   Keep talking, /plan to review or /dismiss")
+                            .into(),
                     ))
                 } else if let Some(id) = &turn.request_device {
                     Ok(Answer::NeedAccess(mission, id.clone()))
                 } else {
                     Ok(Answer::Message(ui_format!(
                         "Master answered   ·   {agent}   ·   no work started",
-                        "主 Agent 已回答   ·   {agent}   ·   未启动任务"
+                        agent = agent,
                     )))
                 }
             }
@@ -117,17 +108,13 @@ impl Action {
                 chat::approve(dev, &mission, &id, true)?;
                 Ok(Answer::Message(ui_format!(
                     "Plan accepted   ·   /pipeline {id}",
-                    "已接受计划   ·   /pipeline {id}"
+                    id = id,
                 )))
             }
             Self::Decline(mission, id) => {
                 Conversation::open(dev.home(), &mission)?.decide(&id, false, false)?;
                 Ok(Answer::Message(
-                    ui_text!(
-                        "Plan declined. No work started.",
-                        "已拒绝计划。未启动任务。"
-                    )
-                    .into(),
+                    ui_text!("Plan declined. No work started.").into(),
                 ))
             }
         }
@@ -144,25 +131,17 @@ pub(super) async fn review(
         let dispatch = draft.prepare_on(dev, &turn, execution)?;
         let notes = vec![ui_format!(
             "Drafted by {}   ·   {}",
-            "由 {} 起草   ·   {}",
             turn.agent,
             draft.summary
         )];
         return super::share::dispatch_page(fleet, dispatch, notes);
     }
-    let plan = turn
-        .plan
-        .as_ref()
-        .context(ui_text!("no proposed plan", "暂无提案"))?;
+    let plan = turn.plan.as_ref().context(ui_text!("no proposed plan"))?;
     let preview = pipeline::preview(dev, plan).await?;
     let mut lines = vec![turn.question, turn.answer, String::new()];
     lines.extend(pipelines::review(plan, &preview, fleet));
     Ok(Answer::Confirm(
-        ui_format!(
-            "Review master plan   /   {}",
-            "审阅主 Agent 计划   /   {}",
-            turn.mission
-        ),
+        ui_format!("Review master plan   /   {}", turn.mission),
         lines,
         Work::Chat(Action::Approve(turn.mission, turn.id)),
     ))
@@ -173,33 +152,24 @@ impl Live {
         let threads = Conversation::list(self.dev.home())?;
         if threads.is_empty() {
             self.page(
-                ui_text!("Mission chats", "项目对话"),
-                vec![
-                    ui_text!(
-                        "Start a conversation with /chat MISSION.",
-                        "用 /chat MISSION 开始对话。"
-                    )
-                    .into(),
-                ],
+                ui_text!("Mission chats"),
+                vec![ui_text!("Start a conversation with /chat MISSION.").into()],
             );
             return Ok(());
         }
-        let mut menu = super::picker::Picker::new(ui_text!(
-            "Mission chats   /   newest first",
-            "项目对话   /   最近更新在前"
-        ));
+        let mut menu = super::picker::Picker::new(ui_text!("Mission chats   /   newest first"));
         for t in threads {
             let tag = if t.pending > 0 {
-                ui_format!("{} to review", "{} 项待审批", t.pending)
+                ui_format!("{} to review", t.pending)
             } else if self.thread.as_ref() == Some(&t.mission) {
-                ui_text!("current", "当前").into()
+                ui_text!("current").into()
             } else {
                 String::new()
             };
             let turns = if t.turns == 1 {
-                ui_text!("1 turn", "1 轮对话").into()
+                ui_text!("1 turn").into()
             } else {
-                ui_format!("{} turns", "{} 轮对话", t.turns)
+                ui_format!("{} turns", t.turns)
             };
             menu.add(
                 &t.mission,
@@ -215,7 +185,7 @@ impl Live {
     pub(super) fn open_thread(&mut self, args: &str) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         let mission = if args.is_empty() {
             self.snapshot
@@ -232,8 +202,7 @@ impl Live {
             Conversation::select(self.dev.home(), None)?;
             self.thread = None;
             self.note(ui_text!(
-                "Mission chat closed. Use /chat MISSION to return.",
-                "已退出项目对话。输入 /chat MISSION 返回。"
+                "Mission chat closed. Use /chat MISSION to return."
             ));
         } else {
             let mission = mission.trim_start_matches("@mission-").to_owned();
@@ -242,8 +211,7 @@ impl Live {
             self.current = None;
             self.thread = Some(mission);
             self.note(ui_text!(
-                "Ask a question or describe work. You review each plan before it runs.",
-                "提问或描述要完成的工作。每个计划执行前都需要你确认。"
+                "Ask a question or describe work. You review each plan before it runs."
             ));
         }
         self.chat = None;
@@ -256,7 +224,7 @@ impl Live {
     pub(super) fn submit_chat(&mut self, input: String, mode: Mode) -> Result<()> {
         ensure!(
             self.task.is_none(),
-            ui_text!("finish the current request first", "请先等待当前请求完成")
+            ui_text!("finish the current request first")
         );
         let mut missions = input
             .split_whitespace()
@@ -269,19 +237,16 @@ impl Live {
             .unwrap_or_else(|| self.workspace.mission());
         ensure!(
             missions.next().is_none() && sundancer_runtime::valid_id(&mission),
-            ui_text!("select one valid mission", "请选择一个有效项目")
+            ui_text!("select one valid mission")
         );
         let (names, _) = self.agents(&input)?;
         ensure!(
             !names.iter().any(|n| n.contains('@')),
-            ui_text!("design uses local CLIs only", "实验设计仅使用本机 CLI")
+            ui_text!("design uses local CLIs only")
         );
         ensure!(
             names.len() <= 1 || !input.split_whitespace().any(super::local_selector),
-            ui_text!(
-                "Choose one master. Use /agents allow for parallel analysts.",
-                "请选择一个主 Agent。用 /agents allow 授权并行分析。"
-            )
+            ui_text!("Choose one master. Use /agents allow for parallel analysts.")
         );
         let selected = chat::selected(&self.fleet, &input)?;
         let agent = match names.as_slice() {
@@ -300,8 +265,7 @@ impl Live {
                     .into_iter()
                     .next()
                     .context(ui_text!(
-                        "no available local master, check /setup and /usage",
-                        "本机没有可用的主 Agent，请查看 /setup 和 /usage"
+                        "no available local master, check /setup and /usage"
                     ))?
                     .0
             }
@@ -341,12 +305,11 @@ impl Live {
             .options
             .model
             .as_deref()
-            .unwrap_or(ui_text!("CLI default", "CLI 默认模型"));
+            .unwrap_or(ui_text!("CLI default"));
         let mut lines=vec![
             input, String::new(),
             format!("{}   ·   {mission}   ·   {agent} / {model}",self.compose.label()),
-            ui_text!("Send recent mission Q&A, device aliases, hardware, grant options and result summaries. May use paid quota.",
-                "将发送本项目近期问答、设备昵称、硬件、可用授权和结果摘要。可能消耗付费额度。").into(),
+            ui_text!("Send recent mission Q&A, device aliases, hardware, grant options and result summaries. May use paid quota.").into(),
         ];
         if !ask.options.selected.is_empty() {
             let list = ask
@@ -356,29 +319,24 @@ impl Live {
                 .map(|id| format!("@{}", self.fleet.label(id)))
                 .collect::<Vec<_>>()
                 .join("  ");
-            lines.push(ui_format!("Selected   {list}", "所选设备   {list}"));
+            lines.push(ui_format!("Selected   {list}", list = list,));
         }
         if let Some(w) = &ask.options.workspace {
-            lines.push(ui_format!(
-                "Read only   ·   {}",
-                "只读访问   ·   {}",
-                w.path().display()
-            ));
-            lines.push(ui_text!("Up to 3 calls per message. The model can request directory listings and file text. No writes or shell.",
-                "每条消息最多调用 3 次。模型可请求目录列表和文本内容，不能写入或使用终端。").into());
+            lines.push(ui_format!("Read only   ·   {}", w.path().display()));
+            lines.push(ui_text!("Up to 3 calls per message. The model can request directory listings and file text. No writes or shell.").into());
         } else {
-            lines.push(ui_text!("One call per message. Workspace files are private. Use /trust for read access.",
-                "每条消息调用一次。工作目录文件不会发送。可用 /trust 开启只读访问。").into());
+            lines.push(
+                ui_text!(
+                    "One call per message. Workspace files are private. Use /trust for read access."
+                )
+                .into(),
+            );
         }
         lines.push(
-            ui_text!(
-                "A remembers consent for this chat, mode and model. No work starts.",
-                "A 仅对本次会话、模式和模型记住同意。不会启动任务。"
-            )
-            .into(),
+            ui_text!("A remembers consent for this chat, mode and model. No work starts.").into(),
         );
         self.sheet = Some(Sheet::Confirm(
-            ui_text!("Ask the master agent?", "要询问主 Agent 吗？").into(),
+            ui_text!("Ask the master agent?").into(),
             lines,
             Work::Chat(Action::Ask(ask)),
         ));
@@ -386,20 +344,17 @@ impl Live {
     }
 
     pub(super) fn plan_action(&mut self, cmd: &str, args: &str) -> Result<()> {
-        let mission = self.thread.clone().context(ui_text!(
-            "open /chat MISSION first",
-            "请先用 /chat MISSION 打开对话"
-        ))?;
+        let mission = self
+            .thread
+            .clone()
+            .context(ui_text!("open /chat MISSION first"))?;
         if cmd == "/plan" {
             self.dispatch(Work::Chat(Action::Review(mission, args.into())))?;
         } else {
             let turn = chat::pending(&self.dev, &mission, args)?;
-            ensure!(
-                turn.state == "review",
-                ui_text!("plan already accepted", "计划已接受")
-            );
+            ensure!(turn.state == "review", ui_text!("plan already accepted"));
             self.sheet = Some(Sheet::Confirm(
-                ui_text!("Decline master plan?", "要拒绝主 Agent 的计划吗？").into(),
+                ui_text!("Decline master plan?").into(),
                 vec![turn.question, turn.id.clone()],
                 Work::Chat(Action::Decline(mission, turn.id)),
             ));

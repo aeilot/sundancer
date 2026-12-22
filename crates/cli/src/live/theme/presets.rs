@@ -8,7 +8,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Dark,
         slug: "dark",
         name: "Dark",
-        description: "Charcoal and sky blue",
+        description: || ui_text!("Charcoal and sky blue"),
         palette: Some(Palette {
             canvas: swatch(0x10141b, 233),
             panel: swatch(0x1c2430, 235),
@@ -29,7 +29,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Light,
         slug: "light",
         name: "Light",
-        description: "Porcelain and navy",
+        description: || ui_text!("Porcelain and navy"),
         palette: Some(Palette {
             canvas: swatch(0xfafbfd, 231),
             panel: swatch(0xe8eef6, 254),
@@ -50,14 +50,14 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Mono,
         slug: "mono",
         name: "Monochrome",
-        description: "Terminal defaults and reverse video",
+        description: || ui_text!("Terminal defaults and reverse video"),
         palette: None,
     },
     Preset {
         mode: Mode::Midnight,
         slug: "midnight",
         name: "Midnight",
-        description: "High contrast on pure black",
+        description: || ui_text!("High contrast on pure black"),
         palette: Some(Palette {
             canvas: swatch(0x000000, 16),
             panel: swatch(0x12151b, 233),
@@ -78,7 +78,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Nord,
         slug: "nord",
         name: "Nord",
-        description: "Frost blue on polar slate",
+        description: || ui_text!("Frost blue on polar slate"),
         palette: Some(Palette {
             canvas: swatch(0x242933, 235),
             panel: swatch(0x303846, 237),
@@ -99,7 +99,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Tokyo,
         slug: "tokyo-night",
         name: "Tokyo Night",
-        description: "Electric blue on indigo",
+        description: || ui_text!("Electric blue on indigo"),
         palette: Some(Palette {
             canvas: swatch(0x171a29, 234),
             panel: swatch(0x22263b, 235),
@@ -120,7 +120,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Mocha,
         slug: "mocha",
         name: "Catppuccin Mocha",
-        description: "Mauve and peach on graphite",
+        description: || ui_text!("Mauve and peach on graphite"),
         palette: Some(Palette {
             canvas: swatch(0x1e1e2e, 234),
             panel: swatch(0x29293e, 236),
@@ -141,7 +141,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Dracula,
         slug: "dracula",
         name: "Dracula",
-        description: "Bubblegum pink on violet",
+        description: || ui_text!("Bubblegum pink on violet"),
         palette: Some(Palette {
             canvas: swatch(0x282a36, 235),
             panel: swatch(0x323446, 237),
@@ -162,7 +162,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Gruvbox,
         slug: "gruvbox",
         name: "Gruvbox Dark",
-        description: "Amber and lime on warm stone",
+        description: || ui_text!("Amber and lime on warm stone"),
         palette: Some(Palette {
             canvas: swatch(0x242322, 234),
             panel: swatch(0x322f2b, 236),
@@ -183,7 +183,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Forest,
         slug: "forest",
         name: "Forest",
-        description: "Sea glass and moss on pine",
+        description: || ui_text!("Sea glass and moss on pine"),
         palette: Some(Palette {
             canvas: swatch(0x0c201e, 233),
             panel: swatch(0x16322c, 235),
@@ -204,7 +204,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Latte,
         slug: "latte",
         name: "Catppuccin Latte",
-        description: "Iris and raspberry on milk",
+        description: || ui_text!("Iris and raspberry on milk"),
         palette: Some(Palette {
             canvas: swatch(0xeff1f5, 255),
             panel: swatch(0xe0e4f0, 254),
@@ -225,7 +225,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Solarized,
         slug: "solarized-light",
         name: "Solarized Light",
-        description: "Deep teal on warm parchment",
+        description: || ui_text!("Deep teal on warm parchment"),
         palette: Some(Palette {
             canvas: swatch(0xfdf6e3, 230),
             panel: swatch(0xeee8d5, 254),
@@ -246,7 +246,7 @@ pub(super) const PRESETS: &[Preset] = &[
         mode: Mode::Dawn,
         slug: "rose-pine-dawn",
         name: "Rosé Pine Dawn",
-        description: "Berry and cedar on rosewater",
+        description: || ui_text!("Berry and cedar on rosewater"),
         palette: Some(Palette {
             canvas: swatch(0xfaf4ed, 255),
             panel: swatch(0xf3e7e2, 254),

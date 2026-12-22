@@ -51,13 +51,13 @@ impl Pending {
         let p = self.rx.borrow_and_update();
         let width = usize::from(body.width);
         let phase = if p.agent.is_empty() {
-            ui_text!("Preparing request", "正在准备请求")
+            ui_text!("Preparing request")
         } else if !p.preview.is_empty() {
-            ui_text!("Draft reply", "回答草稿")
+            ui_text!("Draft reply")
         } else if p.receiving {
-            ui_text!("Receiving response", "正在接收回答")
+            ui_text!("Receiving response")
         } else {
-            ui_text!("Waiting for agent", "正在等待 Agent")
+            ui_text!("Waiting for agent")
         };
         let name = if p.agent.is_empty() {
             "Pilot"
@@ -66,8 +66,9 @@ impl Pending {
         };
         let header = ui_format!(
             "{name}   ·   {phase}   ·   {}s",
-            "{name}   ·   {phase}   ·   {} 秒",
-            self.seconds
+            self.seconds,
+            name = name,
+            phase = phase,
         );
         let mut lines = Vec::new();
         if !p.preview.is_empty() {

@@ -99,18 +99,15 @@ impl Picker {
             Action::Details(title, lines) => (
                 (*title).into(),
                 lines.clone(),
-                ui_text!("↑↓ Scroll   Esc Back", "↑↓ 滚动   Esc 返回"),
+                ui_text!("↑↓ Scroll   Esc Back"),
             ),
             Action::Program(choice) => (
-                ui_text!("Program details", "程序详情").into(),
+                ui_text!("Program details").into(),
                 grants::details(choice),
                 if grants::available(choice) {
-                    ui_text!(
-                        "T Draft task  L Tasks  Esc Back",
-                        "T 起草任务  L 任务  Esc 返回"
-                    )
+                    ui_text!("T Draft task  L Tasks  Esc Back")
                 } else {
-                    ui_text!("A Request  L Tasks  Esc Back", "A 申请  L 任务  Esc 返回")
+                    ui_text!("A Request  L Tasks  Esc Back")
                 },
             ),
             _ => unreachable!("only detail rows open in place"),
@@ -118,43 +115,40 @@ impl Picker {
     }
 
     pub(super) fn actions(app: &Live) -> Self {
-        let mut menu = Self::new(ui_text!("Actions", "操作"));
+        let mut menu = Self::new(ui_text!("Actions"));
         if !app.snapshot.pending.is_empty() {
             menu.command(
-                ui_text!("Review pairing", "审阅配对"),
-                ui_text!("Check the requesting device", "核对申请设备"),
+                ui_text!("Review pairing"),
+                ui_text!("Check the requesting device"),
                 "/fleet",
             );
         }
         if !app.snapshot.inbox.is_empty() {
             menu.command(
-                ui_text!("Review scripts", "审阅脚本"),
-                ui_text!("See pending requests", "查看待审申请"),
+                ui_text!("Review scripts"),
+                ui_text!("See pending requests"),
                 "/inbox",
             );
         }
         let grants = app.availability.notice(&app.fleet);
         if grants.is_some() {
             menu.command(
-                ui_text!("View new grants", "查看新授权"),
-                ui_text!("Inspect newly approved programs", "检查新批准的程序"),
+                ui_text!("View new grants"),
+                ui_text!("Inspect newly approved programs"),
                 "/grants",
             );
         }
         if let Some(id) = &app.new_peer {
             menu.add(
-                ui_format!("Set up @{}", "设置 @{}", app.fleet.label(id)),
-                ui_text!(
-                    "Name, check resources and review grants",
-                    "命名、检查资源并查看授权"
-                ),
-                ui_text!("Paired", "已配对"),
+                ui_format!("Set up @{}", app.fleet.label(id)),
+                ui_text!("Name, check resources and review grants"),
+                ui_text!("Paired"),
                 Action::Device(id.clone()),
             );
         }
         if let Some(task) = &app.direct {
             menu.add(
-                ui_text!("Last direct task", "上次的单个任务"),
+                ui_text!("Last direct task"),
                 format!(
                     "@{}   {} / {}",
                     app.fleet.label(task.field("device")),
@@ -167,197 +161,170 @@ impl Picker {
         }
         if app.current.is_some() {
             menu.add(
-                ui_text!("Analyze results", "分析结果"),
-                ui_text!("Ask about this run", "询问本次实验"),
+                ui_text!("Analyze results"),
+                ui_text!("Ask about this run"),
                 "/analyze",
                 Action::Compose(Compose::Analyze),
             );
             if app.chat.as_ref().is_some_and(|c| c.has_reply) {
                 menu.add(
-                    ui_text!("Ask a follow-up", "追问"),
-                    ui_text!(
-                        "Review the previous answer before sharing",
-                        "分享前审阅上次回答"
-                    ),
+                    ui_text!("Ask a follow-up"),
+                    ui_text!("Review the previous answer before sharing"),
                     "/followup",
                     Action::Compose(Compose::FollowUp),
                 );
                 menu.command(
-                    ui_text!("Read conversation", "阅读对话"),
-                    ui_text!("Reopen saved answers locally", "在本机打开已保存回答"),
+                    ui_text!("Read conversation"),
+                    ui_text!("Reopen saved answers locally"),
                     "/history",
                 );
             }
             menu.command(
-                ui_text!("Verify results", "校验结果"),
-                ui_text!("Check files against receipts", "对照回执核对文件"),
+                ui_text!("Verify results"),
+                ui_text!("Check files against receipts"),
                 "/report",
             );
             menu.command(
-                ui_text!("Switch run", "切换实验"),
-                ui_text!("Find a run or a saved answer", "查找实验或保存的回答"),
+                ui_text!("Switch run"),
+                ui_text!("Find a run or a saved answer"),
                 "/runs",
             );
             menu.add(
-                ui_text!("New plan", "新计划"),
-                ui_text!("Describe another goal", "描述另一个目标"),
-                ui_text!("New goal", "新目标"),
+                ui_text!("New plan"),
+                ui_text!("Describe another goal"),
+                ui_text!("New goal"),
                 Action::Compose(Compose::Plan),
             );
         }
         if app.thread.is_some() {
             menu.command(
-                ui_text!("Review master plan", "审阅主 Agent 计划"),
-                ui_text!("Open the latest pending proposal", "打开最新待审提案"),
+                ui_text!("Review master plan"),
+                ui_text!("Open the latest pending proposal"),
                 "/plan",
             );
             menu.command(
-                ui_text!("Leave mission chat", "退出项目对话"),
-                ui_text!("Return to the run view", "返回实验视图"),
+                ui_text!("Leave mission chat"),
+                ui_text!("Return to the run view"),
                 "/chat off",
             );
         } else {
             menu.command(
-                ui_text!("Mission chat", "项目对话"),
-                ui_text!(
-                    "One master for many devices and tasks",
-                    "一个主 Agent 管理多台设备和多个任务"
-                ),
+                ui_text!("Mission chat"),
+                ui_text!("One master for many devices and tasks"),
                 "/chat",
             );
         }
         // A new completion must never change Enter's default action on a run.
         menu.command(
-            ui_text!("Notifications", "通知"),
-            ui_text!("Results and pending approvals", "结果和待审批申请"),
+            ui_text!("Notifications"),
+            ui_text!("Results and pending approvals"),
             "/alerts",
         );
         menu.command(
-            ui_text!("Switch mission chat", "切换项目对话"),
-            ui_text!(
-                "Find a conversation or pending plan",
-                "查找对话或待审批计划"
-            ),
+            ui_text!("Switch mission chat"),
+            ui_text!("Find a conversation or pending plan"),
             "/chats",
         );
         if app.fleet.members.len() <= 1 {
             menu.command(
-                ui_text!("Pair a device", "配对设备"),
-                ui_text!(
-                    "Find nearby devices or copy an invitation",
-                    "查找附近设备或复制邀请"
-                ),
+                ui_text!("Pair a device"),
+                ui_text!("Find nearby devices or copy an invitation"),
                 "/pair",
             );
             menu.command(
-                ui_text!("Start local worker", "启动本机工作节点"),
-                ui_text!("Accept authorized work here", "允许本机接受已授权的工作"),
+                ui_text!("Start local worker"),
+                ui_text!("Accept authorized work here"),
                 "/node",
             );
         }
         if grants.is_none() {
             menu.command(
-                ui_text!("Approved programs", "已授权程序"),
-                ui_text!("Browse permissions and draft a task", "浏览权限并起草任务"),
+                ui_text!("Approved programs"),
+                ui_text!("Browse permissions and draft a task"),
                 "/grants",
             );
         }
         menu.add(
-            ui_text!("Direct tasks", "单个任务"),
-            ui_text!("Select a device to check its tasks", "选择要查看任务的设备"),
+            ui_text!("Direct tasks"),
+            ui_text!("Select a device to check its tasks"),
             "/tasks",
             Action::Devices,
         );
         menu.command(
-            ui_text!("Result files", "结果文件"),
-            ui_text!(
-                "Preview and download verified outputs",
-                "预览并下载已校验的输出"
-            ),
+            ui_text!("Result files"),
+            ui_text!("Preview and download verified outputs"),
             "/results",
         );
         menu.command(
-            ui_text!("Recent activity", "最近动态"),
-            ui_text!(
-                "Inspect pipelines, matrices and tasks",
-                "查看流水线、实验矩阵和单个任务"
-            ),
+            ui_text!("Recent activity"),
+            ui_text!("Inspect pipelines, matrices and tasks"),
             "/activity",
         );
         menu.command(
-            ui_text!("Request access", "申请授权"),
-            ui_text!("Prepare one script for review", "准备单个待审脚本"),
+            ui_text!("Request access"),
+            ui_text!("Prepare one script for review"),
             "/request",
         );
         menu.command(
-            ui_text!("Device details", "设备详情"),
-            ui_text!(
-                "Inspect a worker, name it or check access",
-                "检查工作节点、命名或查看权限"
-            ),
+            ui_text!("Device details"),
+            ui_text!("Inspect a worker, name it or check access"),
             "/device",
         );
         menu.command(
-            ui_text!("Device check", "设备检查"),
-            ui_text!("Check connections and interpreters", "检查连接和解释器"),
+            ui_text!("Device check"),
+            ui_text!("Check connections and interpreters"),
             "/doctor",
         );
         menu.command(
-            ui_text!("Set up agents", "配置 Agent"),
-            ui_text!(
-                "Set up Codex or Claude Code, including Skill + MCP",
-                "设置 Codex 或 Claude Code、Skill 和 MCP"
-            ),
+            ui_text!("Set up agents"),
+            ui_text!("Set up Codex or Claude Code, including Skill + MCP"),
             "/setup",
         );
         menu.command(
-            ui_text!("Choose agent", "选择 Agent"),
-            ui_text!("Select the default local planner", "选择默认本机规划器"),
+            ui_text!("Choose agent"),
+            ui_text!("Select the default local planner"),
             "/agents",
         );
         menu.command(
-            ui_text!("Usage and quota", "用量和额度"),
-            ui_text!("Read recorded model usage", "查看模型用量记录"),
+            ui_text!("Usage and quota"),
+            ui_text!("Read recorded model usage"),
             "/usage",
         );
         menu.command(
-            ui_text!("Refresh Codex quota", "刷新 Codex 额度"),
-            ui_text!("No model call", "不调用模型"),
+            ui_text!("Refresh Codex quota"),
+            ui_text!("No model call"),
             "/refresh",
         );
         if app.fleet.members.len() > 1 {
             menu.command(
-                ui_text!("Pair another device", "配对其他设备"),
-                ui_text!(
-                    "Find nearby devices or copy an invitation",
-                    "查找附近设备或复制邀请"
-                ),
+                ui_text!("Pair another device"),
+                ui_text!("Find nearby devices or copy an invitation"),
                 "/pair",
             );
         }
         menu.command(
-            ui_text!("CPU comparison", "CPU 对比实验"),
-            ui_text!("Review the included benchmark", "审阅内置基准测试"),
+            ui_text!("CPU comparison"),
+            ui_text!("Review the included benchmark"),
             "/start",
         );
         menu.command(
-            ui_text!("Connect an agent", "接入 Agent"),
-            ui_text!("Show local MCP settings", "查看本机 MCP 设置"),
+            ui_text!("Connect an agent"),
+            ui_text!("Show local MCP settings"),
             "/mcp",
         );
         menu.command(
-            ui_text!("Appearance", "外观"),
-            ui_text!("Change the terminal theme", "更改终端主题"),
+            ui_text!("Appearance"),
+            ui_text!("Change the terminal theme"),
             "/theme",
         );
         menu.command(
             "Language / 界面语言",
-            ui_text!("English, 简体中文 or Auto", "跟随系统、简体中文或 English"),
+            ui_text!("Choose a language or follow the system"),
             "/language",
         );
         menu.command(
-            ui_text!("Help", "帮助"),
-            ui_text!("See commands and examples", "查看命令和示例"),
+            ui_text!("Help"),
+            ui_text!("See commands and examples"),
             "/help",
         );
         menu
@@ -365,7 +332,7 @@ impl Picker {
 
     pub(super) fn runs(app: &Live) -> Result<Sheet> {
         let runs = Runs::open(app.dev.home())?;
-        let mut menu = Self::new(ui_text!("Experiments", "实验"));
+        let mut menu = Self::new(ui_text!("Experiments"));
         for id in runs.list()?.into_iter().take(100) {
             let s = runs.summary(&id)?;
             let reply = runs.last_reply(&id)?;
@@ -374,14 +341,14 @@ impl Picker {
                 menu.selected = menu.items.len();
             }
             let label = if current {
-                ui_format!("{}  ·  current", "{}  ·  当前", s.mission)
+                ui_format!("{}  ·  current", s.mission)
             } else {
                 s.mission
             };
             let state = if s.blocked > 0 {
-                ui_format!("{} blocked", "{} 项受阻", s.blocked)
+                ui_format!("{} blocked", s.blocked)
             } else {
-                ui_format!("{}/{} valid", "{}/{} 有效", s.valid, s.tasks)
+                ui_format!("{}/{} valid", s.valid, s.tasks)
             };
             let tag = reply.map_or_else(
                 || "—".into(),
@@ -392,7 +359,7 @@ impl Picker {
         if menu.items.is_empty() {
             return Ok(Sheet::Page(
                 menu.title,
-                vec![ui_text!("No experiments yet. See /help.", "暂无实验。请查看 /help。").into()],
+                vec![ui_text!("No experiments yet. See /help.").into()],
             ));
         }
         Ok(Sheet::Picker(menu))
@@ -451,28 +418,22 @@ impl Picker {
             };
             f.render_widget(Line::from(vec![marker, Span::styled(label, style)]), r);
             let tag = preview(&item.tag, if short { 18 } else { 23 });
-            let color = if matches!(&item.action, Action::Program(c) if !grants::available(c) || c.program.max_runs.is_none())
-                || matches!(
-                    item.tag.as_str(),
-                    "失败"
-                        | "已取消"
-                        | "受阻"
-                        | "已撤销"
-                        | "已过期"
-                        | "已离开设备组"
-                        | "已用完"
-                        | "已授权 · 不限次数"
-                        | "failed"
-                        | "cancelled"
-                        | "blocked"
-                        | "revoked"
-                        | "expired"
-                        | "left fleet"
-                        | "exhausted"
-                        | "issued · uncapped"
-                ) {
+            let problem = [
+                ui_text!("failed"),
+                ui_text!("cancelled"),
+                ui_text!("blocked"),
+                ui_text!("revoked"),
+                ui_text!("expired"),
+                ui_text!("left fleet"),
+                ui_text!("exhausted"),
+            ]
+            .contains(&item.tag.as_str())
+                || item.tag.ends_with(ui_text!("uncapped"));
+            let color = if matches!(&item.action,Action::Program(c) if !grants::available(c) || c.program.max_runs.is_none())
+                || problem
+            {
                 SUN
-            } else if selected || item.tag == "succeeded" || item.tag == "已完成" {
+            } else if selected || item.tag == ui_text!("succeeded") {
                 MINT
             } else {
                 BLUE
@@ -491,28 +452,16 @@ impl Picker {
         }
         let current = &self.items[self.selected];
         let hint = if exiting {
-            ui_text!("Press Ctrl+C again to exit", "再按一次 Ctrl+C 退出")
+            ui_text!("Press Ctrl+C again to exit")
         } else if matches!(current.action, Action::Model(..)) {
-            ui_text!(
-                "↑↓ Pick   Enter Save   ← Back",
-                "↑↓ 选择   Enter 保存   ← 返回"
-            )
+            ui_text!("↑↓ Pick   Enter Save   ← Back")
         } else if matches!(current.action, Action::Run(_)) {
-            ui_text!(
-                "↑↓ Pick   Enter Open   H History   Esc Back",
-                "↑↓ 选择   Enter 打开   H 历史   Esc 返回"
-            )
+            ui_text!("↑↓ Pick   Enter Open   H History   Esc Back")
         } else {
-            ui_text!(
-                "↑↓ Pick   Enter Select   Esc Back",
-                "↑↓ 选择   Enter 确定   Esc 返回"
-            )
+            ui_text!("↑↓ Pick   Enter Select   Esc Back")
         };
         let hint = if hint.width() > width.into() {
-            ui_text!(
-                "↑↓ Pick  Enter Open  H History  Esc",
-                "↑↓ 选择  Enter 打开  H 历史  Esc"
-            )
+            ui_text!("↑↓ Pick  Enter Open  H History  Esc")
         } else {
             hint
         };
@@ -523,9 +472,7 @@ impl Picker {
         let description = match &current.action {
             Action::Run(id) => format!("/watch {id}"),
             Action::Chat(mission) => format!("/chat {mission}"),
-            Action::Compose(_) => {
-                ui_text!("Edit your message before sending", "发送前可编辑消息").into()
-            }
+            Action::Compose(_) => ui_text!("Edit your message before sending").into(),
             _ => clean(&current.detail),
         };
         f.render_widget(
@@ -567,10 +514,9 @@ impl Picker {
                 }
                 match self.items.swap_remove(self.selected).action {
                     Action::LastTask if app.direct.is_some() => app.sheet = Some(Sheet::Task),
-                    Action::LastTask => app.note(ui_text!(
-                        "Task no longer available. Check /tasks.",
-                        "此任务已不可用。请查看 /tasks。"
-                    )),
+                    Action::LastTask => {
+                        app.note(ui_text!("Task no longer available. Check /tasks."))
+                    }
                     Action::Request(id, mission) => app.request_script(&id, &mission)?,
                     Action::ReviewPlan(mission, id) => {
                         app.open_thread(&format!("@mission-{mission}"))?;
@@ -589,13 +535,13 @@ impl Picker {
                     Action::Docker(input) => app.dispatch(Work::Docker(input))?,
                     Action::Trust(trust) => app.trust_workspace(trust)?,
                     Action::Devices => {
-                        let mut devices = Self::new(ui_text!("Direct tasks", "单个任务"));
+                        let mut devices = Self::new(ui_text!("Direct tasks"));
                         for (id, alias) in &app.fleet.members {
                             devices.add(
                                 format!("@{alias}"),
                                 &id[..8],
                                 if id == &app.fleet.local {
-                                    ui_text!("this device", "本机")
+                                    ui_text!("this device")
                                 } else {
                                     "paired"
                                 },
