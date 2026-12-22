@@ -194,7 +194,7 @@ pub(super) fn task_draft(fleet: &Fleet, choice: &Choice) -> Result<(String, Stri
 
 #[derive(Parser)]
 #[command(name = "/grant", disable_version_flag = true)]
-struct GrantLine {
+pub(super) struct GrantLine {
     #[command(subcommand)]
     command: net::GrantCmd,
 }

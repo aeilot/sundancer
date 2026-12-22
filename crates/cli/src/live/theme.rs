@@ -48,6 +48,10 @@ pub(super) struct Preset {
 }
 
 impl Mode {
+    pub(super) fn choices() -> impl Iterator<Item = (&'static str, &'static str)> {
+        PRESETS.iter().map(|p| (p.slug, (p.description)()))
+    }
+
     pub(super) fn parse(name: &str) -> Option<Self> {
         let name = name.trim();
         match name.to_ascii_lowercase().as_str() {

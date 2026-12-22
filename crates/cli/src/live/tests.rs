@@ -4,6 +4,8 @@ use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
 use tempfile::tempdir;
 
+mod completion;
+
 fn key(app: &mut Live, key: event::KeyCode) {
     assert!(!app.key(key.into()).unwrap());
 }

@@ -6,285 +6,225 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_INPUT: usize = 16384;
 
-type Command = (&'static str, fn() -> &'static str, bool);
+mod arguments;
+use arguments::{
+    Arguments, Hint,
+    Signature::{self, Bare, Optional, Required},
+};
+
+// The command menu and the composer share one synopsis. Optional arguments
+// remain available with Space or Tab without changing bare Enter.
+type Command = (&'static str, Signature, fn() -> &'static str);
 const COMMANDS: &[Command] = &[
     (
         "run",
+        Required("MISSION|WORKFLOW [@device…] [KEY=VALUES…] [xN] [--options]"),
         || ui_text!("Plan an experiment or rerun a workflow"),
-        true,
     ),
-    (
-        "chat",
-        || ui_text!("Open a mission conversation or use off to leave"),
-        true,
-    ),
-    (
-        "chats",
-        || ui_text!("Switch mission chats and find pending plans"),
-        false,
-    ),
-    (
-        "plan",
-        || ui_text!("Review a proposal in mission chat"),
-        false,
-    ),
-    (
-        "dismiss",
-        || ui_text!("Decline a pending chat proposal"),
-        false,
-    ),
+    ("chat", Required("MISSION|off"), || {
+        ui_text!("Open a mission conversation or use off to leave")
+    }),
+    ("chats", Bare, || {
+        ui_text!("Switch mission chats and find pending plans")
+    }),
+    ("plan", Optional("[PLAN_ID]"), || {
+        ui_text!("Review a proposal in mission chat")
+    }),
+    ("dismiss", Optional("[PLAN_ID]"), || {
+        ui_text!("Decline a pending chat proposal")
+    }),
     (
         "task",
+        Required("@device MISSION GRANT TASK_ID [ARG…]"),
         || ui_text!("Review a direct task on one device"),
-        true,
     ),
-    (
-        "tasks",
-        || ui_text!("Inspect direct tasks and outputs"),
-        false,
-    ),
-    (
-        "alerts",
-        || ui_text!("Results and pending approvals across missions"),
-        false,
-    ),
-    ("diagnostics", || ui_text!("Local diagnostics"), false),
-    (
-        "tracking",
-        || ui_text!("Follow active tasks and approvals"),
-        false,
-    ),
-    (
-        "activity",
-        || ui_text!("Browse pipelines, matrices and tasks"),
-        false,
-    ),
+    ("tasks", Optional("[@device [MISSION [TASK_ID]]]"), || {
+        ui_text!("Inspect direct tasks and outputs")
+    }),
+    ("alerts", Bare, || {
+        ui_text!("Results and pending approvals across missions")
+    }),
+    ("diagnostics", Bare, || ui_text!("Local diagnostics")),
+    ("tracking", Optional("[off]"), || {
+        ui_text!("Follow active tasks and approvals")
+    }),
+    ("activity", Optional("[MISSION]"), || {
+        ui_text!("Browse pipelines, matrices and tasks")
+    }),
     (
         "pipeline",
+        Required("ID|start|read|resume|cancel …"),
         || ui_text!("Review a graph, follow stages or read results"),
-        true,
     ),
-    (
-        "cancel",
-        || ui_text!("Review cancellation of a direct task"),
-        true,
-    ),
-    (
-        "mcp",
-        || ui_text!("Connect an existing agent over stdio"),
-        false,
-    ),
-    (
-        "start",
-        || ui_text!("Review a first CPU experiment with no model calls"),
-        false,
-    ),
-    (
-        "doctor",
-        || ui_text!("Check device connections and available interpreters"),
-        false,
-    ),
+    ("cancel", Required("@device MISSION TASK_ID"), || {
+        ui_text!("Review cancellation of a direct task")
+    }),
+    ("mcp", Bare, || {
+        ui_text!("Connect an existing agent over stdio")
+    }),
+    ("start", Optional("[@device…|@all]"), || {
+        ui_text!("Review a first CPU experiment with no model calls")
+    }),
+    ("doctor", Optional("[@device…|@all]"), || {
+        ui_text!("Check device connections and available interpreters")
+    }),
     (
         "design",
+        Required("[@agent] [@device…|@all] GOAL"),
         || ui_text!("Draft a script and matrix for selected devices"),
-        true,
     ),
     (
         "send",
+        Required("MISSION @device…|@all [KEY=VALUES…] [xN] --script PATH|--draft ID"),
         || ui_text!("Share an existing script or draft for review"),
-        true,
     ),
-    (
-        "inbox",
-        || ui_text!("Pending script requests for this device"),
-        false,
-    ),
+    ("inbox", Bare, || {
+        ui_text!("Pending script requests for this device")
+    }),
     (
         "review",
+        Optional("[REQUEST_ID] [--interpreter PATH] [--pool NAME]"),
         || ui_text!("Read a request and choose local permissions"),
-        false,
     ),
-    (
-        "decline",
-        || ui_text!("Decline a pending script request"),
-        false,
-    ),
-    ("sent", || ui_text!("View recent deliveries"), false),
-    (
-        "launch",
-        || ui_text!("Resume a delivery and check approvals"),
-        true,
-    ),
-    ("control", || ui_text!("Toggle Mission Control"), false),
-    (
-        "theme",
-        || ui_text!("Preview a theme or save a default"),
-        false,
-    ),
-    ("language", || ui_text!("Interface language"), false),
-    (
-        "runs",
-        || ui_text!("Switch runs or read a saved answer"),
-        false,
-    ),
-    ("watch", || ui_text!("Switch to a run or @mission"), true),
-    (
-        "status",
-        || ui_text!("Read progress without inference"),
-        false,
-    ),
-    (
-        "history",
-        || ui_text!("Read full answers and local notes"),
-        false,
-    ),
-    (
-        "note",
-        || ui_text!("Save a private note on the current run"),
-        true,
-    ),
-    (
-        "followup",
-        || ui_text!("Ask with the last question and summary"),
-        true,
-    ),
-    (
-        "report",
-        || ui_text!("Verify results and compare measurements"),
-        false,
-    ),
-    ("pause", || ui_text!("Hold new samples"), false),
-    ("resume", || ui_text!("Continue this experiment"), false),
-    (
-        "save",
-        || ui_text!("Save current configuration as a workflow"),
-        true,
-    ),
-    ("workflows", || ui_text!("List saved workflows"), false),
-    (
-        "analyze",
-        || ui_text!("Ask a question about verified results"),
-        true,
-    ),
+    ("decline", Optional("[REQUEST_ID]"), || {
+        ui_text!("Decline a pending script request")
+    }),
+    ("sent", Bare, || ui_text!("View recent deliveries")),
+    ("launch", Required("REQUEST_ID"), || {
+        ui_text!("Resume a delivery and check approvals")
+    }),
+    ("control", Bare, || ui_text!("Toggle Mission Control")),
+    ("theme", Optional("[THEME|save [THEME]|reset]"), || {
+        ui_text!("Preview a theme or save a default")
+    }),
+    ("language", Optional("[auto|en|zh|zh-TW|ja|ko|es]"), || {
+        ui_text!("Interface language")
+    }),
+    ("runs", Bare, || {
+        ui_text!("Switch runs or read a saved answer")
+    }),
+    ("watch", Required("RUN_ID|@mission-NAME"), || {
+        ui_text!("Switch to a run or @mission")
+    }),
+    ("status", Optional("[RUN_ID|@mission-NAME]"), || {
+        ui_text!("Read progress without inference")
+    }),
+    ("history", Optional("[RUN_ID|@mission-NAME]"), || {
+        ui_text!("Read full answers and local notes")
+    }),
+    ("note", Required("TEXT"), || {
+        ui_text!("Save a private note on the current run")
+    }),
+    ("followup", Required("[@agent…] QUESTION"), || {
+        ui_text!("Ask with the last question and summary")
+    }),
+    ("report", Optional("[RUN_ID|@mission-NAME]"), || {
+        ui_text!("Verify results and compare measurements")
+    }),
+    ("pause", Optional("[RUN_ID|@mission-NAME]"), || {
+        ui_text!("Hold new samples")
+    }),
+    ("resume", Optional("[RUN_ID|@mission-NAME]"), || {
+        ui_text!("Continue this experiment")
+    }),
+    ("save", Required("NAME"), || {
+        ui_text!("Save current configuration as a workflow")
+    }),
+    ("workflows", Bare, || ui_text!("List saved workflows")),
+    ("analyze", Required("[@agent…] QUESTION"), || {
+        ui_text!("Ask a question about verified results")
+    }),
     (
         "docker",
+        Optional("[image NAME|container NAME|native]"),
         || ui_text!("Choose a local container or image"),
-        false,
     ),
+    ("microvm", Required("OCI_DIR|off"), || {
+        ui_text!("Use a local OCI image in BoxLite")
+    }),
+    ("open", Required("PATH"), || {
+        ui_text!("Open a working directory")
+    }),
+    ("trust", Optional("[off|session|always]"), || {
+        ui_text!("Choose read access for this directory")
+    }),
+    ("matrix", Required("[@agent…] GOAL"), || {
+        ui_text!("Propose a matrix using existing grants")
+    }),
+    ("model", Optional("[AGENT [MODEL_ID|default]|auto]"), || {
+        ui_text!("Choose or reset a model for a local agent")
+    }),
     (
-        "microvm",
-        || ui_text!("Use a local OCI image in BoxLite"),
-        true,
+        "agents",
+        Optional("[list|allow AGENT [CALLS]|revoke AGENT]"),
+        || ui_text!("Choose the master agent"),
     ),
-    ("open", || ui_text!("Open a working directory"), true),
-    (
-        "trust",
-        || ui_text!("Choose read access for this directory"),
-        false,
-    ),
-    (
-        "matrix",
-        || ui_text!("Propose a matrix using existing grants"),
-        true,
-    ),
-    (
-        "model",
-        || ui_text!("Choose or reset a model for a local agent"),
-        false,
-    ),
-    ("agents", || ui_text!("Choose the master agent"), false),
-    (
-        "setup",
-        || ui_text!("Set up Codex or Claude Code, including Skill + MCP"),
-        false,
-    ),
-    (
-        "refresh",
-        || ui_text!("Read Codex limits without inference"),
-        false,
-    ),
-    (
-        "usage",
-        || ui_text!("Observed quotas and token usage"),
-        false,
-    ),
-    (
-        "request",
-        || ui_text!("Request a one-run script grant"),
-        false,
-    ),
-    (
-        "device",
-        || ui_text!("Inspect a paired device, worker and access"),
-        false,
-    ),
-    (
-        "fleet",
-        || ui_text!("Devices, identity and pairing requests"),
-        false,
-    ),
-    (
-        "restart",
-        || ui_text!("Review a restart of the local background worker"),
-        false,
-    ),
-    ("node", || ui_text!("Start local worker"), false),
-    (
-        "pair",
-        || ui_text!("Find nearby devices or copy an invitation"),
-        false,
-    ),
-    ("join", || ui_text!("Paste an invitation"), true),
-    ("approve", || ui_text!("Approve a pending device"), true),
-    ("reject", || ui_text!("Decline a pending device"), true),
-    (
-        "route",
-        || ui_text!("Verify a private address for a paired device"),
-        true,
-    ),
-    (
-        "name",
-        || ui_text!("Give a paired device a short name"),
-        true,
-    ),
-    (
-        "grants",
-        || ui_text!("List available programs on paired devices"),
-        false,
-    ),
-    (
-        "drafts",
-        || ui_text!("Review local drafts without calling a model"),
-        false,
-    ),
-    (
-        "draft",
-        || ui_text!("Ask a local CLI for a script to review"),
-        true,
-    ),
+    ("setup", Bare, || {
+        ui_text!("Set up Codex or Claude Code, including Skill + MCP")
+    }),
+    ("refresh", Bare, || {
+        ui_text!("Read Codex limits without inference")
+    }),
+    ("usage", Bare, || {
+        ui_text!("Observed quotas and token usage")
+    }),
+    ("request", Optional("[@device]"), || {
+        ui_text!("Request a one-run script grant")
+    }),
+    ("device", Optional("[@device]"), || {
+        ui_text!("Inspect a paired device, worker and access")
+    }),
+    ("fleet", Bare, || {
+        ui_text!("Devices, identity and pairing requests")
+    }),
+    ("restart", Bare, || {
+        ui_text!("Review a restart of the local background worker")
+    }),
+    ("node", Bare, || ui_text!("Start local worker")),
+    ("pair", Optional("[DEVICE_ID]"), || {
+        ui_text!("Find nearby devices or copy an invitation")
+    }),
+    ("join", Required("[--via HOST:PORT] INVITATION"), || {
+        ui_text!("Paste an invitation")
+    }),
+    ("approve", Required("DEVICE_ID_PREFIX"), || {
+        ui_text!("Approve a pending device")
+    }),
+    ("reject", Required("DEVICE_ID_PREFIX"), || {
+        ui_text!("Decline a pending device")
+    }),
+    ("route", Required("@device HOST:PORT"), || {
+        ui_text!("Verify a private address for a paired device")
+    }),
+    ("name", Required("@device NAME"), || {
+        ui_text!("Give a paired device a short name")
+    }),
+    ("grants", Optional("[here]"), || {
+        ui_text!("List available programs on paired devices")
+    }),
+    ("drafts", Optional("[DRAFT_ID]"), || {
+        ui_text!("Review local drafts without calling a model")
+    }),
+    ("draft", Required("LANGUAGE [@agent…] GOAL"), || {
+        ui_text!("Ask a local CLI for a script to review")
+    }),
     (
         "grant",
+        Required("MISSION @controller --script PATH|--draft ID|--snapshot ID [--options]"),
         || ui_text!("Approve a local script for a controller"),
-        true,
     ),
-    (
-        "revoke",
-        || ui_text!("Revoke a script grant on this device"),
-        true,
-    ),
-    (
-        "results",
-        || ui_text!("Browse verified files and download a copy"),
-        false,
-    ),
-    (
-        "logs",
-        || ui_text!("Read local job output or --stderr"),
-        true,
-    ),
-    ("jobs", || ui_text!("Local processes and CPU time"), false),
-    ("help", || ui_text!("Shortcuts and examples"), false),
-    ("quit", || ui_text!("Leave jobs running and close"), false),
+    ("revoke", Required("GRANT_ID"), || {
+        ui_text!("Revoke a script grant on this device")
+    }),
+    ("results", Optional("[task|run ID|pipeline ID|ID]"), || {
+        ui_text!("Browse verified files and download a copy")
+    }),
+    ("logs", Required("JOB_ID [--stderr]"), || {
+        ui_text!("Read local job output or --stderr")
+    }),
+    ("jobs", Bare, || ui_text!("Local processes and CPU time")),
+    ("help", Bare, || ui_text!("Shortcuts and examples")),
+    ("quit", Bare, || ui_text!("Leave jobs running and close")),
 ];
 
 #[derive(Clone)]
@@ -296,6 +236,15 @@ pub(super) struct OptionRow {
 }
 
 impl OptionRow {
+    fn value(name: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            detail: detail.into(),
+            kind: None,
+            needs_args: false,
+        }
+    }
+
     pub fn reference(
         name: impl Into<String>,
         detail: impl Into<String>,
@@ -320,6 +269,7 @@ pub(super) struct Editor {
     pub selected: usize,
     mention: Option<usize>,
     models: Option<(usize, Vec<OptionRow>)>,
+    arguments: Arguments,
     pub menu: Option<String>,
     pub references: Vec<OptionRow>,
 }
@@ -333,7 +283,23 @@ pub(super) enum Edit {
 
 impl Editor {
     pub fn open(&self) -> bool {
-        self.mention.is_some() || self.menu.is_some()
+        self.mention.is_some() || self.menu.is_some() || self.completing_argument()
+    }
+
+    pub fn completing_argument(&self) -> bool {
+        self.mention.is_none() && self.menu.is_none() && !self.arguments.rows.is_empty()
+    }
+
+    pub fn enter_completes(&self) -> bool {
+        self.completing_argument() && self.arguments.picked
+    }
+
+    pub fn hint(&self) -> Option<Hint> {
+        if self.menu.is_some() {
+            let options = self.options();
+            return Hint::for_name(&options.get(self.selected)?.name);
+        }
+        self.arguments.hint
     }
     /// A complete trailing target should behave like the same pasted command.
     /// Partial matches and Tab still select a suggestion for further editing.
@@ -401,11 +367,11 @@ impl Editor {
             let mut matches: Vec<_> = COMMANDS
                 .iter()
                 .filter(|(n, ..)| n.starts_with(query))
-                .map(|(name, detail, needs_args)| OptionRow {
+                .map(|(name, signature, detail)| OptionRow {
                     name: name.to_string(),
                     detail: detail().to_string(),
                     kind: None,
-                    needs_args: *needs_args,
+                    needs_args: matches!(signature, Required(_)),
                 })
                 .collect();
             // A fully typed command takes precedence over a plural prefix.
@@ -413,7 +379,7 @@ impl Editor {
             return matches;
         }
         let Some(start) = self.mention else {
-            return vec![];
+            return self.arguments.rows.clone();
         };
         let filter = self.text[start + 1..self.cursor].to_lowercase();
         let context = &self.text[..start];
@@ -437,6 +403,7 @@ impl Editor {
     }
 
     pub fn clear(&mut self) {
+        self.arguments = Arguments::default();
         self.models = None;
         self.menu = None;
         self.mention = None;
@@ -475,6 +442,7 @@ impl Editor {
         });
         self.cursor = range.start + value.len();
         self.text.replace_range(range, value);
+        self.arguments.edited();
         self.selected = 0;
     }
 
@@ -576,25 +544,32 @@ impl Editor {
         let Some(row) = opts.get(self.selected) else {
             return Edit::None;
         };
-        if let Some(start) = self.mention.take() {
-            let end = self.cursor;
+        if self.menu.is_none() {
+            let range = self
+                .mention
+                .take()
+                .map_or_else(|| self.arguments.range.clone(), |start| start..self.cursor);
+            let start = range.start;
             let custom = self.models.take().is_some() && row.name.ends_with(':');
-            let suffix = if custom || self.text[end..].starts_with(char::is_whitespace) {
+            let suffix = if custom || self.text[range.end..].starts_with(char::is_whitespace) {
                 ""
             } else {
                 " "
             };
-            let value = format!("@{}{suffix}", row.name);
-            if self.text.len() - (end - start) + value.len() <= MAX_INPUT {
-                self.replace(start..end, &value);
-                let index = self.mentions.partition_point(|m| m.range.start < start);
-                self.mentions.insert(
-                    index,
-                    Mention {
-                        range: start..start + 1 + row.name.len(),
-                        kind: row.kind.expect("reference"),
-                    },
-                );
+            let prefix = if row.kind.is_some() { "@" } else { "" };
+            let value = format!("{prefix}{}{suffix}", row.name);
+            if self.text.len() - range.len() + value.len() <= MAX_INPUT {
+                self.replace(range, &value);
+                if let Some(kind) = row.kind {
+                    let index = self.mentions.partition_point(|m| m.range.start < start);
+                    self.mentions.insert(
+                        index,
+                        Mention {
+                            range: start..start + 1 + row.name.len(),
+                            kind,
+                        },
+                    );
+                }
             }
         } else {
             self.menu = None;
@@ -655,12 +630,39 @@ impl Editor {
                 self.menu = None;
             }
             self.mention = None;
+            self.arguments.edited();
+            self.selected = 0;
         }
-        if self.open() {
+        if self.completing_argument() {
+            match key.code {
+                Esc => {
+                    self.arguments.dismiss();
+                    self.selected = 0;
+                    return Edit::None;
+                }
+                Up | Down => {
+                    let count = self.arguments.rows.len();
+                    self.selected =
+                        (self.selected + if key.code == Down { 1 } else { count - 1 }) % count;
+                    self.arguments.picked = true;
+                    return Edit::None;
+                }
+                Tab => return self.complete(Tab),
+                Enter if self.arguments.picked => return self.complete(Enter),
+                // Enter otherwise submits exactly what the user typed, even
+                // with an optional argument or a pasted command.
+                _ => {}
+            }
+        }
+        if self.menu.is_some() || self.mention.is_some() {
             match key.code {
                 Esc => {
                     self.menu = None;
+                    if self.mention.is_some() {
+                        self.arguments.dismiss();
+                    }
                     self.mention = None;
+                    self.selected = 0;
                 }
                 Up | Down => {
                     let count = self.options().len().max(1);
@@ -722,7 +724,8 @@ impl Editor {
             Char('@')
                 if !self.text[..self.cursor].ends_with(|c: char| {
                     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
-                }) && !self.text.trim_start().starts_with("/join ")
+                }) && secret_start(&self.text).is_none()
+                    && !self.text.trim_start().starts_with("/join ")
                     && !self.text.trim_start().starts_with("/note ")
                     && self.text.len() < MAX_INPUT =>
             {
@@ -778,7 +781,8 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
         "/run" | "/watch" | "/history" | "/status" | "/pause" | "/resume" | "/report" => {
             first && mission
         }
-        "/draft" => local_agent,
+        "/draft" => !first && local_agent,
+        "/model" => first && local_agent,
         "/matrix" => matches!(row.kind, Some(MentionKind::Agent)),
         "/design" => device || mission || local_agent,
         "/analyze" | "/followup" => true,
@@ -843,4 +847,36 @@ pub(super) fn retryable(line: &str) -> Option<String> {
                 | "/revoke"
         ))
     .then(|| line.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_palette_command_has_one_hint_and_the_same_enter_behavior() {
+        let mut names = std::collections::HashSet::new();
+        for &(name, signature, describe) in COMMANDS {
+            assert!(names.insert(name));
+            let mut editor = Editor {
+                menu: Some(name.into()),
+                ..Editor::default()
+            };
+            let hint = editor.hint().unwrap();
+            assert_eq!(hint.name, name);
+            assert!(!describe().is_empty());
+            assert_eq!(hint.syntax.is_empty(), matches!(signature, Bare));
+            match editor.key(Enter.into()) {
+                Edit::None => {
+                    assert!(matches!(signature, Required(_)));
+                    assert_eq!(editor.text, format!("/{name} "));
+                }
+                Edit::Submit(command) => {
+                    assert!(!matches!(signature, Required(_)));
+                    assert_eq!(command, format!("/{name}"));
+                }
+                _ => panic!("invalid completion for {name}"),
+            }
+        }
+    }
 }

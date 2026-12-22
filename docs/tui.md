@@ -4,6 +4,21 @@ Run `sundancer` in a terminal. The main pane keeps your question, the agent's an
 
 For the shortest route to running work, use the [quick start](quick-start.md). For routine projects see [two-machine CI and GPU retrieval](daily.md). Pairing, script execution and file checks work without a model account.
 
+## Complete a command
+
+Type `/` and highlight a command to see its arguments above the prompt. Press **Space** after the full name or **Tab** in the menu to start filling them in. The highlighted field follows the cursor. Brackets mark optional fields. Uppercase names are placeholders.
+
+For example, type `/launch ` to see recent unexpired request IDs from `/sent` and their missions. Type part of an ID or a mission to narrow the list. **Tab** inserts the highlighted value. After **↑** or **↓**, **Enter** also inserts the selection. Press **Enter** again to check the delivery. A launch still requires the existing approval and start decisions. With an empty outbox, use `/send` or `/design` to prepare a request.
+
+| Input | Suggestions |
+| --- | --- |
+| `/review `, `/decline `, `/approve `, `/reject ` | Incoming script requests or pending device IDs. Compare the full device ID in `/fleet` before approving. |
+| `/run `, `/task `, `/send `, `/grant ` | Saved workflows, observed grants, eligible devices and applicable options. Type `--` to narrow the list to flags. |
+| `/pipeline read `, `/results `, `/watch `, `/logs ` | Recent local records, stages or filenames for the selected pipeline, runs or jobs. |
+| `/model `, `/agents `, `/draft `, `/language `, `/theme ` | Supported agents, locally known model IDs, script languages, interface languages or theme names. |
+
+**Esc** hides candidates without discarding the draft. Without an explicit selection, **Enter** submits the typed text. Pasting alone never submits. Suggestions use local metadata and the last device observations. They do not request permissions, scan a project, contact a model or query a worker. A stale suggestion can be refused when submitted. Paste invitations only into the masked `/join` field.
+
 ## Start a conversation
 
 ```text

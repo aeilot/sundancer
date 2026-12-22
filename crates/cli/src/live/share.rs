@@ -42,7 +42,7 @@ impl Action {
 
 #[derive(Parser)]
 #[command(name = "/send", disable_version_flag = true)]
-struct SendArgs {
+pub(super) struct SendArgs {
     #[command(flatten)]
     rule: crate::net::Retest,
     mission: String,
@@ -70,7 +70,7 @@ struct SendArgs {
 
 #[derive(Parser)]
 #[command(name = "/review", disable_version_flag = true)]
-struct ReviewArgs {
+pub(super) struct ReviewArgs {
     id: Option<String>,
     #[arg(long)]
     interpreter: Option<PathBuf>,

@@ -1,5 +1,6 @@
 빈 입력란에서 ↓ 또는 Enter 로 작업 선택
 Tab 제어판 전환   ·   Shift+Tab 메시지 모드 전환
+명령 뒤에 공백을 입력하면 인수 표시   ·   ↑↓ 선택   Tab 완성   Esc 숨기기
 /language [auto|en|zh|zh-TW|ja|ko|es]   표시 언어
 /theme   ↑↓ 미리 보기   Enter 사용   S 저장   Esc 뒤로   ·   /theme reset
 

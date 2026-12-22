@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 const FILE: &str = "terminal-language";
 pub(super) use crate::i18n::{Language, current, set};
 
-const CHOICES: [Language; 7] = [
+pub(super) const CHOICES: [Language; 7] = [
     Language::Auto,
     Language::English,
     Language::Chinese,
@@ -19,7 +19,7 @@ const CHOICES: [Language; 7] = [
 ];
 
 impl Language {
-    fn code(self) -> &'static str {
+    pub(super) fn code(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::English => "en",
@@ -31,7 +31,7 @@ impl Language {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Auto => ui_text!("Auto / System language"),
             Self::English => "English",

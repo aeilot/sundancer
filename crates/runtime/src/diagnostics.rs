@@ -1,14 +1,13 @@
 //! Bounded, local observations for a support report. No Device, worker,
 //! writable store or agent is opened. Only counts and fixed labels cross
 //! this interface. Never include query errors, paths, row text or log bytes.
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
 use serde::Serialize;
 use std::{
     collections::HashSet,
     ffi::CStr,
-    fs::{self, File},
-    io::ErrorKind,
+    fs::File,
     path::Path,
     time::{Duration, Instant},
 };
@@ -192,38 +191,12 @@ fn storage(home: &Path) -> Storage {
     scan.total
 }
 
-// Do not run migrations or mistake a locked store for zero outstanding work.
-// All SQL expressions and paths below are constants. Missing stores are normal
-// before first use. A link or a damaged store is reported as unavailable.
 fn read<T: Default>(
     home: &Path,
     relative: &'static str,
     query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> Option<T> {
-    let file = home.join(relative);
-    for path in file
-        .ancestors()
-        .take_while(|p| p.starts_with(home))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
-        match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Some(T::default()),
-            Ok(meta) if path == file && meta.is_file() => {}
-            Ok(meta) if path != file && meta.is_dir() => {}
-            _ => return None,
-        }
-    }
-    let db = Connection::open_with_flags(
-        file,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .ok()?;
-    db.busy_timeout(Duration::from_millis(100)).ok()?;
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")
-        .ok()?;
-    query(&db).ok()
+    crate::read_only::read(home, relative, Duration::from_millis(100), query)
 }
 
 pub fn inspect(home: &Path) -> Report {

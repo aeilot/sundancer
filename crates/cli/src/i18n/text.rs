@@ -1,5 +1,83 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 text_catalog! {
+    // Command arguments
+    "Run every combination on each device" => [
+        "每台设备运行所有组合",
+        "每台裝置執行所有組合",
+        "各デバイスですべての組み合わせを実行",
+        "각 기기에서 모든 조합 실행",
+        "Ejecutar todas las combinaciones en cada dispositivo"
+    ],
+    "Wait for all workers before disconnecting" => [
+        "断开前等待所有节点确认",
+        "中斷連線前等待所有節點確認",
+        "切断前に全ワーカーの確認を待機",
+        "연결 종료 전 모든 워커의 응답 대기",
+        "Esperar a todos los nodos antes de desconectar"
+    ],
+    "History unavailable · /sent" => [
+        "暂时无法读取记录 · /sent",
+        "暫時無法讀取記錄 · /sent",
+        "履歴を取得できません · /sent",
+        "기록을 읽을 수 없음 · /sent",
+        "Historial no disponible · /sent"
+    ],
+    "No deliveries · /send or /design" => [
+        "暂无已发送请求 · /send 或 /design",
+        "尚無已送出的請求 · /send 或 /design",
+        "未送信 · /send または /design",
+        "보낸 요청 없음 · /send 또는 /design",
+        "Sin envíos · /send o /design"
+    ],
+    "This session only" => [
+        "仅本次会话",
+        "僅此工作階段",
+        "このセッションのみ",
+        "이 세션에서만",
+        "Solo esta sesión"
+    ],
+    "Always trust this directory" => [
+        "始终信任此目录",
+        "一律信任此目錄",
+        "常にこのディレクトリを信頼",
+        "이 디렉터리를 항상 신뢰",
+        "Confiar siempre en este directorio"
+    ],
+    "Trusted running container" => [
+        "正在运行的可信容器",
+        "執行中的可信容器",
+        "実行中の信頼済みコンテナ",
+        "실행 중인 신뢰할 수 있는 컨테이너",
+        "Contenedor en ejecución de confianza"
+    ],
+    "Stop tracking without cancelling work" => [
+        "停止跟踪，任务继续运行",
+        "停止追蹤，工作繼續執行",
+        "作業を中止せずに追跡を停止",
+        "작업을 취소하지 않고 추적 중지",
+        "Dejar de seguir sin cancelar el trabajo"
+    ],
+    "↑↓ Select   Tab Complete   Enter Submit   Esc Hide" => [
+        "↑↓ 选择   Tab 补全   Enter 提交   Esc 收起",
+        "↑↓ 選擇   Tab 補全   Enter 送出   Esc 收合",
+        "↑↓ 選択   Tab 補完   Enter 送信   Esc 非表示",
+        "↑↓ 선택   Tab 자동 완성   Enter 제출   Esc 숨기기",
+        "↑↓ Elegir   Tab Completar   Enter Enviar   Esc Ocultar"
+    ],
+    "↑↓ Select   Tab Complete   Esc Hide" => [
+        "↑↓ 选择   Tab 补全   Esc 收起",
+        "↑↓ 選擇   Tab 補全   Esc 收合",
+        "↑↓ 選択   Tab 補完   Esc 非表示",
+        "↑↓ 선택   Tab 완성   Esc 숨기기",
+        "↑↓ Elegir   Tab Completar   Esc Ocultar"
+    ],
+    "Enter/Tab Complete   Esc Hide" => [
+        "Enter/Tab 补全   Esc 收起",
+        "Enter/Tab 補全   Esc 收合",
+        "Enter/Tab 補完   Esc 非表示",
+        "Enter/Tab 완성   Esc 숨기기",
+        "Enter/Tab Completar   Esc Ocultar"
+    ],
     // containers
     "Experimental BoxLite microVM. Fresh Linux guest, offline, 1 vCPU, 256 MiB. Trust the local OCI image." => [
         "实验性 BoxLite 微虚拟机。全新离线 Linux，1 vCPU，256 MiB。请仅使用可信 OCI 镜像。",

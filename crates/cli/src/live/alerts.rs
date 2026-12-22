@@ -222,6 +222,20 @@ impl Feed {
     pub(super) fn following(&self) -> impl Iterator<Item = &direct::Activity> {
         self.background.iter()
     }
+
+    pub(super) fn plans(&self, mission: &str) -> impl Iterator<Item = &str> {
+        self.local
+            .iter()
+            .filter(move |a| a.kind == Kind::Plan && a.mission == mission)
+            .map(|a| a.id.as_str())
+    }
+
+    pub(super) fn finished_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.direct.iter().filter_map(|a| match &a.kind {
+            Kind::Direct(task) => Some(task),
+            _ => None,
+        })
+    }
     fn finished(&mut self, task: &direct::Activity) {
         let entry = Alert {
             kind: Kind::Direct(task.key.clone()),

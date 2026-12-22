@@ -2,6 +2,14 @@
 
 This file records user-visible changes. Entries stay under Unreleased until a version is published. See the [upgrade guide](docs/distribution.md#upgrade-from-14) before opening an older workspace.
 
+## Unreleased
+
+### 1.5.1
+
+- Show slash-command arguments, relevant saved IDs and compatible options while editing. See [keyboard behavior](docs/tui.md#complete-a-command).
+- Require actual passing tests in Cargo and Python reports. Count all passing targets while preserving suite failures. Apply [per-worker result rules](docs/daily.md#check-the-meaning-of-an-output) after verifying receipts and bytes.
+- Track measured recovery times, reported incidents and changes in local storage in the optional [field journal](docs/daily.md#field-procedure).
+
 ## [1.5.0](https://github.com/aeilot/sundancer/releases/tag/v1.5.0)
 
 See the [upgrade guide](docs/distribution.md#upgrade-from-14) before opening a 1.4 workspace. The task ledger migrates to schema 11 and the run store to schema 7. Back up the whole home on each device and stop active writers first. Existing grants keep their original native execution settings.

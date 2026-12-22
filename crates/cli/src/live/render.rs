@@ -577,7 +577,9 @@ fn control(a: &Live, height: u16) -> Vec<Row> {
 
 fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
     let opts = a.editor.options();
-    let h = (opts.len().clamp(1, 7) as u16).min(r.height);
+    let arguments = a.editor.completing_argument();
+    let limit = if arguments { 5 } else { 7 };
+    let h = (opts.len().clamp(1, limit) as u16).min(r.height);
     let area = Rect::new(r.x, r.bottom() - h, r.width, h);
     f.render_widget(Clear, area);
     f.buffer_mut().set_style(area, Style::new().bg(PANEL));
@@ -586,6 +588,12 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
         return;
     }
     let start = (a.editor.selected + 1).saturating_sub(h as usize);
+    let column = opts
+        .iter()
+        .map(|o| o.name.width() + usize::from(o.kind.is_some()))
+        .max()
+        .unwrap_or(0)
+        .clamp(12, (usize::from(r.width) * 3 / 5).clamp(20, 68));
     for (j, option) in opts.iter().enumerate().skip(start).take(h as usize) {
         let active = j == a.editor.selected;
         let color = match option.kind {
@@ -593,11 +601,22 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
             Some(MentionKind::Agent) => MINT,
             _ => SUN,
         };
-        let name = if option.kind.is_some() {
-            format!("@{:<16}  ", option.name)
+        let prefix = if option.kind.is_some() {
+            "@"
+        } else if arguments {
+            ""
         } else {
-            format!("/{:<12}  ", option.name)
+            "/"
         };
+        let token = preview(
+            &format!("{prefix}{}", option.name),
+            column + usize::from(prefix == "/"),
+        );
+        let name = format!("{token:<column$}  ");
+        let detail = preview(
+            &option.detail,
+            (r.width as usize).saturating_sub(name.width() + 2),
+        );
         row(
             f,
             area,
@@ -614,9 +633,9 @@ fn suggestions(f: &mut Frame, r: Rect, a: &Live) {
                     name.into()
                 },
                 if active {
-                    option.detail.clone().into()
+                    detail.into()
                 } else {
-                    option.detail.clone().fg(DIM)
+                    detail.fg(DIM)
                 },
             ])
             .bg(if active { SELECTED } else { PANEL }),
@@ -1501,7 +1520,22 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     if a.theme.mode == Mode::Mono {
         row(f, r, footer, dim(&"─".repeat(r.width.into())));
     }
-    if !a.editor.open() && !a.editor.text.starts_with('/') {
+    if let Some(hint) = a.editor.hint() {
+        let command = format!(" /{} ", hint.name);
+        let available = (r.width as usize).saturating_sub(command.width());
+        let syntax = preview(hint.syntax, available);
+        let (next, rest) = syntax.split_once(' ').unwrap_or((&syntax, ""));
+        let mut spans = vec![command.fg(BLUE).bold(), next.to_owned().fg(SUN).bold()];
+        if !rest.is_empty() {
+            spans.push(format!(" {rest}").fg(DIM));
+        }
+        let space = available.saturating_sub(syntax.width());
+        if !hint.detail.is_empty() && space > 6 {
+            let prefix = if syntax.is_empty() { "" } else { "  ·  " };
+            spans.push(preview(&format!("{prefix}{}", hint.detail), space).fg(DIM));
+        }
+        row(f, r, footer, Line::from(spans));
+    } else if !a.editor.open() && !a.editor.text.starts_with('/') {
         let mut modes = vec![Compose::Chat, Compose::Plan];
         if a.current.is_some() {
             modes.push(Compose::Analyze);
@@ -1561,6 +1595,14 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     };
     let label = if a.exit_at.is_some() {
         ui_text!("Press Ctrl+C again to exit")
+    } else if draft.enter_completes() {
+        ui_text!("Enter/Tab Complete   Esc Hide")
+    } else if draft.completing_argument() {
+        if r.width < 60 {
+            ui_text!("↑↓ Select   Tab Complete   Esc Hide")
+        } else {
+            ui_text!("↑↓ Select   Tab Complete   Enter Submit   Esc Hide")
+        }
     } else if draft.target_ready() {
         ui_text!("Enter Submit   Tab Complete   Esc Close")
     } else if draft.open() {

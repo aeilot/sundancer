@@ -16,7 +16,7 @@ use sundancer_runtime::{
 
 #[derive(Parser)]
 #[command(name = "/run", disable_version_flag = true)]
-struct Run {
+pub(super) struct Run {
     #[command(flatten)]
     rule: net::Retest,
     /// An authorized mission, or a saved workflow name.

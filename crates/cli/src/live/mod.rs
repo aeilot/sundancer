@@ -560,6 +560,7 @@ impl Live {
         self.alerts
             .tick(&self.dev, &s.inbox, self.direct.as_mut(), false)?;
         self.snapshot = s;
+        self.update_arguments(true);
         Ok(())
     }
 
@@ -1503,6 +1504,12 @@ impl Live {
     }
 
     fn key(&mut self, k: KeyEvent) -> Result<bool> {
+        let result = self.handle_key(k);
+        self.update_arguments(false);
+        result
+    }
+
+    fn handle_key(&mut self, k: KeyEvent) -> Result<bool> {
         if k.kind == KeyEventKind::Release {
             return Ok(false);
         }
@@ -1984,6 +1991,7 @@ pub fn run() -> Result<()> {
                     if let Err(e) = app.editor.paste(&s) {
                         app.failed(e);
                     }
+                    app.update_arguments(false);
                     dirty = true;
                 }
                 _ => {}

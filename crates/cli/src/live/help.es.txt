@@ -1,5 +1,6 @@
 Pulsa ↓ o Enter en una línea vacía para elegir una acción
 Tab Panel de control   ·   Shift+Tab Cambiar de modo
+Espacio tras un comando   Ver argumentos   ·   ↑↓ Elegir   Tab Completar   Esc Ocultar
 /language [auto|en|zh|zh-TW|ja|ko|es]   Idioma de la interfaz
 /theme   ↑↓ Vista previa   Enter Usar   S Guardar   Esc Volver   ·   /theme reset
 

@@ -96,6 +96,19 @@ impl Availability {
         peer.capabilities.as_ref().filter(|_| peer.reachable)
     }
 
+    /// Reuse the passive observations. Typing must not contact a worker,
+    /// clear an unread grant, or imply that the worker will admit this job.
+    pub(super) fn programs(&self, id: &str) -> impl Iterator<Item = (&str, &str)> {
+        let at = now_ms();
+        self.peers
+            .get(id)
+            .filter(|p| p.reachable)
+            .into_iter()
+            .flat_map(|p| p.grants.iter())
+            .filter(move |(_, g)| g.expires > at && g.remaining != Some(0))
+            .map(|((mission, grant), _)| (mission.as_str(), grant.as_str()))
+    }
+
     pub(super) fn changes(&self, fleet: &Fleet) -> Option<String> {
         let changes: Vec<_> = self
             .peers

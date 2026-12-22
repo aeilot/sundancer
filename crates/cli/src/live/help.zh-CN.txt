@@ -1,5 +1,6 @@
 空行按 ↓ 或 Enter 选择操作
 Tab 显示或隐藏控制面板   ·   Shift+Tab 切换消息模式
+命令后按空格查看参数   ·   ↑↓ 选择   Tab 补全   Esc 收起
 /language [auto|en|zh|zh-TW|ja|ko|es]   界面语言
 /theme   ↑↓ 预览   Enter 本次使用   S 保存   Esc 返回   ·   /theme reset
 

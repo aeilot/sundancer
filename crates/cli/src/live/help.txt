@@ -1,5 +1,6 @@
 ↓ or Enter on an empty line   Choose an action
 Tab   Toggle Mission Control   ·   Shift+Tab   Switch message mode
+Space after a command   Show arguments   ·   ↑↓ Select   Tab Complete   Esc Hide
 /language [auto|en|zh|zh-TW|ja|ko|es]   Interface language
 /theme   ↑↓ Preview   Enter Use   S Save   Esc Back   ·   /theme reset
 

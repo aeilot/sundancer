@@ -1,5 +1,6 @@
 空の入力欄で ↓ または Enter を押して操作を選択
 Tab 管理パネルの切り替え   ·   Shift+Tab メッセージモードを切り替え
+コマンドの後に空白で引数を表示   ·   ↑↓ 選択   Tab 補完   Esc 非表示
 /language [auto|en|zh|zh-TW|ja|ko|es]   表示言語
 /theme   ↑↓ プレビュー   Enter 使用   S 保存   Esc 戻る   ·   /theme reset
 
