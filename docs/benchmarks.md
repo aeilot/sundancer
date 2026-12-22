@@ -32,6 +32,8 @@ python3 -B dev/v1/bench.py --suite matrix --optimize-roi --reference-binary targ
 | 流水线 | 从控制器创建记录到最后一次状态更新，两槽并发，四个独立任务和一条四阶段链，交换声明顺序 | 八份脚本摘要和文件摘要正确的收据，满足依赖顺序 |
 | 矩阵 | 从启动 CLI 到生成并复核报告，包含连接、分派、执行、文件传输和落盘 | 八个不同参数对应的八份正确文件，无漏样、重复或重试 |
 
+对话中的[吞吐脚本](../examples/throughput.sh)每次迭代处理 1 MiB 全零输入，持续至少一秒。基准检查输入摘要、参数和计量单位，从收据中的吞吐量和执行秒数还原整数迭代数。`work_mib` 是两份测量的总处理量，`work_mib_per_s` 按整段对话的墙钟时间计算。`work_mib_per_unit` 是各轮处理量除以当轮计价成本后的中位数。三个指标用于检查实际工作量，七项指数仍把两份有效测量计为两份产出。
+
 用 `--suite remote` 单独测跨设备流水线。它使用同样的两种声明顺序，八个阶段全部交给第二个回环进程，同时检查目标身份和两边模型调用次数。单列这两项可以观察重复建连的影响，默认七项综合分的权重保持不变。
 
 用 `--suite grants` 分别测本机和远端的多授权流水线。每轮在一台 Worker 上使用 16 个不同脚本和 16 份有次数限制的授权，并发上限为四。计时从启动 `pipeline preview` 到 `job wait` 返回，样本分别保留 `preview_ms` 和 `run_ms`。逐项核验预览目标、实际设备、授权、脚本摘要和对应的不同文件摘要。准备授权和事后验收不计时，这两项也不计入默认指数。
@@ -107,6 +109,7 @@ python3 -B dev/v1/bench_replay.py target/paired.json --prices prices.json --max-
 cargo test --locked --release -p sundancer-runtime --lib bench_ -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p sundancer-runtime --lib stress_joined_dags -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p sundancer-runtime --lib stress_gated_dags -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sundancer-runtime --lib stress_wide_dags -- --ignored --nocapture --test-threads=1
 python3 -B dev/v1/test_bench.py
 python3 -B dev/v1/bench.py --suite matrix --matrix-scale 10 --repeats 3 --out target/long.json
 ```
@@ -127,7 +130,9 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 
 第二条命令单独扩展串行收尾的测试，覆盖 65 万张图。该集合与表中的三十二阶段测试有重叠。第三条命令覆盖 20 万张分两批执行的图。每一项后续任务直接或间接依赖全部前置任务，两批最少轮数可分别计算再相加。若某阶段有 `k` 个不同后继均需从启动起至少 `h` 轮才能完成自身和下游，则从本阶段启动起至少需要 `h + ceil(k / 槽数)` 轮。调度器用这个条件提前排除无法按时完成的安排。
 
-调度微基准还报告固定资源快照下候选排序和分配的 P50、P95。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
+第四条命令覆盖 8 万张图，改变第二轮可启动的后继数量及其依赖集合。设有 `w` 个槽、`q` 个前置任务和 `w + 1` 个后续任务，其中 `w < q < 2w`。总工作量至少需要三轮。第一轮优先完成一个后续任务所需的全部前置任务，再用其他前置任务填满槽位。第二轮执行该后续任务和剩余前置任务，第三轮恰好完成其余 `w` 项。常规测试另覆盖 3 至 14 槽的 56 个确定性案例。
+
+调度微基准分别报告依赖图优先级计算和固定资源快照下候选分配的 P50、P95。每个案例先预热 100 次，再计时 1,000 次。它不包含设备探测、数据库检查点或网络。真实流水线一有空槽就可以补任务，样本中的 `batches` 是按本机时间戳估算的分派批数，和等时模型中的同步轮数含义不同。
 
 矩阵另算一个忽略进程启动、连接、验证和落盘开销的理想模型。默认双机分给快机 `n` 个任务时，时间为 `max(100n, 400(8−n))` 毫秒。枚举 0 到 8 得到最快分配 7 比 1，用时 700 ms。本机的理想用时为 100 ms。`--matrix-scale 5` 或 `10` 等比例延长休眠时间，可观察控制开销在长任务中的占比。
 
@@ -139,6 +144,7 @@ Rust 检查分别调用实际的调度函数和独立枚举的参照算法。差
 
 ## 设计依据与取舍
 
+- [Orr 和 Sinnen 关于消除重复调度状态的研究](https://arxiv.org/pdf/1901.06899#page=21) 讨论了相同任务的排列冗余。本轮也对照了合并等价选择的方案。只检查推迟任务后留给后继的容量，便覆盖了相同的已知最优案例，因此保留容量检查。
 - [Coffman、Sethuraman 和 Timkovsky 对 Coffman–Graham 算法的说明](https://www.cs.columbia.edu/~coffman/webpapers/cst.pdf#page=3) 给出了从末端按直接后继标签排序的方法。流水线用它决定就绪任务的优先顺序。多槽位下再用有限搜索尝试减少轮数，授权和实际就绪状态仍由运行时决定。
 - [Sparrow，SOSP 2013](https://cs.stanford.edu/~matei/papers/2013/sosp_sparrow.pdf#page=5) 讨论了推迟分配对排队误差的改善，以及等待新分派时槽位空闲的代价。这里测试在线补位和离线预分派。在线模式只调整尚未分派的任务，不会把同一份工作发给多台机器争抢。
 - [Drizzle，SOSP 2017](https://people.eecs.berkeley.edu/~alig/papers/drizzle.pdf#page=2) 将多批处理合并调度，用预分派摊薄协调开销。这里保留逐任务的授权、身份、结果和重试边界，单独测量合并提交和并行启动各自的收益。

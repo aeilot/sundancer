@@ -171,9 +171,26 @@ class Scoring(unittest.TestCase):
         prices = dict(PRICES, cached_input_1k=0.1, output_1k=4)
         self.assertAlmostEqual(cost(row, prices), 1.02 + 2.8 + 0.1 + 2.8)
         summarize("chat", [row], prices)
+        measured = dict(row, work_mib=64, work_mib_per_s=64)
+        result = summarize("chat", [measured], prices)
+        self.assertAlmostEqual(result["work_mib_per_unit"], 64 / cost(row, prices))
+        for bad in [row, dict(measured, work_mib=1), dict(measured, work_mib_per_s=32)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                summarize("chat", [measured, bad], prices)
         for bad in [dict(reported_calls=2), dict(input_tokens=3800), dict(total_tokens=5500)]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 summarize("chat", [dict(row, **bad)], prices)
+
+    def test_chat_work_counts_whole_iterations_on_the_expected_input(self):
+        from bench_chat import work_mib
+
+        measurement = dict(args=["1"], unit="MiB/s", input="sha256-" + hashlib.sha256(bytes(1 << 20)).hexdigest(),
+                           elapsed_seconds=1.02, throughput=round(31 / 1.02, 6))
+        self.assertEqual(work_mib(measurement), 31)
+        for bad in [dict(input="wrong"), dict(args=["2"]), dict(unit="MB/s"), dict(throughput=0),
+                    dict(elapsed_seconds=0.5), dict(throughput=10.5)]:
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                work_mib(dict(measurement, **bad))
 
     def test_one_expensive_or_late_sample_disqualifies_even_with_a_good_median(self):
         rows = [sample(wall_ms=n) for n in range(1, 20)]

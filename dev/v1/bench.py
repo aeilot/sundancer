@@ -78,6 +78,8 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
     if not rows:
         raise ValueError(f"missing samples for {label}")
     expected = tasks if label in SUITES["matrix"] else EXPECTED[label]
+    # Earlier paired reports predate the optional CPU work counters.
+    measure_work = label == "chat" and any("work_mib" in r or "work_mib_per_s" in r for r in rows)
     for row in rows:
         if (row["verified"] != expected or row["attempts"] != row["verified"]
                 or row["model_calls"] != (3 if label == "chat" else 0)):
@@ -98,6 +100,9 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
                 or not row["wall_ms"]
                 or not 0 < cost(row, prices) < math.inf):
             raise ValueError(f"{label} needs finite metrics, positive time and positive cost")
+        if measure_work and (type(row.get("work_mib")) is not int or row["work_mib"] < expected
+                             or not math.isclose(row.get("work_mib_per_s", 0), row["work_mib"] * 1000 / row["wall_ms"])):
+            raise ValueError("inconsistent CPU work counters")
     times = sorted(r["wall_ms"] for r in rows)
     costs = [cost(r, prices) for r in rows]
     ms, units = median(times), median(costs)
@@ -107,6 +112,8 @@ def summarize(label, rows, prices, budget=None, deadline=None, scale=1, tasks=8,
                   cost=units, max_cost=max(costs), within_budget=budget is None or max(costs) <= budget,
                   within_deadline=deadline is None or max(times) <= deadline,
                   verified_per_s=expected * 1000 / ms, verified_per_unit=expected / units)
+    if measure_work:
+        result["work_mib_per_unit"] = median(r["work_mib"] / c for r, c in zip(rows, costs))
     if label in SUITES["matrix"]:
         floor, best_product = ideal_matrix(label, scale, prices, tasks, slots)
         if any(r["ideal_ms"] != floor for r in rows):

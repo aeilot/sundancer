@@ -5,6 +5,7 @@ use super::{MAX_STAGES, Stage};
 
 struct Search {
     parents: Vec<u32>,
+    descendants: [u32; MAX_STAGES],
     // critical[h] includes every stage needing at least h waves from
     // its start until all of its descendants have finished.
     critical: [u32; MAX_STAGES + 1],
@@ -34,45 +35,85 @@ impl Search {
         if left == 0 {
             return false;
         }
-        // All jobs in critical[h] need a slot before the final h-1
-        // waves. Recheck after every choice, especially when many branches
-        // must finish before a common serial tail. Don't spend the search
-        // budget exploring permutations that cannot meet that deadline.
-        for h in 1..left {
-            let demand = (self.critical[h] & pending).count_ones() as usize;
-            if demand > (left - h + 1) * self.width {
-                return false;
-            }
-        }
         let ready = self.ready(pending, MAX_STAGES);
-        let required = self.critical[left] & pending;
-        if required & !ready != 0 || required.count_ones() as usize > self.width {
-            return false;
-        }
-        // With unit jobs, moving ready work into an idle slot can only
-        // release successors earlier. Try full batches in label order.
-        let available = ready.count_ones() as usize;
-        let omit = available.saturating_sub(self.width);
-        let optional = ready & !required;
-        let mut skip = if omit == 0 { 0 } else { optional };
-        loop {
-            if self.budget == 0 {
+        let mut required = 0;
+        for h in 1..=left {
+            // All these stages must start before the final h-1 waves.
+            // What cannot fit after this wave must already be ready.
+            let due = self.critical[h] & pending;
+            let need = (due.count_ones() as usize).saturating_sub((left - h) * self.width);
+            let eligible = due & ready;
+            let count = eligible.count_ones() as usize;
+            if need > self.width || need > count {
                 return false;
             }
-            self.budget -= 1;
-            if skip.count_ones() as usize == omit {
-                let batch = ready ^ skip;
-                self.plan[left] = batch;
-                if self.fits(pending ^ batch, left - 1) {
-                    return true;
+            if need == count {
+                required |= eligible;
+            }
+        }
+
+        // A blocked job can start next wave only if all its unfinished
+        // parents can run now, alongside the already mandatory stages.
+        let mut late = 0;
+        if ready.count_ones() as usize > self.width && (required.count_ones() as usize) < self.width
+        {
+            let mut blocked = pending & !ready;
+            while blocked != 0 {
+                let i = blocked.trailing_zeros() as usize;
+                blocked &= blocked - 1;
+                let parents = self.parents[i] & pending;
+                if parents & !ready != 0 || (parents | required).count_ones() as usize > self.width
+                {
+                    late |= 1 << i;
                 }
             }
-            if skip == 0 {
+            if !self.fits_after_next(late, left) {
                 return false;
             }
-            // Visit the previous subset, including only optional stages.
-            skip = (skip - 1) & optional;
         }
+        self.batches(pending, left, required, ready & !required, late)
+    }
+
+    fn fits_after_next(&self, late: u32, left: usize) -> bool {
+        for h in 1..left {
+            let count = (late & self.critical[h]).count_ones() as usize;
+            if count == 0 {
+                break;
+            }
+            // Subtract the current wave, the next one and the h-1 waves
+            // needed after these stages start.
+            if count > (left - h - 1) * self.width {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn batches(&mut self, pending: u32, left: usize, picked: u32, options: u32, late: u32) -> bool {
+        if self.budget == 0 {
+            return false;
+        }
+        self.budget -= 1;
+        // Moving a ready unit job into an idle slot cannot delay a successor.
+        let slots = self.width - picked.count_ones() as usize;
+        if slots == 0 || slots >= options.count_ones() as usize {
+            let batch = if slots == 0 { picked } else { picked | options };
+            self.plan[left] = batch;
+            return self.fits(pending ^ batch, left - 1);
+        }
+
+        // Prefer earlier labels. Deferring the last option makes all its
+        // descendants unavailable next wave. Prune that whole branch if
+        // they can no longer fit by their deadlines.
+        let last = options.ilog2() as usize;
+        let rest = options ^ (1 << last);
+        let deferred = late | self.descendants[last];
+        if self.fits_after_next(deferred, left)
+            && self.batches(pending, left, picked, rest, deferred)
+        {
+            return true;
+        }
+        self.batches(pending, left, picked | (1 << last), rest, late)
     }
 }
 
@@ -83,13 +124,13 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
     }
     let mut search = Search {
         parents: vec![0; n],
+        descendants: [0; MAX_STAGES],
         critical: [0; MAX_STAGES + 1],
         width,
         budget: 4096,
         plan: [0; MAX_STAGES + 1],
     };
     // The sink labels already form a topological order.
-    let mut descendants = [0u32; MAX_STAGES];
     let mut lower = n.div_ceil(width);
     for (i, stage) in order.iter().enumerate().rev() {
         // If k descendants each need h waves from their own start,
@@ -97,7 +138,7 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         // this stage. Count shared descendants only once at each depth.
         let mut span = 1;
         for h in 1..=n {
-            let k = (descendants[i] & search.critical[h]).count_ones() as usize;
+            let k = (search.descendants[i] & search.critical[h]).count_ones() as usize;
             if k == 0 {
                 break;
             }
@@ -110,7 +151,7 @@ pub(super) fn improve(order: &mut [&Stage], width: usize) {
         for parent in &stage.needs {
             let j = order[..i].iter().position(|s| s.id == *parent).unwrap();
             search.parents[i] |= 1 << j;
-            descendants[j] |= descendants[i] | (1 << i);
+            search.descendants[j] |= search.descendants[i] | (1 << i);
         }
     }
     let all = u32::MAX >> (MAX_STAGES - n);

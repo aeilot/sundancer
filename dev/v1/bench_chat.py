@@ -1,5 +1,7 @@
 """Measure one mission conversation with loopback workers and replayed provider output."""
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shlex
@@ -8,6 +10,18 @@ from time import perf_counter
 
 from chat import FOLLOW_UP, GOAL
 from pipeline import ROOT, native, serve
+
+
+def work_mib(measurement):
+    """Each iteration in this fixture processes one MiB of zeros."""
+    assert measurement["args"] == ["1"] and measurement["unit"] == "MiB/s"
+    assert measurement["input"] == "sha256-" + hashlib.sha256(bytes(1 << 20)).hexdigest()
+    # The receipt exposes the two factors, with throughput rounded to six decimals.
+    seconds = measurement["elapsed_seconds"]
+    amount = measurement["throughput"] * seconds
+    assert seconds >= 1 and math.isfinite(amount) and round(amount) > 0
+    assert abs(amount - round(amount)) <= seconds * 1e-6
+    return round(amount)
 
 
 def measure_chat(root: Path) -> dict:
@@ -62,8 +76,8 @@ def measure_chat(root: Path) -> dict:
         first, second, analyst = (stages[s["id"]]["attempts"][0] for s in turn["plan"]["stages"])
         tasks = [first, second]
         assert {a["target"]["device"] for a in tasks} == {controller, worker}
-        verified = sum(a["receipt"]["verified"] and a["receipt"]["benchmark"]["throughput"] > 0
-                       for a in tasks)
+        verified = sum(a["receipt"]["verified"] is True for a in tasks)
+        work = sum(work_mib(a["receipt"]["benchmark"]) for a in tasks)
         assert verified == 2 and analyst["target"]["device"] == worker
         assert analyst["receipt"]["answer"]["summary"] == "Both measurements received."
         assert (root / "master.calls").read_text().splitlines() == ["turn", "turn"]
@@ -75,6 +89,7 @@ def measure_chat(root: Path) -> dict:
         assert usage == dict(input=2800, cached_input=1000, cache_write=0, output=700), usage
         return dict(plan_ms=(planned - start) * 1000, execute_ms=(executed - planned) * 1000,
                     follow_up_ms=(end - executed) * 1000, wall_ms=(end - start) * 1000,
+                    work_mib=work, work_mib_per_s=work / (end - start),
                     worker_ms=sum(a["receipt"]["metrics"]["elapsed_ms"] for a in tasks),
                     attempts=len(tasks), verified=verified, model_calls=calls["attempts"],
                     reported_calls=calls["reported"], total_tokens=sum(usage.values()),
