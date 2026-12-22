@@ -654,3 +654,91 @@ echo "$$" > "$SUNDANCER_OUTPUT_DIR/result.txt"
         );
     }
 }
+
+#[test]
+fn resuming_a_collection_conflict_only_fetches_the_original_attempt() {
+    let root = tempdir().unwrap();
+    let mut node = Device::new(root.path(), "local");
+    node.serve();
+    let script = root.path().join("artifact.sh");
+    let launches = root.path().join("launches");
+    fs::write(&script,format!(
+        "echo \"$SUNDANCER_ATTEMPT_ID\" >> '{}'\nprintf 'verified\\n' > \"$SUNDANCER_OUTPUT_DIR/out.txt\"\n",launches.display()
+    )).unwrap();
+    ok(
+        &node.home,
+        &[
+            "grant",
+            "add",
+            "--peer",
+            &node.id,
+            "--mission",
+            "audit",
+            "--id",
+            "once",
+            "--max-runs",
+            "1",
+            "--script",
+            script.to_str().unwrap(),
+            "--interpreter",
+            "/bin/sh",
+            "--arg",
+            "1..2",
+            "--output",
+            "out.txt",
+        ],
+    );
+    let dest = root.path().join("download");
+    let artifact = dest.join("c000-r1/out.txt");
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    fs::write(&artifact, "user-data\n").unwrap();
+    let result = sd(
+        &node.home,
+        &[
+            "matrix",
+            "run",
+            "--id",
+            "clash",
+            "--mission",
+            "audit",
+            "--param",
+            "p=1",
+            "--max-attempts",
+            "1",
+            "--expect",
+            "out.txt",
+            "--target",
+            &format!("{}:once", node.id),
+            "--no-mdns",
+            "--into",
+            dest.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(!result.status.success());
+    let summary: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let issue = &summary["problems"][0];
+    assert_eq!(issue["recovery"], "collect_existing", "{summary}");
+    assert_eq!(issue["attempt"], "clash-c000-r1-a1");
+    assert_eq!(fs::read_to_string(&artifact).unwrap(), "user-data\n");
+    fs::rename(&artifact, root.path().join("kept")).unwrap();
+    let resume = || json(&node.home, &["matrix", "resume", "clash"]);
+    let recovery = resume();
+    assert_eq!(recovery["resuming_collections"], 1, "{recovery}");
+    wait_for("saved output", || artifact.is_file());
+    wait_for("verified receipt", || {
+        json(&node.home, &["matrix", "status", "clash"])["valid"] == 1
+    });
+    assert_eq!(resume()["state"], "complete");
+    assert_eq!(fs::read_to_string(&artifact).unwrap(), "verified\n");
+    assert_eq!(
+        fs::read_to_string(root.path().join("kept")).unwrap(),
+        "user-data\n"
+    );
+    assert_eq!(fs::read_to_string(launches).unwrap(), "clash-c000-r1-a1\n");
+    let status = json(&node.home, &["matrix", "status", "clash"]);
+    assert_eq!(status["attempts"], 1);
+    assert_eq!(status["retried"], 0);
+    let programs = json(&node.home, &["task", "--device", "@local", "programs"]);
+    assert_eq!(programs["programs"][0]["remaining_runs"], 0);
+}

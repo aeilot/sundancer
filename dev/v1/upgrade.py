@@ -76,18 +76,29 @@ def test(root, legacy, current):
     assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0",
                            "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0"), old_version
     previous_history = None
+    recover = old_version == "sundancer 1.4.0"
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     assert not home.exists()
     identity = raw("node", "id")
     source = root / "source.sh"
     source.write_text('printf "%d\\n" "$(($1 * $1))" > "$SUNDANCER_OUTPUT_DIR/n.txt"\n')
     raw("grant", "add", "--id", "stable", "--mission", "migration", "--peer", identity,
-        "--script", source, "--interpreter", "/bin/sh", "--arg", "1..3", "--max-runs", "6",
+        "--script", source, "--interpreter", "/bin/sh", "--arg", "1..3", "--max-runs", "7" if recover else "6",
         "--output", "n.txt", "--timeout", "30")
     with serving(exe, env, identity, legacy=True):
         raw("matrix", "run", "--mission", "migration", "--id", "old", "--target", identity + ":stable",
             "--param", "n=1..3", "--expect", "n.txt", "--into", root / "before",
             "--no-mdns", "--max-attempts", "1")
+        if recover:
+            conflict = root / "conflict/c000-r1/n.txt"
+            conflict.parent.mkdir(parents=True)
+            conflict.write_text("preserve\n")
+            result = subprocess.run([exe, "matrix", "run", "--mission", "migration", "--id", "recover",
+                                     "--target", identity + ":stable", "--param", "n=2", "--expect", "n.txt",
+                                     "--into", root / "conflict", "--no-mdns", "--max-attempts", "1"],
+                                    env=env, capture_output=True, text=True, timeout=45)
+            assert result.returncode and json.loads(result.stdout)["blocked"] == 1, result
+            assert conflict.read_text() == "preserve\n"
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
         if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0"):
@@ -152,13 +163,24 @@ def test(root, legacy, current):
         answer = run("history", "old", "--full")[0]
         assert answer["question"] == "What changed?"
         assert answer["details"] == {"findings": ["b"], "next_steps": []}
-    assert schemas(home) == (11, 6)
+    assert schemas(home) == (11, 7)
     with serving(exe, env, identity):
         raw("workflow", "run", "squares", "--id", "new", "--into", root / "after",
             "--offline", "--no-mdns")
         for key in ["old", "new"]:
             report = run("matrix", "report", key)
             assert report["verified"] == report["summary"]["attempts"] == 3
+        if recover:
+            assert conflict.read_text() == "preserve\n"
+            conflict.rename(root / "retained")
+            assert run("matrix", "resume", "recover")["resuming_collections"] == 1
+            deadline = time.monotonic() + 15
+            while run("matrix", "status", "recover")["valid"] != 1:
+                assert time.monotonic() < deadline, "failed to recover a legacy transfer"
+                time.sleep(.1)
+            assert conflict.read_text() == "4\n" and (root / "retained").read_text() == "preserve\n"
+            assert run("matrix", "report", "recover")["summary"]["attempts"] == 1
+            print("PASS  Collected an interrupted 1.4.0 result with the original grant fully spent.")
         if new_version != "sundancer 1.0.0":
             assert run("task", "list")["tasks"] == [], "matrix attempts leaked into direct tasks"
             program, = run("task", "programs")["programs"]
@@ -168,7 +190,8 @@ def test(root, legacy, current):
             assert run("chat", "history", "migration")["turns"] == []
             assert run("pipeline", "list") == []
             recent = run("activity", "--mission", "migration")
-            assert {i["id"] for i in recent["items"] if i["kind"] == "matrix"} == {"old", "new"}
+            assert {i["id"] for i in recent["items"] if i["kind"] == "matrix"} == (
+                {"old", "new", "recover"} if recover else {"old", "new"})
             assert run("matrix", "report", "old")["verified"] == 3
     for name in ["before", "after"]:
         assert sorted(int(p.read_text()) for p in (root / name).glob("*/n.txt")) == [1, 4, 9]

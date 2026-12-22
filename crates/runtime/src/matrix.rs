@@ -2,6 +2,7 @@
 //! dispatch attempts under a concurrency cap, retry clear failures with a new
 //! attempt, and collect one verified result per task. Every decision is a
 //! rule; no model is involved. State is kept in SQLite so a run can resume.
+mod collection;
 mod placement;
 
 use crate::{
@@ -332,14 +333,14 @@ impl Runs {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         // Serialize concurrent first opens, including upgrades from v1/v2.
-        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 6 {
+        if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 7 {
             let tx = rusqlite::Transaction::new_unchecked(
                 &db,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (0..=6).contains(&version),
+                (0..=7).contains(&version),
                 "unsupported runs database version {version}"
             );
             if version < 1 {
@@ -359,6 +360,9 @@ impl Runs {
             }
             if version < 6 {
                 tx.execute_batch(include_str!("runs_v6.sql"))?;
+            }
+            if version < 7 {
+                tx.execute_batch(include_str!("runs_v7.sql"))?;
             }
             tx.commit()?;
         }
@@ -784,14 +788,19 @@ impl Runs {
             |r| r.get(0),
         )?;
         let mut stmt = self.db.prepare(
-            "SELECT task,state,reason FROM run_tasks WHERE run=?1 AND state IN ('failed','blocked')
-             ORDER BY position LIMIT 50",
+            "SELECT t.task,t.state,t.reason,a.attempt,a.device,a.state
+             FROM run_tasks t LEFT JOIN run_attempts a ON a.run=t.run AND a.task=t.task
+              AND a.ordinal=(SELECT max(b.ordinal) FROM run_attempts b WHERE b.run=t.run AND b.task=t.task)
+             WHERE t.run=?1 AND t.state IN ('failed','blocked') ORDER BY t.position LIMIT 50",
         )?;
         let problems = stmt
             .query_map([run], |r| {
                 Ok(
                     json!({"task":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,
-                    "reason":r.get::<_,Option<String>>(2)?}),
+                    "reason":r.get::<_,Option<String>>(2)?,
+                    "attempt":r.get::<_,Option<String>>(3)?,
+                    "device":r.get::<_,Option<String>>(4)?,
+                    "recovery":if r.get::<_,Option<String>>(5)?.as_deref()==Some("collection_failed") {"collect_existing"}else{"review"}}),
                 )
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -1031,8 +1040,10 @@ impl Runner<'_> {
                         None,
                     )
                 } else {
-                    self.runs
-                        .set_attempt(run, &row.attempt, "collecting", exit)?;
+                    if !self.runs.pin_collection(run, row, status)? {
+                        self.refuse(row, "result manifest changed")?;
+                        return Ok(false);
+                    }
                     return Ok(true);
                 }
             }
@@ -1103,7 +1114,10 @@ impl Runner<'_> {
         );
         let into = self.settings.into.join(&row.task);
         for artifact in &files {
-            let output = worker.fetch(&self.spec.mission, artifact, &into).await?;
+            let output = worker
+                .fetch(&self.spec.mission, artifact, &into)
+                .await
+                .context(collection::Download)?;
             if artifact.name == "benchmark.json" && self.spec.expect.contains(&artifact.name) {
                 let bytes = crate::report::verified_bytes(&output, artifact, 65536)?;
                 let args: Vec<String> = serde_json::from_value(status["args"].clone())?;
@@ -1258,6 +1272,10 @@ impl Runner<'_> {
                     self.refuse(row, "outcome changed during collection")?;
                     return Ok(Outcome::Wait);
                 }
+                if row.state == "collecting" && !self.runs.pin_collection(run, row, &status)? {
+                    self.refuse(row, "result manifest changed")?;
+                    return Ok(Outcome::Wait);
+                }
                 match self.collect(&worker, row, &status).await {
                     Ok(receipt) => {
                         self.learn(&receipt);
@@ -1268,7 +1286,14 @@ impl Runner<'_> {
                         if failure_code(&e).is_none()
                             && e.downcast_ref::<client::Interrupted>().is_none() =>
                     {
-                        self.refuse(row, &format!("collection failed: {e}"))?;
+                        let detail = format!(
+                            "collection failed: {e:#}. Resolve the local conflict or storage issue, then use sundancer matrix resume {run} to fetch this attempt again"
+                        );
+                        if status["exit_code"] == 0 && e.is::<collection::Download>() {
+                            self.finish(row, "collection_failed", Some(0), Some(&detail), None)?;
+                        } else {
+                            self.refuse(row, &format!("collection failed: {e}"))?;
+                        }
                         return Ok(Outcome::Wait);
                     }
                     Err(e) => e,
@@ -1815,6 +1840,42 @@ mod tests {
                 .paired_timings(&spec, &runner.programs)?
                 .is_empty()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn collection_resume_is_bound_to_a_success_and_unchanged_manifest() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dev = Device::open(&dir.path().join("ctl"))?;
+        let mut runner = runner(&dev, spec())?;
+        let device = &runner.spec.targets[0].device;
+        for task in ["c000-r1", "c000-r2", "c001-r1"] {
+            runner.runs.begin("bench", task, 1, device)?;
+        }
+        let rows = runner.runs.active("bench")?;
+        let mut done = json!({"state":"succeeded","exit_code":0,"artifacts":[
+            {"name":"result.csv","artifact_id":"a","size":1,"digest":"a".repeat(64)}
+        ]});
+        assert!(runner.apply(&rows[0], &done)?);
+        runner.finish(
+            &rows[0],
+            "collection_failed",
+            Some(0),
+            Some("output conflict"),
+            None,
+        )?;
+        runner.refuse(&rows[1], "DENIED")?;
+        runner.finish(&rows[2], "unknown", None, Some("outcome unknown"), None)?;
+        assert_eq!(runner.runs.retry_collections("bench")?, 1);
+        assert_eq!(runner.runs.retry_collections("bench")?, 0);
+        let active = runner.runs.active("bench")?;
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].attempt, rows[0].attempt);
+        assert_eq!(active[0].state, "collecting");
+        assert!(runner.runs.pin_collection("bench", &active[0], &done)?);
+        done["artifacts"][0]["digest"] = json!("b".repeat(64));
+        assert!(!runner.runs.pin_collection("bench", &active[0], &done)?);
+        assert_eq!(runner.runs.summary("bench")?.attempts, 3);
         Ok(())
     }
 

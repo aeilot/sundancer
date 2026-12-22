@@ -64,7 +64,11 @@ pub fn start(
 }
 
 pub fn resume(dev: &Device, run: &str) -> Result<Value> {
-    let runs = Runs::open(dev.home())?;
+    let mut runs = Runs::open(dev.home())?;
+    let retrying = {
+        let _launch = matrix::launch_guard(dev.home(), run)?;
+        runs.retry_collections(run)?
+    };
     let summary = runs.summary(run)?;
     if summary.pending == 0 {
         let state = if summary.complete() {
@@ -75,7 +79,11 @@ pub fn resume(dev: &Device, run: &str) -> Result<Value> {
         return Ok(json!({"run":run,"job":runs.supervisor(run)?,"state":state}));
     }
     runs.pause(run, false)?;
-    start(dev, &runs.spec(run)?, runs.settings(run)?, None, "matrix")
+    let mut result = start(dev, &runs.spec(run)?, runs.settings(run)?, None, "matrix")?;
+    if retrying > 0 {
+        result["resuming_collections"] = json!(retrying);
+    }
+    Ok(result)
 }
 
 pub fn spawn(

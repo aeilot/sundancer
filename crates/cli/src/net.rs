@@ -378,7 +378,7 @@ pub enum MatrixCmd {
     Status { id: String },
     /// Hold new admissions. Already started work and transfers continue.
     Pause { id: String },
-    /// Continue a paused run, or restart its background controller.
+    /// Continue a run or retry collecting existing outputs after a local conflict.
     Resume { id: String },
     /// Verify the collected files and summarize measurements, without a model.
     Report {
