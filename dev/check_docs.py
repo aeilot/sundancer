@@ -70,12 +70,15 @@ def check_examples(problems):
         readme = (ROOT / name).read_text(encoding="utf-8")
         if any(f"`{cmd}`" not in readme for cmd in installs):
             problems.append(f"Keep the four installation commands in {name} in sync")
-    if len(home) < 3 or home != blocks("README.zh-CN.md"):
+    if len(home) < 4 or home != blocks("README.zh-CN.md"):
         problems.append("Keep the shell and terminal examples identical in both READMEs")
-    elif not home[0].endswith('python3 -B examples/agent.py "$(command -v sundancer)"\n'):
-        problems.append("The first example must run the isolated MCP demo exercised by CI")
-    elif not (home[1].startswith("sundancer snapshot create ")
-              and home[2].startswith("/node\n/grant ci @local ") and home[2].endswith("/mcp\n")):
+    elif (home[0] != "curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh\n"
+          or home[0] not in blocks("docs/distribution.md")):
+        problems.append("Keep the curl installation command identical in both READMEs and the distribution guide")
+    elif not home[1].endswith('python3 -B examples/agent.py "$(command -v sundancer)"\n'):
+        problems.append("The first demo must run the isolated MCP example exercised by CI")
+    elif not (home[2].startswith("sundancer snapshot create ")
+              and home[3].startswith("/node\n/grant ci @local ") and home[3].endswith("/mcp\n")):
         problems.append("Keep the persistent MCP example in sync with dev/v1/terminal.py")
 
     # dev/m6/first_run.py runs these exact lines in two clean terminals.

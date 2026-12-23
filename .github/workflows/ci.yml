@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Check links and first-run examples
         run: python3 -B dev/check_docs.py
+      - name: Test the shell installer with offline release archives
+        run: python3 -B dev/v1/test_installer.py
       - name: Check benchmark accounting and acceptance limits
         run: python3 -B dev/v1/test_bench.py
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -112,6 +114,7 @@ jobs:
           done
       - name: Test an installation from the archive
         run: |
+          SUNDANCER_INSTALL_KIT=kit python3 -B dev/v1/test_installer.py Installer.test_native_release_kit
           python3 -B kit/install.py kit/*.tar.gz --prefix "$RUNNER_TEMP/test-install"
           export SUNDANCER_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
           "$SUNDANCER_BIN" --version

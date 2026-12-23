@@ -35,7 +35,15 @@
 
 ## 快速开始
 
-每台设备都要安装 Sundancer。任选一种方式即可。
+在 Apple 芯片 Mac 或 x86-64、ARM64 的 Linux 设备上，可以先[查看安装脚本](install.sh)，再运行以下命令。
+
+```sh
+curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh
+```
+
+脚本会核对发布包的 SHA-256，把程序安装到 `~/.local/bin/sundancer`。如果终端找不到命令，请把该目录加入 `PATH`。需要指定版本或安装目录时，参见[脚本选项](docs/distribution.md#shell-installer)。
+
+也可以使用包管理器，每台设备选择一种安装方式即可。
 
 | 安装方式 | 命令 | 适用环境 |
 | --- | --- | --- |

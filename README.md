@@ -35,7 +35,15 @@ Launch a workflow in Mission chat, from the CLI, or through MCP. Sundancer sched
 
 ## Quick start
 
-Install Sundancer on each machine. Choose one method per device.
+On an Apple Silicon Mac or Linux x86-64 or ARM64 machine, [review the installer](install.sh) and run
+
+```sh
+curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh
+```
+
+The script verifies the archive against the release SHA-256 and installs `~/.local/bin/sundancer`. Add that directory to your `PATH` if needed. See [installation options](docs/distribution.md#shell-installer) to pin a version or change the directory.
+
+If you prefer a package manager, choose one method per device.
 
 | Install with | Command | Requirements |
 | --- | --- | --- |

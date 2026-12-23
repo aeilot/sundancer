@@ -4,6 +4,29 @@ The Mac build targets Apple Silicon. The Linux kits are static musl binaries for
 
 Use [1.7.0](https://github.com/aeilot/sundancer/releases/tag/v1.7.0) across the fleet to use the same [agent modes](pilot.md), [input checks](pipelines.md) and [recovery features](troubleshooting.md). See the upgrade steps for [1.6](#upgrade-from-16), [1.5](#upgrade-from-15) or [1.4](#upgrade-from-14), or try an independent workspace first.
 
+## Shell installer
+
+The [shell script](../install.sh) installs the latest stable release for Apple Silicon or Linux x86-64 and ARM64. It needs a POSIX shell, curl, tar, standard system utilities and either `sha256sum` or `shasum`. Run it as your own user.
+
+```sh
+curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh
+```
+
+The script reads the release manifest once, downloads the matching archive from its exact tag, verifies SHA-256 and checks the staged binary's version. This checks download integrity. You still trust the script host and the project's GitHub release. For independent verification, use the archive instructions below with a checksum you already trust.
+
+The default destination is `~/.local/bin/sundancer`. The installer leaves your shell configuration, services and workspace alone. If necessary, run `export PATH="$HOME/.local/bin:$PATH"` in the current shell. Run `sundancer --version` to check which version it finds.
+
+To inspect the script before running it, download it into a fresh directory. This example pins the binary and installs it separately from your current copy.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/aeilot/sundancer/main/install.sh -o install.sh
+less install.sh
+sh install.sh --version 1.7.0 --prefix "$HOME/sundancer-1.7"
+"$HOME/sundancer-1.7/bin/sundancer" --version
+```
+
+If another package manager already provides `sundancer`, use that manager to upgrade or specify a separate absolute `--prefix`. A second install of the same binary leaves it in place. To replace an older standalone binary, finish active work, stop workers and close controllers first. Review the script, then run `sh install.sh --replace`. The installer refuses to replace symbolic links and special files.
+
 ## Try 1.7 alongside 1.6
 
 In each extracted archive, run the following. For a source build substitute `./target/debug/sundancer` after `cargo build --locked -p sundancer-cli`.
