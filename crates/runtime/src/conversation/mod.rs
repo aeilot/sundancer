@@ -4,6 +4,7 @@
 mod attachments;
 pub use attachments::Attachments;
 mod catalog;
+pub mod coding;
 mod experiment;
 pub use experiment::{Distribution, Draft};
 mod store;
@@ -31,6 +32,8 @@ pub enum Mode {
     Plan,
     Design,
     Team,
+    /// Coordinate one coding workspace selected in the terminal.
+    Code,
 }
 
 /// Locate the same explicit agent, model and device selectors in a terminal
@@ -68,6 +71,7 @@ pub struct Options {
     pub request: Option<String>,
     pub selected: Vec<String>,
     pub workspace: Option<Workspace>,
+    pub coding: Option<coding::Scope>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +84,7 @@ struct Proposal {
     stages: Vec<Step>,
     experiment: Option<experiment::Experiment>,
     team: Option<team::Draft>,
+    coding: Option<coding::Coding>,
     #[serde(default)]
     reads: Vec<workspace::ReadRequest>,
 }
@@ -100,10 +105,12 @@ pub(crate) fn valid(value: &Value) -> bool {
             && p.answer.chars().all(|c| printable(c) || c == '\n')
             && p.stages.len() <= 12
             && p.reads.len() <= 4
+            && p.coding.as_ref().is_none_or(coding::Coding::valid)
             && [
                 !p.stages.is_empty(),
                 p.experiment.is_some(),
                 p.team.is_some(),
+                p.coding.as_ref().is_some_and(|c| !c.is_empty()),
                 !p.reads.is_empty(),
                 !p.request_device.is_empty(),
             ]
@@ -131,6 +138,8 @@ pub(crate) fn schema(context: &Value) -> Value {
     }
     if context["mode"] == "team" {
         fields.insert("team".into(), team::schema());
+    } else if context["mode"] == "code" {
+        fields.insert("coding".into(), coding::schema());
     } else if context["mode"] != "chat" {
         fields.insert(
             "experiment".into(),
@@ -324,6 +333,10 @@ pub async fn submit_attached(
             "team proposals cannot inspect a workspace"
         );
     }
+    ensure!(
+        (options.mode == Mode::Code) == options.coding.is_some(),
+        "select a coding workspace in the terminal first"
+    );
     let db = Conversation::open(dev.home(), mission)?;
     let _lease = db.lease()?;
     if let Some(key) = &options.request {
@@ -366,6 +379,7 @@ pub async fn submit_attached(
         }
         turn.experiment = None;
         turn.plan = None;
+        turn.coding = None;
     }
     db.finish(&turn, &key)?;
     result?;
@@ -433,6 +447,12 @@ async fn answer(
     } else {
         None
     };
+    if let Some(scope) = &options.coding {
+        // Coding uses its own approval. Script and analysis grants from this
+        // mission are neither offered nor usable here.
+        choices.clear();
+        context["coding_workspace"] = scope.context.clone();
+    }
     context["mode"] = json!(options.mode);
     context["devices"] = json!(devices);
     context["controller"] = json!(labels.get(&dev.id().to_string()));
@@ -504,7 +524,7 @@ async fn answer(
             "workspace context too large"
         );
     };
-    if options.mode == Mode::Chat {
+    if matches!(options.mode, Mode::Chat | Mode::Code) {
         // Ignore unsolicited actions even when a provider does not enforce its schema.
         proposal.stages.clear();
         proposal.experiment = None;
@@ -529,6 +549,14 @@ async fn answer(
         }
     }
     turn.answer = proposal.answer.clone();
+    if let (Mode::Code, Some(scope)) = (options.mode, &options.coding) {
+        turn.coding = proposal
+            .coding
+            .take()
+            .filter(|c| !c.is_empty())
+            .map(|c| c.bind(labels, &options.selected, scope))
+            .transpose()?;
+    }
     if let Some(experiment) = proposal.experiment.take() {
         turn.experiment = Some(experiment.bind(dev, turn, labels, &devices, &options.selected)?);
     }
@@ -573,6 +601,10 @@ async fn answer(
         );
         "review"
     } else {
+        ensure!(
+            turn.coding.is_none() || dev.roster()?.members == members,
+            "membership changed while planning, ask again"
+        );
         "answered"
     }
     .into();

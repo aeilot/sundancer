@@ -61,6 +61,8 @@ pub fn capabilities(dev: &Device, options: &Options) -> Value {
         "endpoint":dev.id().to_string(), "backend":"native","sandbox":false,
         "slots":options.slots, "offline_queue":true, "script_review":true, "guest_review":true, "task_list":true,
         "nearby_pairing":true, "fixed_command":true, "single_script":true, "delegated_reviews":true, "locked_python": true,
+        "agent_sessions": crate::session::AGENTS.iter()
+            .map(|name| (name.to_string(), json!(installed(Path::new(name))))).collect::<serde_json::Map<_, _>>(),
         "uv": installed(Path::new("uv")),
         "version":env!("CARGO_PKG_VERSION"), "os":env::consts::OS, "arch":env::consts::ARCH,
         "resources":hardware::sample(dev),

@@ -46,6 +46,8 @@ C 非公開の招待をコピー   ·   M 手動   ·   V 表示   ·   /join �
 
 F2   /dashboard [devices|activity|approvals|system]   デバイス、タスク、承認、設定
 /project [remember|on @local @arch|config]   プロジェクトと対象デバイスを記憶
+/cow   ·   /cow list   ·   /cow use ID|new|off   マスターでワークスペースを調整
+/cow tell ID @arch 'TEXT'   ·   /cow finish ID @arch   ·   /cow status ID
 /ci [@device…|status|resume|renew]   ·   /ci pending
 /approvals @arch [ID]   ·   /approvals approve ID --worker @arch
 /approvals auto @worker [@claude|@codex] [ID]

@@ -790,10 +790,15 @@ impl Ledger {
             "UPDATE grants SET revoked_ms=?2 WHERE id=?1 AND revoked_ms IS NULL",
             params![id, now_ms()],
         )?;
-        self.db
+        let grant = self
+            .db
             .query_row("SELECT * FROM grants WHERE id=?1", [id], Grant::from_row)
             .optional()?
-            .context("grant not found")
+            .context("grant not found")?;
+        // Access already ended above. This keeps an instruction that a coding
+        // client has not received from being delivered afterwards.
+        crate::session::withdraw(self, id)?;
+        Ok(grant)
     }
 
     /// Every remote operation passes through here: the authenticated peer, the

@@ -15,6 +15,10 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Compare parameters and retest the best | [End-to-end experiment](experiments.md) | Verify both stages and independent measurement groups. |
 | Recover work after an interruption | [Troubleshooting](troubleshooting.md), [collection recovery](workflow.md#collection-recovery) | The original attempt supplies the result or a specific decision remains unresolved. |
 
+## New in 1.7.3
+
+[Direct a separate agent on each device](coding-workspaces.md#direct-each-agent), message one while it works and continue every conversation in the next round. Use the CLI, [MCP](mcp.md#coding-workspaces) or plain language in the terminal's [Code mode](tui.md#direct-coding-agents). [中文指南](coding-workspaces.zh-CN.md#分别指挥每台设备的-agent)
+
 ## New in 1.7.2
 
 [Edit private project copies](coding-workspaces.md) with one controller or a coding agent on each worker. Use Git to track individual contributions, delegate a conflict and run the project tests before applying the combined diff. [中文指南](coding-workspaces.zh-CN.md)

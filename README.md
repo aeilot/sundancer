@@ -20,9 +20,9 @@ Start with one computer or pair your Mac with a Linux workstation. On each machi
 
 Launch a workflow in Mission chat, from the CLI, or through MCP. Sundancer schedules each step on a machine with the right resources and permissions, records each attempt, and verifies the output files. You can close the terminal and return to the same workspace later to collect the results.
 
-**[Sundancer 1.7.2](https://github.com/aeilot/sundancer/releases/tag/v1.7.2)** Press **F2** for [devices, jobs and approvals](docs/tui.md#dashboard). Run CI in a [saved project](docs/projects.md#remember-a-checkout) or ask a [team of agents](docs/pilot.md#review-a-team-plan) to compare approaches.
+**[Sundancer 1.7.3](https://github.com/aeilot/sundancer/releases/tag/v1.7.3)** Press **F2** for [devices, jobs and approvals](docs/tui.md#dashboard). Run CI in a [saved project](docs/projects.md#remember-a-checkout) or ask a [team of agents](docs/pilot.md#review-a-team-plan) to compare approaches.
 
-Let a single agent run commands or let each worker use its own agent. [Private workspaces](docs/coding-workspaces.md) support Git worktrees, conflict assignment and a tested diff before write-back.
+Let a single agent run commands or let each worker use its own agent. [Private workspaces](docs/coding-workspaces.md) support Git worktrees, conflict assignment and a tested diff before write-back. Give Codex on one device and Claude Code on another [separate tasks](docs/coding-workspaces.md#direct-each-agent), add instructions while they work and pick up both conversations later.
 
 Confirm once and press Enter to keep chatting. [Delegate reviews to a paired device or its AI reviewer](docs/approvals.md) and [use one Python lockfile across workers](docs/projects.md#locked-python-libraries).
 
@@ -51,10 +51,10 @@ If you prefer a package manager, choose one method per device.
 
 | Install with | Command | Requirements |
 | --- | --- | --- |
-| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.2/sundancer-1.7.2.tgz` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
+| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.3/sundancer-1.7.3.tgz` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.2) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.3) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
 
@@ -65,7 +65,7 @@ Use [`/setup`](docs/quick-start.md#set-up-local-agents) to check Codex and Claud
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.7.2 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.7.3 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```

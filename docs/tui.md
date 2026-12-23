@@ -115,6 +115,17 @@ Open the project containing `sundancer.json`. Enter `/cow` for examples or `/cow
 
 Use `/cow status ID` and `/cow diff ID` on the original controller. Resolve conflicts, run `/cow test ID` and check the separate test ID. Use `/cow apply ID` with the original edit ID to review the tested diff. This is a separate write-back decision. See the [coding workspace guide](coding-workspaces.md) for agent mode, delegated review and Git history.
 
+## Direct coding agents
+
+Let the master coordinate one [coding workspace](coding-workspaces.md#direct-each-agent) in plain language. Open the project and enter `/cow use new` to plan new work, or `/cow use ID` for an existing workspace. The composer switches to **Code**.
+
+1. Say who does what and which file to change, such as `@local uses Codex to keep FIFO order, @arch uses Claude Code to reduce swaps. Both edit policy.py.` Press **Y** to send the message to your local master. The first time, the review states what it shares.
+2. Check the proposed recipients, goals, files, limits and message scope. **Y** starts the agents. **Esc** starts nothing.
+3. While they work, say `Only ask Arch to test ties`. The message goes to that device at once and the terminal shows its ID and state. If you name devices with `@`, the master can address only those.
+4. Ask for progress, tell them to finish, or describe the next round. You can also ask to see the diff or retest. New work, tests and write-back each open their own review.
+
+Reopen the chat with `/chats` or `sundancer resume --last`. If it has one unfinished workspace, press **Shift+Tab** to reach Code. With several, choose one from `/cow list` using `/cow use ID`. `/cow use off` leaves Code while the agents keep working. Chat and Plan never send messages to coding agents.
+
 ## Pair devices
 
 Open `/pair` on both computers. On the joining computer select the owner, press **Enter**, compare both full IDs and press **Y** to request membership. On the owner press **R**, compare IDs and choose **Y** or **N**. The nearby window expires. Discovery hides the current host's own addresses.

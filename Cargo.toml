@@ -3,7 +3,7 @@ members = ["crates/cli", "crates/runtime"]
 resolver = "3"
 
 [workspace.package]
-version = "1.7.2"
+version = "1.7.3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/aeilot/sundancer"
@@ -13,4 +13,4 @@ sundancer-beacon = "=1.5.1"
 sundancer-ignition = "=1.5.0"
 sundancer-pilot = "=1.5.1"
 sundancer-strata = "=1.5.0"
-sundancer-runtime = { path = "crates/runtime", version = "=1.7.2" }
+sundancer-runtime = { path = "crates/runtime", version = "=1.7.3" }

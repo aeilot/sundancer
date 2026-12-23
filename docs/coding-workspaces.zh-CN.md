@@ -45,7 +45,54 @@ sundancer cow run --on @local,@arch --git --edit src/cache.py -- python3 tools/f
 sundancer cow run --on @local,@arch --git --mode agents --agent codex --goal '修复缓存淘汰测试，在自己的副本里验证，不提交或推送。' --edit src/cache.py
 ```
 
-`--` 后面按原样传程序和参数。每台设备收到同一条命令或目标，可在程序里根据 `SUNDANCER_COW_DEVICE` 分工。`SUNDANCER_COW_MODE` 是协作模式，`SUNDANCER_COW_EDIT` 是能回传的路径数组。额外的实验结果用 `--output metrics.json` 声明，写到 `SUNDANCER_OUTPUT_DIR` 下。使用 `--agent codex` 或 `--agent claude` 时，先在目标设备安装并登录客户端。目标从标准输入传入，每台设备都可能向模型服务商发送项目内容并消耗额度。
+`--` 后面按原样传程序和参数。每台设备收到同一条命令或目标。要给不同目标，见[分别指挥每台设备的 Agent](#分别指挥每台设备的-agent)。普通程序也可以根据 `SUNDANCER_COW_DEVICE` 分工。`SUNDANCER_COW_MODE` 是协作模式，`SUNDANCER_COW_EDIT` 是能回传的路径数组。额外的实验结果用 `--output metrics.json` 声明，写到 `SUNDANCER_OUTPUT_DIR` 下。使用 `--agent codex` 或 `--agent claude` 时，先在目标设备安装并登录客户端。目标从标准输入传入，每台设备都可能向模型服务商发送项目内容并消耗额度。
+
+## 分别指挥每台设备的 Agent
+
+每台设备可以有自己的客户端和目标。先把参与的设备都升级到 1.7.3，并在各自设备上登录客户端。
+
+```sh
+sundancer cow run --git --mode agents --on @local,@arch --edit policy.py \
+  --assign '@local=codex:保留 FIFO 顺序，跑固定回放' \
+  --assign '@arch=claude:优先选择新增冷专家最少的请求，跑相同回放'
+```
+
+第一个 `=` 和 `:` 之后的文字原样传入。目标较长时用 `--assignments 文件`，或用 `--assignments -` 从标准输入读取 JSON 数组。
+
+```json
+[{"on": "@local", "agent": "codex", "goal": "保留 FIFO 顺序"},
+ {"on": "@arch", "agent": "claude", "goal": "减少冷专家换入"}]
+```
+
+预览会列出每个收件人、目标、对话和消息上限。每台设备的快照里只有自己的目标。想让两台同时运行，`sundancer.json` 的 `parallelism` 不能小于设备数。
+
+Agent 工作时，可以只给其中一台追加要求。
+
+```sh
+sundancer cow tell EDIT_ID @arch '平分时保持原始顺序' --message-id arch-tie-1
+sundancer cow status EDIT_ID
+sundancer cow finish EDIT_ID @arch
+```
+
+| 消息状态 | 含义 |
+| --- | --- |
+| `queued` | 已存到 worker。Codex 会尽量并入当前轮，Claude Code 在下一步或下一轮处理。 |
+| `sent`、`acknowledged` | 已交给客户端，随后由客户端确认收到。 |
+| `completed` | 包含这条消息的那一轮已成功结束。 |
+| `failed`、`needs_review` | 没有执行，或客户端中途退出、结果不明。Sundancer 不会自动重发。 |
+
+`tell` 返回 `unconfirmed` 时，用同一个消息 ID 重试。worker 只保存一份，同一 ID 换了内容会被拒绝。每台设备最多接收 16 条，每条不超过 8 KiB。安静 10 秒后自动交回结果，也可以用 `finish` 提前收尾。追加消息不会延长原来的时限，也不能改变文件范围或启动别的设备。
+
+继续下一轮前先处理冲突，再从已完成的工作区开始。每台设备会在合并后的新副本里接着自己的对话。
+
+```sh
+sundancer cow run --from EDIT_ID --mode agents --on @arch \
+  --assign '@arch=claude:根据刚才的平分用例，再检查重复专家'
+```
+
+某一轮没选中的设备，之后仍能接上它自己的对话。每台设备要沿用原来的客户端，想重新开始就加 `--new-session @arch`。以下情况也需要它：worker 上的历史已丢失、设备重新配对过，或对话已在别的工作区里继续。一轮里有设备失败时，成功的那台也属于最后一种。`sundancer cow list` 列出当前项目的工作区。
+
+在终端的[编程模式](tui.md#direct-coding-agents)里，可以直接用自然语言让 Master 完成这些操作。
 
 ## Git 怎么协调两台机器
 
@@ -100,4 +147,5 @@ sundancer cow apply EDIT_ID
 
 - 每轮可指定 1 到 32 个 UTF-8 文本路径，基线合计最多 96 KiB。每个回传文件最多 96 KiB，每份序列化变更最多 128 KiB。新文件的父目录需要已包含在快照中。隐藏路径、链接、排除项和二进制编辑会被拒绝。运行器和计划也计入项目快照上限。
 - COW 隔离项目副本。原生命令仍有 worker 账号本来的文件和网络权限，可以访问其他路径。`--cow-project` 允许客户端请求原生命令，`--allow-agents` 只控制内置 Agent 流程。最终写回保留在 CLI 或终端界面。谨慎选择可信客户端、目标设备和共享文件。
+- 会话 ID、凭据和工具原始输出留在 worker。主控只收到消息状态、最多 2 KiB 的回复和核验过的文件。回复是不可信文本，不会自动触发任何操作。客户端把历史存在自己的目录里，保留多久由客户端决定。
 - 各设备可以用同一份 [uv.lock](projects.md#locked-python-libraries) 分别建环境。Git ID 和收据可核对内容一致性。实验是否可信还取决于执行设备和检验方法。

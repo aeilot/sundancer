@@ -93,6 +93,9 @@ pub struct Policy {
     pub timeout_secs: u64,
     pub ttl_secs: u64,
     pub max_runs: u32,
+    /// Lets this controller exchange messages with one coding conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::session::Scope>,
 }
 
 impl Policy {
@@ -109,6 +112,13 @@ impl Policy {
             ensure!(
                 self.outputs.iter().any(|n| n == DEPENDENCY_REPORT),
                 "locked Python projects must return dependencies.json"
+            );
+        }
+        if let Some(session) = &self.session {
+            session.validate()?;
+            ensure!(
+                matches!(self.test, Suite::Command(_)) && self.max_runs == 1,
+                "a coding conversation needs a command and exactly one run"
             );
         }
         let mut names = BTreeSet::new();

@@ -50,10 +50,21 @@ pub(super) struct Origin {
     pub previous: Option<Previous>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
+    /// One client, goal and conversation per worker. Absent in older records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignments: Vec<Assignment>,
+    /// The latest conversation on every device of earlier rounds, including
+    /// devices that this round does not use.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conversations: BTreeMap<String, Thread>,
     pub role: Role,
 }
 
 impl Origin {
+    pub fn assignment(&self, device: &str) -> Option<&Assignment> {
+        self.assignments.iter().find(|a| a.device == device)
+    }
+
     pub fn check_root(&self, dev: &Device) -> Result<()> {
         ensure!(
             History::open(dev, &self.root)?.key()? == self.key,
@@ -141,12 +152,13 @@ impl Saved {
         config: Config,
         source: &Snapshot,
         on: &[String],
+        assign: Option<history::Assign<'_>>,
     ) -> Result<Self> {
         config.validate()?;
         let id = format!("cw-{}", uuid::Uuid::new_v4().simple());
         let dir = directory(dev, &id, true)?;
         let history = History::workspace(dir.clone(), !origin.is_test());
-        let mut rec = Record::prepare(dev, &history, config, source, on)?;
+        let mut rec = Record::prepare(dev, &history, config, source, on, assign)?;
         let session = Session {
             id,
             origin,
@@ -216,6 +228,9 @@ impl Saved {
                 body["git_history"] = history.clone();
             }
         }
+        if !self.session.origin.assignments.is_empty() {
+            body["assignments"] = json!(self.session.origin.assignments);
+        }
         if let Some(previous) = &self.session.origin.previous {
             body["previous"] = json!(previous.workspace);
         }
@@ -230,7 +245,8 @@ impl Saved {
         body["confirmation"] = json!(self.rec.confirmation);
         body["targets"] = json!(self.rec.targets.iter().map(|target| json!({
             "alias":target.alias, "device":target.request.worker, "membership":target.request.worker_rev,
-            "argv":target.request.policy.args()
+            "argv":target.request.policy.args(), "snapshot":target.request.policy.snapshot,
+            "session":target.request.policy.session
         })).collect::<Vec<_>>());
         body["checks"] = json!(self.rec.config.checks);
         if let Some(goal) = &self.session.origin.goal {
@@ -243,6 +259,9 @@ impl Saved {
             body["agent_warning"] = json!(
                 "One agent process per worker. Each may share the approved inputs with its provider and spend model quota. Review provider settings first."
             );
+            if self.rec.assigned() {
+                body["message_scope"] = json!(self.message_scope());
+            }
         }
         body["next"] = json!(format!(
             "sundancer cow start {id} --confirm {}",
@@ -290,7 +309,9 @@ impl Saved {
             Some(run) => report::read(dev, &self.rec, run)?,
             None => run::pending_status(dev, &mut self.rec).await?,
         };
-        Ok(self.status_body(body))
+        let mut body = self.status_body(body);
+        self.sessions(dev, &mut body).await?;
+        Ok(body)
     }
 
     pub async fn start(mut self, dev: &Device, token: Option<&str>) -> Result<Value> {
@@ -302,6 +323,9 @@ impl Saved {
             if !self.session.accepted {
                 self.rec.check_members(dev)?;
                 self.rec.policy.verify(dev)?;
+                for target in &self.rec.targets {
+                    target.request.policy.verify(dev)?;
+                }
                 ensure!(
                     self.rec
                         .targets
@@ -309,6 +333,7 @@ impl Saved {
                         .all(|t| t.request.expires_ms > now_ms()),
                     "review expired"
                 );
+                self.preflight(dev, true).await?;
                 self.session.accepted = true;
                 self.save()?;
             }
@@ -317,19 +342,22 @@ impl Saved {
             self.session.accepted,
             "review this workspace and use cow start before resuming"
         );
+        if self.rec.run.is_none() {
+            self.preflight(dev, false).await?;
+        }
         let mut result = self.launch(dev).await?;
         let mut decisions = BTreeMap::new();
         if self.session.origin.use_delegation
             && let run::Outcome::Waiting(body) = &result
             && body["state"] == "pending"
         {
-            let manifest = json!(self.rec.policy.verify(dev)?.manifest()?);
             for (index, target) in self.rec.targets.iter().enumerate() {
                 let offer = &target.request;
                 if offer.worker == offer.controller || body["workers"][index]["state"] != "pending"
                 {
                     continue;
                 }
+                let manifest = json!(offer.policy.verify(dev)?.manifest()?);
                 let decision = match review_exact(dev, offer, &manifest).await {
                     Ok(()) => "approved".to_owned(),
                     Err(error) => format!("needs worker review: {error:#}"),

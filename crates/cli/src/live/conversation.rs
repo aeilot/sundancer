@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use std::env;
 use sundancer_beacon::Device;
 use sundancer_runtime::{
-    conversation::{self, Conversation, Mode, Options, Trust, Turn},
+    conversation::{self, Conversation, Mode, Options, Trust, Turn, Workspace},
     pipeline,
 };
 
@@ -19,6 +19,7 @@ pub(super) enum Consent {
         effort: Option<sundancer_runtime::pilot::Effort>,
         workspace: Option<String>,
         team: bool,
+        coding: bool,
         roster: Vec<(String, String)>,
     },
     Analysis {
@@ -37,6 +38,8 @@ pub(super) struct Ask {
     pub(super) files: conversation::Attachments,
     pub(super) suggestion: Option<conversation::Attachments>,
     roster: Vec<(String, String)>,
+    /// The explicitly selected project and coding workspace.
+    coding: Option<(Workspace, Option<String>)>,
 }
 
 impl Ask {
@@ -50,6 +53,7 @@ impl Ask {
             // Chat, Plan and Design send the same context to the same
             // master. Only a separate action can execute a proposal.
             team: self.options.mode == Mode::Team,
+            coding: self.coding.is_some(),
             roster: self.roster.clone(),
         }
     }
@@ -126,16 +130,29 @@ impl Action {
                     mission,
                     agent,
                     question,
-                    options,
+                    mut options,
                     files,
                     suggestion: _,
                     roster,
+                    coding,
                 } = *ask;
                 ensure!(
                     fleet.members.iter().eq(roster.iter().map(|(k, v)| (k, v))),
                     ui_text!("The device list changed. Review your message again.")
                 );
-                let turn = conversation::submit_attached(
+                if let Some((project, id)) = &coding {
+                    options.coding = Some(
+                        Box::pin(crate::project::cow::master::context(
+                            dev,
+                            project.path(),
+                            id.as_deref(),
+                        ))
+                        .await?,
+                    );
+                }
+                // Coding adds large device calls to this future. Keep each on
+                // the heap, since this runs on a small background stack.
+                let turn = Box::pin(conversation::submit_attached(
                     dev,
                     &mission,
                     &fleet.members,
@@ -143,8 +160,14 @@ impl Action {
                     &agent,
                     options,
                     &files,
-                )
+                ))
                 .await?;
+                if let Some((project, id)) = &coding
+                    && let Some(answer) =
+                        Box::pin(super::cow::act(dev, project, id.as_deref(), &turn)).await?
+                {
+                    return Ok(answer);
+                }
                 if turn.plan.is_some() || turn.experiment.is_some() {
                     Ok(Answer::Message(
                         ui_text!("Draft ready   ·   Keep talking, /plan to review or /dismiss")
@@ -273,6 +296,7 @@ impl Live {
         self.attachments = Default::default();
         self.suggested_run = None;
         self.compose = Compose::Chat;
+        self.coding = None;
         self.consent = None;
         self.access_hint = None;
         self.editor.retry = None;
@@ -349,10 +373,12 @@ impl Live {
                 self.workspace.remember_chat(&mission)?;
             }
             self.current = None;
-            self.thread = Some(mission);
+            self.thread = Some(mission.clone());
+            self.clear_chat_view();
             self.note(ui_text!(
                 "Ask a question or describe work. You review each plan before it runs."
             ));
+            return self.restore_coding(&mission);
         }
         self.clear_chat_view();
         Ok(())
@@ -428,10 +454,20 @@ impl Live {
         if self.thread.as_ref() != Some(&mission) {
             self.open_thread(&format!("@mission-{mission}"))?;
         }
-        self.compose = if matches!(mode, Mode::Chat | Mode::Team) {
-            Compose::Chat
+        self.compose = match mode {
+            Mode::Chat | Mode::Team => Compose::Chat,
+            Mode::Code => Compose::Code,
+            _ => Compose::Plan,
+        };
+        let coding = if mode == Mode::Code {
+            // Another mission named in the message has its own workspaces.
+            let id = self
+                .coding
+                .clone()
+                .context(ui_text!("Choose a coding workspace with /cow use first."))?;
+            Some((self.workspace.clone(), id))
         } else {
-            Compose::Plan
+            None
         };
         let workspace = (mode != Mode::Team && self.workspace.trust() != Trust::Restricted)
             .then(|| self.workspace.clone());
@@ -443,6 +479,7 @@ impl Live {
             workspace,
             selected,
             request: None,
+            coding: None,
         };
         let mut suggestion = None;
         if mode != Mode::Team
@@ -459,6 +496,7 @@ impl Live {
             mission: mission.clone(),
             agent: agent.clone(),
             question: input.clone(),
+            coding,
             options,
             roster: self.fleet.members.clone().into_iter().collect(),
         });
@@ -486,6 +524,14 @@ impl Live {
                     ui_text!("Reasoning effort")
                 ),
             );
+        }
+        if mode == Mode::Code {
+            lines.push(self.coding_label());
+            lines.push(
+                ui_text!("Also sends each coding agent's task, messages, status and last reply.")
+                    .into(),
+            );
+            lines.push(ui_text!("Messages to agents you already approved are delivered at once. New work, tests and write-back open a review.").into());
         }
         if !ask.options.selected.is_empty() {
             let list = ask
@@ -517,7 +563,11 @@ impl Live {
             lines.push(ui_text!("Send these files to the provider once").into());
             lines.extend(self.file_labels(&ask.files));
         }
-        if ask.files.is_empty() {
+        if mode == Mode::Code && ask.files.is_empty() {
+            lines.push(
+                ui_text!("Next messages in this scope send on Enter. O sends text once.").into(),
+            );
+        } else if ask.files.is_empty() {
             lines.push(
                 ui_text!(
                     "Next messages in this scope send on Enter. O sends text once. No work starts."

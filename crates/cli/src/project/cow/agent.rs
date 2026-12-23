@@ -65,6 +65,14 @@ impl Scope {
         if self.agents {
             edit["mode"] = json!({"type":"string","enum":["central","agents"]});
         }
+        if self.agents {
+            edit["assignments"] = json!({"type":"array","minItems":1,"maxItems":32,
+                "description":"One entry per device in on. Each device receives only its own goal. Use mode agents and omit argv, agent and goal. fresh starts a new conversation instead of continuing.",
+                "items":{"type":"object","properties":{"on":s,
+                    "agent":{"type":"string","enum":["codex","claude"]},"goal":s,
+                    "fresh":{"type":"boolean"}},
+                    "required":["on","agent","goal"],"additionalProperties":false}});
+        }
         let mut refine = edit.clone();
         refine["id"] = s.clone();
         edit["edit"] = list.clone();
@@ -98,6 +106,13 @@ impl Scope {
                 true,
             ),
             tool(
+                "cow_list",
+                "List this project's workspaces, assignments and device states from local records. Use it to find a workspace after reconnecting.",
+                json!({}),
+                &[],
+                true,
+            ),
+            tool(
                 "cow_resume",
                 "Continue an approved request with its saved IDs. Check cow_status first.",
                 json!({"id":s}),
@@ -127,6 +142,11 @@ impl Scope {
             ),
         ];
         if self.agents {
+            tools.push(tool("cow_tell","Send one more instruction to one device while its assigned agent works. It stays within the approved files, client, time and message limits. Reuse message_id to retry safely. Check cow_status for delivery.",
+                json!({"id":s,"on":s,"message_id":s,"text":{"type":"string","minLength":1,"maxLength":8192}}),
+                &["id","on","message_id","text"],false));
+            tools.push(tool("cow_finish","Stop accepting messages on one device. Its agent completes the messages already accepted and returns its result.",
+                json!({"id":s,"on":s}),&["id","on"],false));
             for key in ["id", "path", "on"] {
                 exec[key] = s.clone();
             }
@@ -221,6 +241,9 @@ impl Scope {
             );
             Ok(result)
         };
+        if name == "cow_list" {
+            return talk::list(dev, &self.root);
+        }
         if matches!(name, "cow_preview" | "cow_refine") {
             let from = if name == "cow_refine" {
                 let id = string("id")?;
@@ -239,6 +262,23 @@ impl Scope {
                 self.agents || mode == Mode::Central,
                 "agent mode is disabled"
             );
+            // Schema checks cover only the top level. This rejects unknown
+            // nested fields, such as a provider session ID.
+            let mut requests: Vec<Assign> = args
+                .get("assignments")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .context("invalid assignments")?
+                .unwrap_or_default();
+            ensure!(
+                requests.is_empty() == args.get("assignments").is_none()
+                    && (self.agents || requests.is_empty()),
+                "assignments need at least one entry and agent mode"
+            );
+            for request in &mut requests {
+                request.on = self.targets(dev, vec![request.on.clone()])?.remove(0);
+            }
             let saved = prepare::edit(
                 dev,
                 &Edit {
@@ -251,17 +291,35 @@ impl Scope {
                     output: list("outputs")?,
                     mode,
                     tool: tool()?,
+                    assign: vec![],
+                    assignments: None,
+                    new_session: vec![],
+                    requests,
                 },
             )?;
             self.check(dev, &saved)?;
             return saved.preview(dev);
         }
-        let mut saved = Saved::open(dev, &string("id")?, name != "cow_status")?;
+        let mut saved = Saved::open(
+            dev,
+            &string("id")?,
+            !matches!(name, "cow_status" | "cow_tell" | "cow_finish"),
+        )?;
         self.check(dev, &saved)?;
         match name {
             "cow_start" => saved.start(dev, Some(&string("confirmation")?)).await,
             "cow_resume" => saved.start(dev, None).await,
             "cow_status" => saved.status(dev).await,
+            "cow_tell" | "cow_finish" if self.agents => {
+                let on = self.targets(dev, vec![string("on")?])?;
+                ensure!(on.len() == 1, "select one device");
+                if name == "cow_finish" {
+                    return saved.finish(dev, &on[0]).await;
+                }
+                saved
+                    .tell(dev, &on[0], &string("message_id")?, &string("text")?)
+                    .await
+            }
             "cow_diff" => saved.diff(dev),
             "cow_test" => saved
                 .test(dev, &self.targets(dev, list("on")?)?, use_delegation)?

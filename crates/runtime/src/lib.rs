@@ -31,6 +31,7 @@ pub mod recent;
 pub mod refine;
 pub mod report;
 pub mod review;
+pub mod session;
 pub mod sharing;
 pub mod storage;
 pub mod workflow;
@@ -414,7 +415,9 @@ impl Context {
                     let reason = if e.is::<Unavailable>() {
                         e.to_string()
                     } else {
-                        "approved program failed its integrity check".into()
+                        session::explain(code(&e))
+                            .unwrap_or("approved program failed its integrity check")
+                            .into()
                     };
                     ledger.set_inputs(&q.job, &json!({"blocked": reason}).to_string())?;
                     self.finish_queued(ledger, &q.job, "blocked")?;
@@ -493,6 +496,7 @@ impl Context {
         if let Some(work) = work {
             env.push(("SUNDANCER_INPUT_DIR".to_owned(), work.into_os_string()));
         }
+        env.extend(session::prepare(&self.dev, ledger, store, q, grant)?);
         (self.launch)(store, &spec, &env)?;
         Ok(())
     }
@@ -600,6 +604,9 @@ impl Context {
             }
             "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
             "ci.offer" | "ci.status" => project::handle(&self.dev, peer, method, value),
+            "session.check" | "session.send" | "session.status" | "session.finish" => {
+                session::handle(&self.dev, peer, method, value)
+            }
             "pilot.offer" | "pilot.submit" | "pilot.result" => {
                 delegation::handle(self, peer, method, value)
             }

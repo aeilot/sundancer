@@ -1,5 +1,7 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 format_catalog! {
+    "Coding workspace {id}   ·   Shift+Tab Code" => ["编程工作区 {id}   ·   Shift+Tab 切换到编程", "編程工作區 {id}   ·   Shift+Tab 切換到編程", "ワークスペース {id}   ·   Shift+Tab コード", "작업 공간 {id}   ·   Shift+Tab 코드", "Espacio {id}   ·   Shift+Tab Código"],
+    "{} coding workspaces are open   ·   /cow list, then /cow use ID" => ["有 {} 个未完成的编程工作区   ·   先 /cow list，再 /cow use ID", "有 {} 個未完成的編程工作區   ·   先 /cow list，再 /cow use ID", "未完了のワークスペース {} 件   ·   /cow list の後 /cow use ID", "미완료 작업 공간 {}개   ·   /cow list 후 /cow use ID", "{} espacios de código abiertos   ·   /cow list y luego /cow use ID"],
     "{}d" => ["{}天", "{}天", "{}日", "{}일", "{}d"],
     "{} ago" => ["{}前", "{}前", "{}前", "{} 전", "hace {}"],
     "{} / {} approved" => [

@@ -133,7 +133,7 @@ impl Command {
             &config.test,
             config.dependencies.as_ref(),
         )?;
-        let mut new = Record::prepare(dev, h, config, &source, &self.on)?;
+        let mut new = Record::prepare(dev, h, config, &source, &self.on, None)?;
         let prior = previous.as_ref();
         let same = prior.filter(|p| p.revision == new.revision);
         // Replaying an accepted confirmation always reconciles the saved ID.

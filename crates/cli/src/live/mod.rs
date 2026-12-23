@@ -75,6 +75,7 @@ const AGENTS: [&str; 5] = ["Auto", "Codex", "Claude Code", "Gemini CLI", "OpenCo
 enum Compose {
     Chat,
     Plan,
+    Code,
     Analyze,
     FollowUp,
 }
@@ -84,6 +85,7 @@ impl Compose {
         match self {
             Self::Chat => ui_text!("Chat"),
             Self::Plan => ui_text!("Plan"),
+            Self::Code => ui_text!("Code"),
             Self::Analyze => ui_text!("Analyze results"),
             Self::FollowUp => ui_text!("Follow up"),
         }
@@ -145,6 +147,8 @@ enum Answer {
     Confirm(String, Vec<String>, Work),
     Waiting(String, String),
     Message(String),
+    /// A chat now coordinates this running workspace.
+    Coding(String, String, Vec<String>),
     Started(String, String),
     Grant(Box<sundancer_runtime::GrantPreview>),
     Plan(Box<Plan>, Vec<String>),
@@ -153,7 +157,9 @@ enum Answer {
     Task(Value),
     Picker(picker::Picker),
     Invitation(String),
-    Nearby { manual_only: bool },
+    Nearby {
+        manual_only: bool,
+    },
     NewCopy(Pairing),
     InvitationCopied(bool),
 }
@@ -246,6 +252,8 @@ struct Live {
     compose: Compose,
     current: Option<String>,
     thread: Option<String>,
+    /// The coding workspace the Master may address. None inside means a new one.
+    coding: Option<Option<String>>,
     fresh_mission: String,
     chat: Option<reader::Chat>,
     direct: Option<direct::Activity>,
@@ -390,6 +398,7 @@ impl Live {
             compose: Compose::Chat,
             current: None,
             thread: None,
+            coding: None,
             fresh_mission: conversation::fresh_mission(),
             alerts: alerts::Feed::default(),
             chat: None,
@@ -947,6 +956,16 @@ impl Live {
                 ));
             }
             Ok(Answer::Message(text)) => self.note(text),
+            Ok(Answer::Coding(mission, id, lines)) => {
+                if self.thread.as_ref() == Some(&mission) {
+                    self.coding = Some(Some(id));
+                    self.note(self.coding_label());
+                }
+                self.deferred.push_back(Sheet::Page(
+                    ui_text!("Edit private copies and review changes").into(),
+                    lines,
+                ));
+            }
             Ok(Answer::Page(title, lines)) => self.deferred.push_back(Sheet::Page(title, lines)),
             Ok(Answer::Task(receipt)) => {
                 let activity = direct::Activity::watch(&self.dev, receipt)?;
@@ -1166,7 +1185,9 @@ impl Live {
                 | "跑完了吗"
                 | "完成了吗"
         ) {
-            if let Some(mission) = self.thread.clone() {
+            if let (Compose::Code, Some(Some(id))) = (self.compose, self.coding.clone()) {
+                self.cow(&format!("status {id}"))?;
+            } else if let Some(mission) = self.thread.clone() {
                 self.pipelines("/activity", &mission)?;
             } else {
                 self.progress("")?;
@@ -1547,9 +1568,11 @@ impl Live {
                 self.note("");
             }
             _ if !input.split_whitespace().any(|word|word.starts_with('@') && word.contains('/') && !local_selector(word)) => {
-                let mode = if self.compose == Compose::Plan {
-                    sundancer_runtime::conversation::Mode::Plan
-                } else { sundancer_runtime::conversation::Mode::Chat };
+                let mode = match self.compose {
+                    Compose::Plan => sundancer_runtime::conversation::Mode::Plan,
+                    Compose::Code => sundancer_runtime::conversation::Mode::Code,
+                    _ => sundancer_runtime::conversation::Mode::Chat,
+                };
                 self.submit_chat(input,mode)?;
             }
             _ => {
@@ -1964,7 +1987,8 @@ impl Live {
         if k.code == BackTab && !self.editor.open() && !self.editor.text.starts_with('/') {
             self.compose = match self.compose {
                 Compose::Chat => Compose::Plan,
-                Compose::Plan if self.current.is_some() => Compose::Analyze,
+                Compose::Plan if self.coding.is_some() => Compose::Code,
+                Compose::Plan | Compose::Code if self.current.is_some() => Compose::Analyze,
                 Compose::Analyze if self.chat.as_ref().is_some_and(|c| c.has_reply) => {
                     Compose::FollowUp
                 }

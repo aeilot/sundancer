@@ -75,8 +75,8 @@ pub(crate) async fn handle(dev: &Device, peer: &str, method: &str, body: Value) 
 }
 
 enum Prepared {
-    Script(review::Review),
-    Project(project::Review),
+    Script(Box<review::Review>),
+    Project(Box<project::Review>),
 }
 
 impl Prepared {
@@ -102,7 +102,7 @@ impl Prepared {
                 ),
                 Refusal("CONFLICT")
             );
-            Ok(Self::Project(v))
+            Ok(Self::Project(Box::new(v)))
         } else {
             let v = review::review(dev, &r.id, None, None)?;
             let o = &v.offer;
@@ -116,7 +116,7 @@ impl Prepared {
                 ),
                 Refusal("CONFLICT")
             );
-            Ok(Self::Script(v))
+            Ok(Self::Script(Box::new(v)))
         }
     }
 
@@ -243,7 +243,7 @@ async fn process(dev: &Device, reviewer: &str, action: Action) -> Result<Value> 
     if approve {
         match prepared {
             Prepared::Script(v) => {
-                review::approve_checked(dev, v, check)?;
+                review::approve_checked(dev, *v, check)?;
             }
             Prepared::Project(v) => {
                 let token = v.request().confirmation()?;

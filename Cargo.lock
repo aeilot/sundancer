@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-cli"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-runtime"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

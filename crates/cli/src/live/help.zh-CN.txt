@@ -46,6 +46,8 @@ C 复制私密邀请   ·   M 手动   ·   V 显示   ·   /join 粘贴
 
 F2   /dashboard [devices|activity|approvals|system]   设备、任务、审批与设置
 /project [remember|on @local @arch|config]   记住项目和目标设备
+/cow   ·   /cow list   ·   /cow use ID|new|off   让 Master 协调一个编程工作区
+/cow tell ID @arch 'TEXT'   ·   /cow finish ID @arch   ·   /cow status ID
 /ci [@device…|status|resume|renew]   ·   /ci pending
 /approvals @arch [ID]   ·   /approvals approve ID --worker @arch
 /approvals auto @worker [@claude|@codex] [ID]

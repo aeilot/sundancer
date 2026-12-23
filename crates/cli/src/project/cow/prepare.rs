@@ -9,13 +9,25 @@ pub(super) fn edit(dev: &Device, args: &Edit) -> Result<Saved> {
     } else {
         None
     };
+    let requests = args.assigned()?;
+    let named: Vec<String> = requests.iter().map(|a| a.on.clone()).collect();
     let on = default_targets
         .as_deref()
+        .filter(|_| requests.is_empty())
         .or_else(|| (!args.on.is_empty()).then_some(args.on.as_slice()))
+        .or_else(|| (!named.is_empty()).then_some(named.as_slice()))
         .unwrap_or(&config.on);
-    let cmd = args.tool.command(args.mode, Some(&config))?;
+    let cmd = if requests.is_empty() {
+        args.tool.command(args.mode, Some(&config))?
+    } else {
+        ensure!(
+            args.mode == Mode::Agents && args.tool.is_empty(),
+            "assignments need --mode agents and no shared goal or command"
+        );
+        vec!["--session".into()]
+    };
     let mut git = args.git;
-    let (base, edit, previous) = if let Some(id) = &args.from {
+    let (base, edit, previous, conversations) = if let Some(id) = &args.from {
         let parent = Saved::open(dev, id, true)?;
         let origin = &parent.session.origin;
         git |= origin.git.is_some();
@@ -23,14 +35,15 @@ pub(super) fn edit(dev: &Device, args: &Edit) -> Result<Saved> {
             origin.key == key && origin.root == root && origin.config == config,
             "choose an edit from this same project and configuration"
         );
-        let (candidate, anchor) = parent.next_round(dev)?;
+        let next = parent.next_round(dev)?;
         (
-            candidate,
+            next.candidate,
             origin.edit.clone(),
             Some(Previous {
                 workspace: id.clone(),
-                anchor,
+                anchor: next.anchor,
             }),
+            next.conversations,
         )
     } else {
         let (snapshot, _) = ci::capture_project(
@@ -40,8 +53,9 @@ pub(super) fn edit(dev: &Device, args: &Edit) -> Result<Saved> {
             &config.test,
             config.dependencies.as_ref(),
         )?;
-        (snapshot, args.edit.clone(), None)
+        (snapshot, args.edit.clone(), None, BTreeMap::new())
     };
+    let assignments = talk::assign(dev, requests, on, &conversations)?;
     let origin = Origin {
         root,
         key,
@@ -50,6 +64,8 @@ pub(super) fn edit(dev: &Device, args: &Edit) -> Result<Saved> {
         edit,
         previous,
         goal: args.tool.goal.clone(),
+        assignments,
+        conversations,
         mode: args.mode,
         git: None,
         use_delegation: args.use_delegation,
@@ -89,6 +105,9 @@ pub(super) fn wrap(
     if config.dependencies.is_some() {
         config.outputs.push(ci::DEPENDENCY_REPORT.into());
     }
+    if !origin.assignments.is_empty() {
+        config.outputs.push(SESSION.into());
+    }
     config.outputs.extend(outputs);
     config
         .checks
@@ -116,8 +135,7 @@ pub(super) fn wrap(
     };
     let spec = json!({"baseline":base.id,"mode":origin.mode,"edit":origin.edit,"goal":origin.goal,
         "git":origin.git,"files":files});
-    let mut additions = Versions::new();
-    for (path, text) in [(RUNNER, WORKER.to_string()), (PLAN, spec.to_string())] {
+    for path in [RUNNER, PLAN] {
         ensure!(
             !base
                 .entries
@@ -125,22 +143,47 @@ pub(super) fn wrap(
                 .any(|e| e.path().eq_ignore_ascii_case(&format!("project/{path}"))),
             "reserved file in workspace: {path}"
         );
-        additions.insert(
-            path.to_owned(),
-            Some(TextFile {
-                text,
-                executable: false,
-            }),
-        );
     }
-    let source = ci::revise(
-        dev,
-        base,
-        &additions,
-        &config.test,
-        config.dependencies.as_ref(),
-    )?;
-    let saved = Saved::create(dev, origin, config, &source, on)?;
+    let revise = |base: &Snapshot, path: &str, text: String| {
+        let file = TextFile {
+            text,
+            executable: false,
+        };
+        ci::revise(
+            dev,
+            base,
+            &Versions::from([(path.to_owned(), Some(file))]),
+            &config.test,
+            config.dependencies.as_ref(),
+        )
+    };
+    let assigned = origin.assignments.clone();
+    let saved = if assigned.is_empty() {
+        let runner = revise(base, RUNNER, WORKER.into())?;
+        let source = revise(&runner, PLAN, spec.to_string())?;
+        Saved::create(dev, origin, config.clone(), &source, on, None)?
+    } else {
+        // Workers share the project and runner. Only the recipient's own
+        // snapshot contains its instructions.
+        let shared = revise(base, RUNNER, SESSION_WORKER.into())?;
+        let project = ci::digest(origin.key.as_bytes());
+        let own = |device: &str, _: &str, mut policy: Policy| {
+            let task = assigned
+                .iter()
+                .find(|a| a.device == device)
+                .context("a target has no assignment")?;
+            let scope = task.scope(&project);
+            let mut plan = spec.clone();
+            plan["goal"] = json!(task.goal);
+            plan["session"] = json!(scope);
+            plan["session"]["timeout_secs"] = json!(config.timeout_secs);
+            policy.snapshot = revise(&shared, PLAN, plan.to_string())?.id;
+            policy.session = Some(scope);
+            policy.validate()?;
+            Ok(policy)
+        };
+        Saved::create(dev, origin, config.clone(), &shared, on, Some(&own))?
+    };
     if let Some(temp) = history {
         fs::rename(
             temp.path().join("history.git"),

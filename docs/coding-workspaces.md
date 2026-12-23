@@ -45,7 +45,54 @@ sundancer cow run --on @local,@arch --git --edit src/cache.py -- python3 tools/f
 sundancer cow run --on @local,@arch --git --mode agents --agent codex --goal 'Fix the cache eviction test. Run the focused suite.' --edit src/cache.py
 ```
 
-These are alternative requests. Each worker receives the same command or goal. Direct different work by reading `SUNDANCER_COW_DEVICE`, `SUNDANCER_COW_MODE` and `SUNDANCER_COW_EDIT` (a JSON array). The latter lists the only paths whose changes can come back. For a separate result, use `--output metrics.json` and write the file in `SUNDANCER_OUTPUT_DIR`. Arguments are literal, with no shell expansion. In a named agent run the goal goes to stdin. Install and sign in to `codex` or `claude` on the selected workers first. Each client can use model quota and share inputs with its provider.
+These are alternative requests. Each worker receives the same command or goal. For different goals, [direct each agent](#direct-each-agent). A command can branch by reading `SUNDANCER_COW_DEVICE`, `SUNDANCER_COW_MODE` and `SUNDANCER_COW_EDIT` (a JSON array). The latter lists the only paths whose changes can come back. For a separate result, use `--output metrics.json` and write the file in `SUNDANCER_OUTPUT_DIR`. Arguments are literal, with no shell expansion. In a named agent run the goal goes to stdin. Install and sign in to `codex` or `claude` on the selected workers first. Each client can use model quota and share inputs with its provider.
+
+## Direct each agent
+
+Give every selected device its own client and goal. Update Sundancer on all of them first, and sign in to each client on its own device.
+
+```sh
+sundancer cow run --git --mode agents --on @local,@arch --edit policy.py \
+  --assign '@local=codex:Keep FIFO order. Run the fixed replay.' \
+  --assign '@arch=claude:Prefer requests that load the fewest cold experts. Run the same replay.'
+```
+
+The text after the first `=` and `:` is passed on unchanged. For long goals, use `--assignments FILE`, or `--assignments -` for standard input, with a JSON array.
+
+```json
+[{"on": "@local", "agent": "codex", "goal": "Keep FIFO order."},
+ {"on": "@arch", "agent": "claude", "goal": "Reduce cold loads."}]
+```
+
+The review lists each recipient, goal, conversation and message limit. A worker's snapshot holds its own goal and no other. Set `parallelism` in `sundancer.json` to at least the number of devices to run them together.
+
+While an agent works, add an instruction for that device only.
+
+```sh
+sundancer cow tell EDIT_ID @arch 'Keep the original order on ties.' --message-id arch-tie-1
+sundancer cow status EDIT_ID
+sundancer cow finish EDIT_ID @arch
+```
+
+| Message state | Meaning |
+| --- | --- |
+| `queued` | Stored on the worker. Codex adds it to the active turn if it can. Claude Code takes it at its next step or next turn. |
+| `sent`, `acknowledged` | Given to the client, then confirmed by it. |
+| `completed` | The turn that included it ended successfully. |
+| `failed`, `needs_review` | Not carried out, or the client stopped before the outcome was known. Sundancer never resends it by itself. |
+
+If `tell` reports `unconfirmed`, repeat it with the same message ID. The worker keeps one copy, and refuses the same ID with different text. Each device accepts up to 16 messages of 8 KiB. It returns its result after 10 quiet seconds, or when you use `finish`. Messages never extend the original time limit, change the files or start another device.
+
+To continue, resolve any conflict and start the next round from the finished one. Each device resumes its own conversation in a fresh copy of the merged files.
+
+```sh
+sundancer cow run --from EDIT_ID --mode agents --on @arch \
+  --assign '@arch=claude:Use the tie case from before. Check duplicate experts too.'
+```
+
+A device left out of a round keeps its conversation for a later one. Keep the same client on each device, or start over with `--new-session @arch`. You also need `--new-session` if the worker lost its history, was paired again, or already moved on in another round. That includes a device that succeeded in a round where another one failed. `sundancer cow list` shows the workspaces of the current project.
+
+In the terminal, [Code mode](tui.md#direct-coding-agents) lets the master do this from plain language.
 
 ## Share one baseline
 
@@ -101,4 +148,5 @@ Apply only updates the reviewed files in the original worktree. It leaves your i
 
 - Select 1–32 exact UTF-8 paths, with up to 96 KiB of baseline text in total. Each returned text file is limited to 96 KiB and each serialized edit response to 128 KiB. New files need an existing captured parent. Hidden paths, links, excluded names and binary edits are rejected. The CI snapshot limits include the runner and plan.
 - The project copy isolates changes to files inside that copy. A native command retains the worker account's file, network and process permissions. It can access other paths. Use dedicated accounts for untrusted work. Review commands and conflict contents before sharing. Git object checks establish consistency of returned edits without proving that a worker ran a particular computation.
+- An assigned agent's session ID, credentials and raw tool output stay on its worker. The controller receives message states, a reply of up to 2 KiB and the checked files. Treat a reply as untrusted text. Each client saves its history in its own directory, under its own retention rules.
 - [Opt-in MCP tools](mcp.md#coding-workspaces) can prepare, start, inspect, refine, resolve and test. Final write-back uses the CLI or terminal. Keep the controller home private. It contains file versions, approvals and, with `--git`, a separate repository of the shared inputs.

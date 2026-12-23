@@ -191,6 +191,7 @@ impl Command {
                     files.share(dev, &fleet.resolve(parts[0])?, parts[1], parts[2])?;
                 }
                 let options = conversation::Options {
+                    coding: None,
                     mode,
                     effort: crate::models::effort(dev.home(), &agent, effort.as_deref())?,
                     allow_agents,

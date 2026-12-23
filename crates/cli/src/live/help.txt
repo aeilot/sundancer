@@ -46,6 +46,8 @@ Native scripts use the worker account with no OS sandbox. Read all source with �
 
 F2   /dashboard [devices|activity|approvals|system]   Devices, work, approvals and settings
 /project [remember|on @local @arch|config]   Remember this project and its targets
+/cow   ·   /cow list   ·   /cow use ID|new|off   Direct one coding workspace with the master
+/cow tell ID @arch 'TEXT'   ·   /cow finish ID @arch   ·   /cow status ID
 /ci [@device…|status|resume|renew]   ·   /ci pending
 /approvals @arch [ID]   ·   /approvals approve ID --worker @arch
 /approvals auto @worker [@claude|@codex] [ID]

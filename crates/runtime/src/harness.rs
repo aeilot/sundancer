@@ -38,6 +38,11 @@ pub(crate) fn attempt(task: &str) -> Result<String> {
     Ok(format!("direct-{task}-1"))
 }
 
+/// The worker's definite refusal. `None` or `BUSY` leaves the outcome open.
+pub fn refusal(err: &anyhow::Error) -> Option<&str> {
+    client::failure_code(err).filter(|code| *code != "BUSY")
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct List {
@@ -218,6 +223,71 @@ impl<'a> Harness<'a> {
         ids(&[mission])?;
         let status = self.worker.status(mission, &attempt(task)?).await?;
         self.receipt(mission, task, status)
+    }
+
+    async fn session(&self, method: &str, body: Value) -> Result<Value> {
+        self.worker.call(method, body).await
+    }
+
+    /// Confirm that the client is installed and that a conversation to be
+    /// continued is still there. Older workers answer `UNSUPPORTED`.
+    pub async fn check_session(
+        &self,
+        mission: &str,
+        session: &crate::session::Scope,
+    ) -> Result<Value> {
+        ids(&[mission])?;
+        self.session(
+            "session.check",
+            json!({"mission_id":mission,"session":session}),
+        )
+        .await
+    }
+
+    /// Repeating the same ID and text returns the original delivery. A reply
+    /// means the worker has stored the message, not that a client read it.
+    pub async fn tell(
+        &self,
+        mission: &str,
+        task: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Value> {
+        ids(&[mission, message])?;
+        let reply = self
+            .session(
+                "session.send",
+                json!({"mission_id":mission,"attempt_id":attempt(task)?,
+                    "message_id":message,"text":text}),
+            )
+            .await?;
+        let digest = crate::project::digest(text.as_bytes());
+        ensure!(
+            reply["messages"].as_array().is_some_and(|rows| rows
+                .iter()
+                .any(|m| m["id"] == message && m["sha256"] == digest.as_str())),
+            "worker did not confirm this message"
+        );
+        Ok(reply)
+    }
+
+    pub async fn session_status(&self, mission: &str, task: &str) -> Result<Value> {
+        ids(&[mission])?;
+        self.session(
+            "session.status",
+            json!({"mission_id":mission,"attempt_id":attempt(task)?}),
+        )
+        .await
+    }
+
+    /// Accept no further messages. Work already accepted still completes.
+    pub async fn finish_session(&self, mission: &str, task: &str) -> Result<Value> {
+        ids(&[mission])?;
+        self.session(
+            "session.finish",
+            json!({"mission_id":mission,"attempt_id":attempt(task)?}),
+        )
+        .await
     }
 
     pub async fn cancel(&self, mission: &str, task: &str) -> Result<Value> {

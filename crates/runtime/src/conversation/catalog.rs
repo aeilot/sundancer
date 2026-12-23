@@ -132,6 +132,11 @@ pub(super) async fn collect(
             "load_1m":r["load_1m"],"runtimes":r["runtimes"], "cpu_model":r["cpu_model"],
             "running":r["running"],"queued":r["queued"], "recent_attempts":attempts}),
         );
+        if options.mode == super::Mode::Code
+            && let Some(device) = devices.last_mut()
+        {
+            device["coding_agents"] = c["agent_sessions"].clone();
+        }
         let programs: Vec<ProgramInfo> = serde_json::from_value(data["programs"].clone())?;
         for g in programs {
             // Automatic proposals cannot invent permission to exchange files.

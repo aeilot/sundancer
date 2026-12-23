@@ -22,7 +22,109 @@ fn name(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+/// One device's conversation, with what was sent and what came back.
+fn session(item: &Value, lines: &mut Vec<String>) {
+    let s = &item["session"];
+    if s.is_object() {
+        let mut row = format!("  Session   {}   {}", name(&s["agent"]), name(&s["stage"]));
+        for (on, text) in [
+            (s["resumed"] == true, "continued"),
+            (s["accepting"] == true, "accepts messages"),
+            (s["resumable"] == true, "can be continued"),
+            (s["observed"] == "saved", "last known state"),
+        ] {
+            if on {
+                row.push_str(&format!("   ·   {text}"));
+            }
+        }
+        lines.push(row);
+    }
+    let sent = &item["sent"];
+    for m in rows(&s["messages"]) {
+        let text = rows(sent)
+            .find(|n| n["id"] == m["id"])
+            .map_or("", |n| name(&n["text"]));
+        lines.push(format!(
+            "  Message   {}   {}   {}   {}",
+            name(&m["id"]),
+            name(&m["state"]),
+            name(&m["detail"]),
+            json!(text)
+        ));
+    }
+    for n in rows(sent)
+        .filter(|n| n["stored"] != true && !rows(&s["messages"]).any(|m| m["id"] == n["id"]))
+    {
+        lines.push(format!(
+            "  Message   {}   unconfirmed   {}",
+            name(&n["id"]),
+            n["text"]
+        ));
+    }
+    if let Some(reply) = s["reply"].as_str() {
+        lines.push("  Reply (untrusted)".into());
+        lines.extend(reply.lines().map(|l| format!("    {l}")));
+    }
+    for text in [&s["error"], &item["session_note"]] {
+        if let Some(text) = text.as_str() {
+            lines.push(format!("  {text}"));
+        }
+    }
+}
+
+fn delivery(body: &Value) -> String {
+    let state = body["delivery"]["state"]
+        .as_str()
+        .unwrap_or_else(|| name(&body["state"]));
+    [
+        name(&body["on"]),
+        name(&body["message_id"]),
+        state,
+        name(&body["delivery"]["detail"]),
+        name(&body["reason"]),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("   ")
+}
+
+fn printable(lines: Vec<String>) -> Vec<String> {
+    lines.iter().map(|s| visible(s)).collect()
+}
+
 pub(crate) fn lines(body: &Value) -> Vec<String> {
+    if body["state"] == "messages" {
+        let mut lines = vec![name(&body["workspace"]).to_owned()];
+        lines.extend(rows(&body["results"]).map(delivery));
+        lines.push(format!("next   {}", name(&body["next"])));
+        return printable(lines);
+    }
+    if body["state"] == "workspaces" {
+        let mut lines = vec![format!("COW   ·   {}", name(&body["root"]))];
+        for w in rows(&body["workspaces"]) {
+            lines.push(format!(
+                "{}   {}   {}   {}",
+                name(&w["workspace"]),
+                name(&w["role"]["kind"]),
+                name(&w["state"]),
+                w["edit"]
+            ));
+            for d in rows(&w["devices"]) {
+                lines.push(format!(
+                    "  {}   {}   {}   {}",
+                    name(&d["alias"]),
+                    name(&d["state"]),
+                    name(&d["agent"]),
+                    name(&d["goal"])
+                ));
+            }
+        }
+        if lines.len() == 1 {
+            lines.push("No workspaces in this project.".into());
+        }
+        return printable(lines);
+    }
     let mut lines = vec![
         format!(
             "COW   ·   {}   ·   {}   ·   {}",
@@ -32,7 +134,10 @@ pub(crate) fn lines(body: &Value) -> Vec<String> {
         ),
         format!("{}   {}", name(&body["workspace"]), name(&body["root"])),
     ];
-    for key in ["warning", "agent_warning"] {
+    if body["on"].is_string() {
+        lines.push(delivery(body));
+    }
+    for key in ["warning", "agent_warning", "message_scope"] {
         if let Some(text) = body[key].as_str() {
             lines.push(text.into());
         }
@@ -74,6 +179,20 @@ pub(crate) fn lines(body: &Value) -> Vec<String> {
             name(&tested["pipeline"]),
             name(&body["candidate"])
         ));
+    }
+    if body["policy"].is_object() {
+        for a in rows(&body["assignments"]) {
+            lines.push(format!(
+                "{}   {}   {}",
+                name(&a["alias"]),
+                name(&a["agent"]),
+                match a["from"].as_str() {
+                    Some(from) => format!("continues {from}"),
+                    None => "new conversation".into(),
+                }
+            ));
+            lines.extend(name(&a["goal"]).lines().map(|l| format!("  {l}")));
+        }
     }
     if let Some(cmd) = body["goal"].as_str() {
         lines.push(format!("Goal   {}", json!(cmd)));
@@ -133,6 +252,7 @@ pub(crate) fn lines(body: &Value) -> Vec<String> {
         if !item["task"].is_null() {
             lines.push(format!("  {}", name(&item["task"])));
         }
+        session(item, &mut lines);
     }
     for key in ["delegated_reviews", "resolutions"] {
         if body[key]
@@ -189,7 +309,7 @@ pub(crate) fn lines(body: &Value) -> Vec<String> {
             ));
         }
     }
-    lines.iter().map(|s| visible(s)).collect()
+    printable(lines)
 }
 
 #[cfg(test)]

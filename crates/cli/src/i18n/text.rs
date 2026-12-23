@@ -1,5 +1,15 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 text_catalog! {
+    "Code" => ["编程", "編程", "コード", "코드", "Código"],
+    "Messages to coding agents" => ["发给编程 Agent 的消息", "傳給編程 Agent 的訊息", "コーディングエージェントへのメッセージ", "코딩 에이전트에 보낸 메시지", "Mensajes a los agentes de código"],
+    "Ask the master to coordinate one workspace. Shift+Tab leaves Code." => ["让 Master 协调一个工作区。按 Shift+Tab 离开编程模式。", "讓 Master 協調一個工作區。按 Shift+Tab 離開編程模式。", "マスターに一つのワークスペースを任せます。Shift+Tab でコードを終了。", "마스터가 작업 공간 하나를 조율합니다. Shift+Tab으로 코드 모드를 나갑니다.", "El maestro coordina un espacio de trabajo. Shift+Tab sale de Código."],
+    "Coding workspace closed. Its agents keep working." => ["已退出编程工作区，其中的 Agent 会继续工作。", "已離開編程工作區，其中的 Agent 會繼續工作。", "ワークスペースを閉じました。エージェントは作業を続けます。", "작업 공간을 닫았습니다. 에이전트는 계속 작업합니다.", "Espacio cerrado. Sus agentes siguen trabajando."],
+    "New coding workspace. Tell the master who should do what." => ["新的编程工作区。告诉 Master 每台设备做什么。", "新的編程工作區。告訴 Master 每部裝置做什麼。", "新しいワークスペースです。各端末の担当をマスターに伝えてください。", "새 작업 공간입니다. 각 장치가 할 일을 마스터에게 알려 주세요.", "Nuevo espacio de código. Indica al maestro qué hará cada equipo."],
+    "Direct your coding agents" => ["给编程 Agent 分派或追加任务", "給編程 Agent 分派或追加任務", "コーディングエージェントに指示", "코딩 에이전트에 지시", "Dirige a tus agentes de código"],
+    "Choose a coding workspace with /cow use first." => ["请先用 /cow use 选择编程工作区。", "請先用 /cow use 選擇編程工作區。", "先に /cow use でワークスペースを選んでください。", "먼저 /cow use로 작업 공간을 선택하세요.", "Elige antes un espacio con /cow use."],
+    "Also sends each coding agent's task, messages, status and last reply." => ["还会发送各编程 Agent 的任务、消息、状态和最近回复。", "還會傳送各編程 Agent 的任務、訊息、狀態和最近回覆。", "各エージェントのタスク、メッセージ、状態、最新の返答も送信します。", "각 코딩 에이전트의 작업, 메시지, 상태 및 마지막 답변도 보냅니다.", "También envía la tarea, los mensajes, el estado y la última respuesta de cada agente."],
+    "Messages to agents you already approved are delivered at once. New work, tests and write-back open a review." => ["发给已批准 Agent 的消息会立即送达。新任务、复测和写回仍需审阅。", "傳給已核准 Agent 的訊息會立即送達。新任務、複測和寫回仍需審閱。", "承認済みエージェントへのメッセージは即時送信します。新規作業、再テスト、書き戻しは確認します。", "승인된 에이전트에는 메시지를 바로 보냅니다. 새 작업, 재테스트 및 적용은 검토합니다.", "Los mensajes a agentes aprobados se entregan al momento. El trabajo nuevo, las pruebas y la escritura requieren revisión."],
+    "Next messages in this scope send on Enter. O sends text once." => ["此范围内的后续消息按 Enter 直接发送。O 仅发送本次。", "此範圍內的後續訊息按 Enter 直接傳送。O 僅傳送本次。", "この範囲の次のメッセージは Enter で送信。O は今回のみ。", "이 범위의 다음 메시지는 Enter로 전송됩니다. O는 이번만 보냅니다.", "Los siguientes mensajes se envían con Enter. O envía solo este."],
     "S Grant + run   Y Grant   Esc" => ["S 授权并运行   Y 仅授权   Esc","S 授權並執行   Y 僅授權   Esc","S 許可して実行   Y 許可   Esc","S 승인 후 실행   Y 승인   Esc","S Aprobar y ejecutar   Y Aprobar   Esc"],
     "S grants and starts this local plan now. Y grants access only." => [
         "按 S 授权并立即启动此本机计划。按 Y 仅授权。",

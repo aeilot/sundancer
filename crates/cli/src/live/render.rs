@@ -1555,6 +1555,9 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         row(f, r, footer, Line::from(spans));
     } else if !a.editor.open() && !a.editor.text.starts_with('/') {
         let mut modes = vec![Compose::Chat, Compose::Plan];
+        if a.coding.is_some() {
+            modes.push(Compose::Code);
+        }
         if a.current.is_some() {
             modes.push(Compose::Analyze);
         }
@@ -1598,6 +1601,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
                     ui_text!("Ask your master agent")
                 }
                 Compose::Chat => ui_text!("Ask a question or discuss a goal"),
+                Compose::Code => ui_text!("Direct your coding agents"),
                 Compose::Analyze => ui_text!("Ask about this run’s results"),
                 Compose::FollowUp if r.width < 42 => {
                     ui_text!("Ask with the last answer")

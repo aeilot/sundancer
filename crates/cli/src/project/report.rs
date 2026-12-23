@@ -24,7 +24,7 @@ fn verify(
             && r["grant"] == rec.id
             && r["args"] == json!(stage.args)
             && r["program_digest"] == json!(stage.digest)
-            && r["program_snapshot"] == rec.policy.snapshot,
+            && r["program_snapshot"] == rec.targets[index].request.policy.snapshot,
         "receipt does not match the approved worker, inputs or command"
     );
     let mut dependencies = Value::Null;

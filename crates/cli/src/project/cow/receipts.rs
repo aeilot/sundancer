@@ -123,8 +123,11 @@ impl Saved {
         let run = self.rec.run.as_ref().context("missing edit run")?;
         for (i, target) in self.rec.targets.iter().enumerate() {
             let worker = &mut report["workers"][i];
-            let stage = worker["stage"].as_str().context("missing worker stage")?;
-            let artifact = db.artifact(&run.id, stage, "cow.json")?;
+            let stage = worker["stage"]
+                .as_str()
+                .context("missing worker stage")?
+                .to_owned();
+            let artifact = db.artifact(&run.id, &stage, "cow.json")?;
             let text = artifact["content"]
                 .as_str()
                 .context("expected UTF-8 changes")?;
@@ -141,6 +144,10 @@ impl Saved {
                 &worker["task"],
                 snapshot.entries.len() - 1,
             )?;
+            if let Some(task) = origin.assignment(&target.request.worker) {
+                let artifact = db.artifact(&run.id, &stage, SESSION)?;
+                worker["session"] = self.receipt(i, task, &worker["task"], &artifact["content"])?;
+            }
             worker["changed"] = json!(changes.keys().collect::<Vec<_>>());
             ensure!(
                 patches.insert(target.alias.clone(), changes).is_none(),

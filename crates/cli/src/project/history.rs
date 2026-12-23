@@ -35,6 +35,20 @@ impl History {
         Ok(dest)
     }
 
+    /// The only fields an assignment may vary between workers are its own
+    /// snapshot and its own conversation. Everything else stays shared.
+    fn bound(&self, policy: &Policy, target: &Destination) -> Result<Policy> {
+        let mut dest = self.destination(policy, &target.alias)?;
+        let actual = &target.request.policy;
+        if actual.session.is_some() {
+            ensure!(self.worker_arg, "only editing workers take assignments");
+            dest.snapshot.clone_from(&actual.snapshot);
+            dest.session.clone_from(&actual.session);
+            dest.validate()?;
+        }
+        Ok(dest)
+    }
+
     pub fn lock(&self) -> Result<File> {
         let path = self.dir.join("writer.lock");
         let file = match File::create_new(&path) {
@@ -121,6 +135,9 @@ pub(super) struct Record {
     pub run: Option<Run>,
 }
 
+/// Gives one worker its private instructions, by device ID and alias.
+pub(super) type Assign<'a> = &'a dyn Fn(&str, &str, Policy) -> Result<Policy>;
+
 impl Record {
     pub fn prepare(
         dev: &Device,
@@ -128,6 +145,7 @@ impl Record {
         config: Config,
         source: &Snapshot,
         on: &[String],
+        assign: Option<Assign<'_>>,
     ) -> Result<Self> {
         let fleet = Fleet::read(dev)?;
         let defaults = if on.is_empty() {
@@ -152,13 +170,17 @@ impl Record {
             let alias = format!("@{}", fleet.label(&worker));
             let worker_rev = dev.member(&worker)?;
             let share = (worker != controller).then(|| format!("sh-{}", Uuid::new_v4().simple()));
+            let mut dest = history.destination(&policy, &alias)?;
+            if let Some(assign) = assign {
+                dest = assign(&worker, &alias, dest)?;
+            }
             let request = Offer {
                 id: id.clone(),
                 controller: controller.clone(),
                 controller_rev,
                 worker,
                 worker_rev,
-                policy: history.destination(&policy, &alias)?,
+                policy: dest,
                 share,
                 expires_ms,
             };
@@ -197,6 +219,21 @@ impl Record {
                 )
             })
             .collect::<Vec<_>>();
+        if self.assigned() {
+            let own = self
+                .targets
+                .iter()
+                .map(|t| (&t.request.policy.snapshot, &t.request.policy.session))
+                .collect::<Vec<_>>();
+            return Ok(ci::digest(&serde_json::to_vec(&(
+                "sundancer/cow/revision/2",
+                history.key()?,
+                &self.config,
+                &self.policy,
+                members,
+                own,
+            ))?));
+        }
         Ok(ci::digest(&serde_json::to_vec(&(
             if history.worker_arg {
                 "sundancer/cow/revision/1"
@@ -208,6 +245,13 @@ impl Record {
             &self.policy,
             members,
         ))?))
+    }
+
+    /// Workers hold different instructions instead of one shared snapshot.
+    pub fn assigned(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|t| t.request.policy.session.is_some())
     }
 
     pub fn token(&self, prior: Option<&Self>, operation: &str) -> Result<String> {
@@ -240,7 +284,8 @@ impl Record {
             ensure!(
                 o.controller == controller
                     && o.id == self.id
-                    && o.policy == history.destination(&self.policy, &target.alias)?
+                    && o.policy == history.bound(&self.policy, target)?
+                    && o.policy.session.is_some() == self.assigned()
                     && seen.insert(&o.worker),
                 "CI request no longer matches the controller"
             );
@@ -284,7 +329,7 @@ impl Record {
                     agent: None,
                 }],
                 requires: Requirements {
-                    snapshot: Some(self.policy.snapshot.clone()),
+                    snapshot: Some(t.request.policy.snapshot.clone()),
                     os: Some(os.clone()),
                     arch: Some(arch.clone()),
                     ..Default::default()

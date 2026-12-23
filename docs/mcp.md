@@ -55,7 +55,19 @@ Start a separate stdio server with `sundancer mcp --cow-project /absolute/projec
 | `cow_preview`, `cow_refine` | Prepare a run for explicit `on` targets. Set `git` to true for independent Git worktrees. Supply `edit` on the first round and the prior `id` on later rounds. |
 | `cow_start`, `cow_resume`, `cow_status` | Accept an exact preview with its confirmation, resume that same request, or inspect it. One execution per worker. |
 | `cow_diff`, `cow_resolve`, `cow_test` | Review changes, propose a resolution, or prepare the configured project tests. A test has its own workspace ID and confirmation. |
+| `cow_list` | List this project's workspaces with each device's state and task. Use it after a restart. |
+| `cow_tell`, `cow_finish` | With `--allow-agents`, send text to one device's running agent, or stop accepting messages and collect its result. Reuse `message_id` to retry. |
 | `cow_delegate` | With `--allow-agents`, prepare a one-file conflict assignment to a selected device. |
+
+With `--allow-agents`, replace `agent` and `goal` with `assignments` to give each device its own work. List every device in `on` exactly once.
+
+```json
+{"mode": "agents", "git": true, "on": ["@local", "@arch"], "edit": ["policy.py"],
+ "assignments": [{"on": "@local", "agent": "codex", "goal": "Keep FIFO order."},
+                 {"on": "@arch", "agent": "claude", "goal": "Reduce cold loads."}]}
+```
+
+After `cow_start`, call `cow_tell` with `id`, `on`, `message_id` and `text`. Read `cow_status` for delivery and replies. `cow_refine` accepts `assignments` too and resumes each device's conversation. Set `fresh` on an assignment to start over. See [message states and limits](coding-workspaces.md#direct-each-agent).
 
 **Trust the client with native execution.** A literal `argv` can start any program permitted to the worker account, including an agent. The `--allow-agents` switch exposes the built-in agent workflow. It does not filter arbitrary commands. With `--allow-approvals`, `use_delegation` can exercise a matching existing worker delegation. See [approval tools](approvals.md#agent-tools-and-fixed-commands).
 

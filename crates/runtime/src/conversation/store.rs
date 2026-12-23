@@ -44,6 +44,8 @@ pub struct Turn {
     pub decisions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<super::coding::Coding>,
 }
 
 /// A private transcript is not a shared mission log. The same mission name
@@ -84,6 +86,10 @@ impl Conversation {
         ) STRICT;
         CREATE TABLE IF NOT EXISTS terminal_focus (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), mission TEXT
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS coding_workspaces (
+            position INTEGER PRIMARY KEY, mission TEXT NOT NULL, workspace TEXT NOT NULL,
+            UNIQUE(mission,workspace)
         ) STRICT;",
         )?;
         Ok(db)
@@ -240,6 +246,7 @@ impl Conversation {
             state: "thinking".into(),
             plan: None,
             request_device: None,
+            coding: None,
             decision: Value::Null,
             usage: Value::Null,
         };
@@ -390,6 +397,7 @@ impl Conversation {
             decision: Value::Null,
             usage: Value::Null,
             request_device: None,
+            coding: None,
         };
         // The prefix contains a character forbidden in user request keys.
         db.db.execute(
@@ -419,6 +427,27 @@ impl Conversation {
             "draft no longer pending"
         );
         Ok(())
+    }
+
+    /// Remember that this chat coordinates a coding workspace. This is local
+    /// navigation. It never approves, starts or addresses anything.
+    pub fn link_coding(&self, workspace: &str) -> Result<()> {
+        ensure!(valid_id(workspace), "invalid coding workspace");
+        self.db.execute(
+            "INSERT OR REPLACE INTO coding_workspaces(mission,workspace) VALUES(?1,?2)",
+            [self.mission.as_str(), workspace],
+        )?;
+        Ok(())
+    }
+
+    /// This chat's coding workspaces, most recently used first.
+    pub fn coding(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(
+            "SELECT workspace FROM coding_workspaces WHERE mission=?1 ORDER BY position DESC LIMIT 50",
+        )?;
+        Ok(stmt
+            .query_map([&self.mission], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// The immutable server-side plan is the only plan that can be approved.
@@ -514,6 +543,9 @@ impl Conversation {
                     "samples":experiment.recipe.samples().ok()
                 });
             }
+            if let Some(coding) = t.coding {
+                item["coding"] = coding.brief(labels);
+            }
             if t.state == "accepted" {
                 item["pipeline"] = json!(t.id);
             }
@@ -553,7 +585,7 @@ impl Conversation {
     }
 }
 
-fn short(s: &str) -> String {
+pub(super) fn short(s: &str) -> String {
     let mut out: String = s.chars().take(1000).collect();
     if out.len() < s.len() {
         out.push('…');

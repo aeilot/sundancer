@@ -46,6 +46,8 @@ C 비공개 초대 복사   ·   M 수동   ·   V 표시   ·   /join 붙여넣
 
 F2   /dashboard [devices|activity|approvals|system]   기기, 작업, 승인, 설정
 /project [remember|on @local @arch|config]   프로젝트 및 대상 기기 저장
+/cow   ·   /cow list   ·   /cow use ID|new|off   마스터로 작업 공간 조율
+/cow tell ID @arch 'TEXT'   ·   /cow finish ID @arch   ·   /cow status ID
 /ci [@device…|status|resume|renew]   ·   /ci pending
 /approvals @arch [ID]   ·   /approvals approve ID --worker @arch
 /approvals auto @worker [@claude|@codex] [ID]

@@ -5,6 +5,19 @@ pub(super) fn scope(policy: &Policy, snapshot: &Snapshot) -> Result<Value> {
     policy.check_manifest(&manifest)?;
     let mut value = json!({"policy":policy,"files":manifest.entries,"argv":policy.args(),
         "runner":"/bin/sh ci.sh","warning":"Native execution has full worker account permissions. No OS sandbox. Review all source and build hooks."});
+    if let Some(session) = &policy.session {
+        value["conversation"] = json!(format!(
+            "{}{}. This controller may send up to {} messages of {} bytes while the task runs. Each may use model quota.",
+            session.agent,
+            if session.after.is_some() {
+                " continues its own conversation"
+            } else {
+                " starts a new conversation"
+            },
+            session.max_messages,
+            session.max_bytes
+        ));
+    }
     if let Some(deps) = &policy.dependencies {
         value["dependency_lock_sha256"] = json!(ci::lock_digest(snapshot)?);
         if !deps.offline {
@@ -132,6 +145,9 @@ fn review(v: &Value) -> Result<()> {
     )?;
     if let Some(worker) = v["worker"].as_str() {
         writeln!(out, "Worker      {worker}")?;
+    }
+    if let Some(scope) = v["conversation"].as_str() {
+        writeln!(out, "{warn}Agent       {scope}{warn:#}")?;
     }
     if let Some(items) = v["targets"].as_array() {
         for t in items {

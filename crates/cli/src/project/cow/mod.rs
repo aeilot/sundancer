@@ -3,9 +3,11 @@
 pub(crate) mod agent;
 mod display;
 mod integration;
+pub(crate) mod master;
 mod prepare;
 mod receipts;
 mod session;
+mod talk;
 
 use super::*;
 use clap::ValueEnum;
@@ -19,6 +21,8 @@ use std::{
     process::Stdio,
 };
 use sundancer_runtime::{Ledger, project::TextFile, strata::Entry};
+pub(crate) use talk::Request as Assign;
+use talk::{Assignment, Thread};
 
 const RUNNER: &str = "sundancer-cow.py";
 const PLAN: &str = "sundancer-cow.json";
@@ -26,6 +30,16 @@ const WORKER: &str = concat!(
     include_str!("file_io.py"),
     "\n",
     include_str!("git_workspace.py"),
+    "\n",
+    include_str!("worker.py")
+);
+const SESSION: &str = "session.json";
+const SESSION_WORKER: &str = concat!(
+    include_str!("file_io.py"),
+    "\n",
+    include_str!("git_workspace.py"),
+    "\n",
+    include_str!("clients.py"),
     "\n",
     include_str!("worker.py")
 );
@@ -59,6 +73,10 @@ struct Tool {
 }
 
 impl Tool {
+    fn is_empty(&self) -> bool {
+        self.agent.is_none() && self.goal.is_none() && self.argv.is_empty()
+    }
+
     fn command(&self, mode: Mode, config: Option<&Config>) -> Result<Vec<String>> {
         let argv = if let (Some(agent), Some(goal)) = (&self.agent, &self.goal) {
             ensure!(mode == Mode::Agents, "--agent requires --mode agents");
@@ -122,8 +140,20 @@ struct Edit {
     output: Vec<String>,
     #[arg(long, value_enum, default_value = "central")]
     mode: Mode,
+    /// Give one device its own client and goal. Repeat for each target.
+    #[arg(long, value_name = "@DEVICE=AGENT:GOAL", conflicts_with_all = ["agent", "goal", "argv", "assignments"])]
+    assign: Vec<String>,
+    /// Read assignments as JSON from a file, or from standard input with -.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["agent", "goal", "argv"])]
+    assignments: Option<PathBuf>,
+    /// Start a new conversation on these assigned devices instead of continuing.
+    #[arg(long, value_delimiter = ',', value_name = "@DEVICE")]
+    new_session: Vec<String>,
     #[command(flatten)]
     tool: Tool,
+    /// Structured assignments from an MCP client or the built-in Master.
+    #[arg(skip)]
+    requests: Vec<Assign>,
 }
 
 #[derive(Args, Clone)]
@@ -163,6 +193,29 @@ enum Action {
     Resume { id: String },
     /// Inspect the saved review or verify existing results. Never starts work.
     Status { id: String },
+    /// List this project's workspaces and the state of each device.
+    List {
+        #[arg(long, default_value = ".", value_name = "DIR")]
+        project: PathBuf,
+    },
+    /// Send an instruction to one device while its agent is working.
+    Tell {
+        id: String,
+        #[arg(value_name = "@DEVICE")]
+        on: String,
+        /// Up to 8 KiB of text. Use - to read standard input.
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        /// Reuse this ID to retry the same message without sending it twice.
+        #[arg(long, value_name = "ID")]
+        message_id: Option<String>,
+    },
+    /// Stop accepting messages on one device and let it return its result.
+    Finish {
+        id: String,
+        #[arg(value_name = "@DEVICE")]
+        on: String,
+    },
     /// Combine verified changes with the current worktree without modifying it.
     Diff { id: String },
     /// Save a resolution in the integration candidate only.
@@ -221,6 +274,16 @@ impl Command {
                 "select the project in the terminal first"
             );
             args.project = root.to_owned();
+            if let Some(path) = &mut args.assignments {
+                ensure!(path != Path::new("-"), "use a file for assignments here");
+                *path = root.join(&*path);
+            }
+        }
+        if let Action::List { project } = &mut self.action {
+            *project = root.to_owned();
+        }
+        if let Action::Tell { text, .. } = &self.action {
+            ensure!(text != "-", "write the message here");
         }
         if let Action::Resolve { choice, .. } = &mut self.action
             && let Some(path) = &mut choice.file
@@ -246,6 +309,16 @@ impl Command {
             json: self.json,
             preview: false,
         })
+    }
+
+    /// The assigned edit that this command started, for the chat's record.
+    pub(crate) fn started<'a>(&self, body: &'a Value) -> Option<&'a str> {
+        (matches!(self.action, Action::Start { .. })
+            && body["state"] != "preview"
+            && body["role"]["kind"] == "edit"
+            && body["assignments"].is_array())
+        .then(|| body["workspace"].as_str())
+        .flatten()
     }
 
     pub(crate) fn confirms(&self) -> bool {
@@ -277,18 +350,29 @@ impl Command {
         if let Action::Run(args) = &self.action {
             return prepare::edit(dev, args)?.preview(dev);
         }
+        if let Action::List { project } = &self.action {
+            return talk::list(dev, project);
+        }
         let id = match &self.action {
-            Action::Run(_) => unreachable!(),
+            Action::Run(_) | Action::List { .. } => unreachable!(),
             Action::Start { id, .. }
             | Action::Resume { id }
             | Action::Status { id }
+            | Action::Tell { id, .. }
+            | Action::Finish { id, .. }
             | Action::Diff { id }
             | Action::Resolve { id, .. }
             | Action::Delegate { id, .. }
             | Action::Test { id, .. }
             | Action::Apply { id, .. } => id,
         };
-        let mut saved = Saved::open(dev, id, !matches!(self.action, Action::Status { .. }))?;
+        // Messages take their own lock, so a long start or review on one
+        // device cannot hold up an instruction to another.
+        let shared = matches!(
+            self.action,
+            Action::Status { .. } | Action::Tell { .. } | Action::Finish { .. }
+        );
+        let mut saved = Saved::open(dev, id, !shared)?;
         if let Some(root) = root {
             ensure!(
                 root == saved.session.origin.root,
@@ -297,8 +381,19 @@ impl Command {
             saved.session.origin.check_root(dev)?;
         }
         match &self.action {
-            Action::Run(_) => unreachable!(),
+            Action::Run(_) | Action::List { .. } => unreachable!(),
             Action::Status { .. } => saved.status(dev).await,
+            Action::Tell {
+                on,
+                text,
+                message_id,
+                ..
+            } => {
+                let text = talk::input(text)?;
+                let id = message_id.clone().unwrap_or_else(talk::message_id);
+                saved.tell(dev, on, &id, &text).await
+            }
+            Action::Finish { on, .. } => saved.finish(dev, on).await,
             Action::Start { confirm, .. } => match confirm {
                 None => saved.preview(dev),
                 Some(token) => saved.start(dev, Some(token)).await,
@@ -355,9 +450,14 @@ impl Command {
             }
         }
         ensure!(
-            value["state"] != "blocked"
+            !matches!(value["state"].as_str(), Some("blocked" | "unconfirmed"))
                 && (value["terminal"] != true || value["state"] == "succeeded"),
-            "workspace did not pass, inspect worker reports"
+            "{}",
+            if value["state"] == "unconfirmed" {
+                "delivery is unconfirmed, repeat the same command and message ID"
+            } else {
+                "workspace did not pass, inspect worker reports"
+            }
         );
         Ok(())
     }

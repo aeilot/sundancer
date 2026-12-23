@@ -104,6 +104,12 @@ pub(super) fn initial(origin: &Origin, snapshot: &Snapshot, base: &Versions) -> 
     Ok(())
 }
 
+pub(super) struct NextRound {
+    pub candidate: Snapshot,
+    pub anchor: Versions,
+    pub conversations: BTreeMap<String, Thread>,
+}
+
 struct Integration {
     plan: Plan,
     collected: Collected,
@@ -160,9 +166,13 @@ impl Saved {
         Ok(self.summary(&self.integration(dev)?))
     }
 
-    pub(super) fn next_round(&self, dev: &Device) -> Result<(Snapshot, Versions)> {
+    pub(super) fn next_round(&self, dev: &Device) -> Result<NextRound> {
         let integration = self.integration(dev)?;
-        Ok((self.candidate(dev, &integration)?, integration.plan.live))
+        Ok(NextRound {
+            candidate: self.candidate(dev, &integration)?,
+            conversations: self.conversations(&integration.collected.workers)?,
+            anchor: integration.plan.live,
+        })
     }
 
     pub(super) fn resolve(&mut self, dev: &Device, path: &str, choice: &Choice) -> Result<Value> {
@@ -290,6 +300,8 @@ impl Saved {
             git: None,
             previous: None,
             goal: tool.goal.clone(),
+            assignments: vec![],
+            conversations: BTreeMap::new(),
             use_delegation,
             role: Role::Resolver {
                 parent: self.session.id.clone(),
@@ -335,6 +347,8 @@ impl Saved {
             git: None,
             previous: None,
             goal: None,
+            assignments: vec![],
+            conversations: BTreeMap::new(),
             use_delegation,
             edit: vec![],
             role: Role::Test {
@@ -342,7 +356,7 @@ impl Saved {
                 pin: integration.plan.pin,
             },
         };
-        let test = Saved::create(dev, origin, config, &candidate, on)?;
+        let test = Saved::create(dev, origin, config, &candidate, on, None)?;
         self.session.test = Some(test.session.id.clone());
         self.save()?;
         Ok(test)

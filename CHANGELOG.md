@@ -4,6 +4,14 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.7.3](https://github.com/aeilot/sundancer/releases/tag/v1.7.3)
+
+- Give each device [its own client, goal and conversation](docs/coding-workspaces.md#direct-each-agent) with `--assign`, `--assignments` or MCP `assignments`. A worker receives only its own instructions.
+- Send an instruction to one agent while it works with `cow tell`, and close it with `cow finish`. A message ID makes a retry safe. `cow status` shows delivery, the last reply and whether the device still accepts messages.
+- Continue with `--from` to resume each device's own Codex or Claude Code conversation in a new private copy, including a device that skipped a round. Session IDs stay on the worker.
+- Choose a workspace with `/cow use` and direct both agents in plain language from the terminal's [Code mode](docs/tui.md#direct-coding-agents). Messages inside the approved scope go out at once. New work, tests and write-back still open a review.
+- Every participating device needs this version for assigned work. An older worker is named before anything starts. Workspaces prepared by 1.7.2 keep their confirmation and still run.
+
 ## [1.7.2](https://github.com/aeilot/sundancer/releases/tag/v1.7.2)
 
 - Run [copy-on-write coding workspaces](docs/coding-workspaces.md) with `sundancer cow` or `/cow`. A controller can issue literal commands or start one coding agent per device. Reuse a merged candidate across rounds with `--from`.

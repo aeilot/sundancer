@@ -47,6 +47,21 @@ def identity(file):
     return {"sha256": sha(file["text"].encode("utf-8")), "executable": file["executable"]}
 
 
+@contextlib.contextmanager
+def conversation(plan, task):
+    if not plan.get("session"):
+        yield None
+        return
+    talk = Conversation(plan["session"], task)
+    try:
+        yield talk
+    except BaseException as error:
+        talk.fail(error)
+        raise
+    finally:
+        talk.release()
+
+
 def worker():
     root = Path.cwd()
     plan = json.loads((root / "sundancer-cow.json").read_bytes())
@@ -54,8 +69,11 @@ def worker():
     argv = sys.argv[1:-1]
     output = Path(os.environ["SUNDANCER_OUTPUT_DIR"]).absolute()
     task = os.environ["SUNDANCER_TASK_ID"]
-    with tempfile.TemporaryDirectory(dir=root.parent, prefix=".cow-") as tmp:
-        tree = Path(tmp) / "project"
+    with tempfile.TemporaryDirectory(dir=root.parent, prefix=".cow-") as tmp, \
+            conversation(plan, task) as talk:
+        # A provider may tie its history to the working directory. Each round
+        # of a conversation gets a new tree at the same private path.
+        tree = talk.tree if talk else Path(tmp) / "project"
         history = None
         if plan["git"]:
             history = GitHistory(Path(tmp) / "history.git", plan["git"]["timestamp"])
@@ -72,7 +90,8 @@ def worker():
             env = dict(os.environ, PWD=str(tree), SUNDANCER_INPUT_DIR=str(tree),
                        SUNDANCER_COW_DEVICE=device, SUNDANCER_COW_MODE=plan["mode"])
             for name in list(env):
-                if name.startswith("GIT_") or name == "SUNDANCER_COW_GIT_BASE":
+                if (name.startswith(("GIT_", "SUNDANCER_SESSION_"))
+                        or name == "SUNDANCER_COW_GIT_BASE"):
                     del env[name]
             if history:
                 env["SUNDANCER_COW_GIT_BASE"] = base
@@ -82,8 +101,12 @@ def worker():
             else:
                 prompt = (f"You are {device} in a private project copy. Work in this directory. "
                           f"Only changes to {plan['edit']} can be returned. Do not commit or push.\n"
-                          + plan["goal"])
-                subprocess.run(argv, cwd=tree, env=env, input=prompt.encode("utf-8"), check=True)
+                          + (talk.reminder if talk else "") + plan["goal"])
+                if talk:
+                    talk.run(tree, env, prompt)
+                else:
+                    subprocess.run(argv, cwd=tree, env=env, input=prompt.encode("utf-8"),
+                                   check=True)
             if not os.path.samestat(os.fstat(fd), tree.lstat()):
                 raise ValueError("workspace was replaced")
             changes = {}
@@ -106,6 +129,8 @@ def worker():
             raise ValueError("edit response exceeds 128 KiB")
         with open(output / "cow.json", "xb") as result:
             result.write(payload)
+        if talk:
+            talk.complete(output, device)
 
 
 if __name__ == "__main__":

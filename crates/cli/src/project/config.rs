@@ -129,6 +129,7 @@ impl Config {
 
     pub fn policy(&self, snapshot: String) -> Policy {
         Policy {
+            session: None,
             mission: self.name.clone(),
             snapshot,
             test: self.test.clone(),
