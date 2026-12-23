@@ -56,9 +56,12 @@ pub(super) fn edit(dev: &Device, args: &Edit) -> Result<Saved> {
         (snapshot, args.edit.clone(), None, BTreeMap::new())
     };
     let assignments = talk::assign(dev, requests, on, &conversations)?;
+    let claude = args.tool.agent.as_deref() == Some("claude")
+        || assignments.iter().any(|a| a.agent == "claude");
     let origin = Origin {
         root,
         key,
+        test: config.plain_test().filter(|_| claude),
         config: config.clone(),
         baseline: base.id.clone(),
         edit,
@@ -134,7 +137,7 @@ pub(super) fn wrap(
         None
     };
     let spec = json!({"baseline":base.id,"mode":origin.mode,"edit":origin.edit,"goal":origin.goal,
-        "git":origin.git,"files":files});
+        "git":origin.git,"files":files,"test":origin.test});
     for path in [RUNNER, PLAN] {
         ensure!(
             !base
@@ -177,6 +180,9 @@ pub(super) fn wrap(
             plan["goal"] = json!(task.goal);
             plan["session"] = json!(scope);
             plan["session"]["timeout_secs"] = json!(config.timeout_secs);
+            if task.agent != "claude" {
+                plan["test"] = Value::Null;
+            }
             policy.snapshot = revise(&shared, PLAN, plan.to_string())?.id;
             policy.session = Some(scope);
             policy.validate()?;

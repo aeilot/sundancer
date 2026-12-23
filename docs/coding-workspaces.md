@@ -66,6 +66,8 @@ The text after the first `=` and `:` is passed on unchanged. For long goals, use
 
 The review lists each recipient, goal, conversation and message limit. A worker's snapshot holds its own goal and no other. Set `parallelism` in `sundancer.json` to at least the number of devices to run them together.
 
+Claude Code may run one command without asking, the `test` from `sundancer.json`, and the review shows it in full. Commands outside that follow the Claude Code settings on its device. A test command with spaces inside an argument, quotes or wildcards is not allowed in advance, so put it in a script such as `tests/check.sh`. Codex runs commands in its own workspace sandbox. An agent can edit the files its test runs, so treat this as a convenience and not a security boundary.
+
 While an agent works, add an instruction for that device only.
 
 ```sh

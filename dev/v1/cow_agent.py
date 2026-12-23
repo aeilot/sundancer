@@ -17,7 +17,8 @@ import sys
 
 client = Path(sys.argv[0]).name
 args = {"codex": ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-"],
-        "claude": ["-p", "--permission-mode", "acceptEdits"]}
+        "claude": ["-p", "--permission-mode", "acceptEdits", "--settings",
+                   '{"permissions":{"allow":["Bash(/bin/sh -eu tests/check.sh)"]}}']}
 assert sys.argv[1:] == args[client]
 assert os.environ["SUNDANCER_COW_MODE"] == "agents"
 assert Path(".git").is_file()

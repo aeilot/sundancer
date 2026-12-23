@@ -191,6 +191,7 @@ def mixed(lab):
         ws = preview["workspace"]
         assert [a["goal"] for a in preview["assignments"]] == [g["goal"] for g in goals]
         assert "16 more messages of 8 KiB" in preview["message_scope"] and preview["agent_warning"]
+        assert "exactly this command: python3 -B check.py." in preview["test_access"], preview
         snapshots = {t["snapshot"] for t in preview["targets"]}
         assert len(snapshots) == 2 and preview["policy"]["snapshot"] not in snapshots
         assert not any("SECRET" in json.dumps(t["argv"]) for t in preview["targets"])

@@ -47,12 +47,19 @@ def identity(file):
     return {"sha256": sha(file["text"].encode("utf-8")), "executable": file["executable"]}
 
 
+def claude_options(test):
+    """Allow one literal command. It still runs with this account's access."""
+    if not test:
+        return []
+    return ["--settings", encode({"permissions": {"allow": [f"Bash({test})"]}}).decode("utf-8")]
+
+
 @contextlib.contextmanager
 def conversation(plan, task):
     if not plan.get("session"):
         yield None
         return
-    talk = Conversation(plan["session"], task)
+    talk = Conversation(plan["session"], task, plan.get("test"))
     try:
         yield talk
     except BaseException as error:
@@ -101,11 +108,13 @@ def worker():
             else:
                 prompt = (f"You are {device} in a private project copy. Work in this directory. "
                           f"Only changes to {plan['edit']} can be returned. Do not commit or push.\n"
+                          + (f"To run the project's tests, use exactly: {plan['test']}\n"
+                             if plan.get("test") else "")
                           + (talk.reminder if talk else "") + plan["goal"])
                 if talk:
                     talk.run(tree, env, prompt)
                 else:
-                    subprocess.run(argv, cwd=tree, env=env, input=prompt.encode("utf-8"),
+                    subprocess.run([*argv, *claude_options(plan.get("test"))], cwd=tree, env=env, input=prompt.encode("utf-8"),
                                    check=True)
             if not os.path.samestat(os.fstat(fd), tree.lstat()):
                 raise ValueError("workspace was replaced")

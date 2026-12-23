@@ -110,7 +110,7 @@ jobs:
       - name: Verify upgrades from previous releases
         run: |
           label="$(cd dev && python3 -B -c 'from install import system_label; print(system_label())')"
-          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2; do
+          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3; do
             dir="legacy-$previous"
             mkdir "$dir"
             cp dev/v1/upgrade-baseline.sha256 "$dir/SHA256SUMS"
@@ -130,7 +130,7 @@ jobs:
       - name: Check busy upgrades, incomplete results and pinned CI across versions
         run: |
           export SUNDANCER_NATIVE_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
-          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2; do
+          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3; do
             prefix="$RUNNER_TEMP/old-worker-$previous"
             python3 -B kit/install.py "legacy-$previous"/*.tar.gz --prefix "$prefix"
             python3 -B dev/v1/restart.py --legacy-bin "$prefix/bin/sundancer"

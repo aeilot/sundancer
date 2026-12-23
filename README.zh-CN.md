@@ -20,7 +20,7 @@
 
 通过任务对话、命令行或 MCP 启动工作流。Sundancer 根据每一步所需的资源和权限分配任务，记录每次执行并核验输出文件。关掉终端后，你可以稍后回到同一个工作空间取回结果。
 
-**[Sundancer 1.7.3](https://github.com/aeilot/sundancer/releases/tag/v1.7.3)** 按 **F2** 查看[设备、任务和待审批事项](docs/tui.md#dashboard)。在[已保存的项目](docs/projects.md#remember-a-checkout)里运行 CI，或让[多个 Agent](docs/pilot.md#review-a-team-plan) 分别分析再汇总结论。
+**[Sundancer 1.7.4](https://github.com/aeilot/sundancer/releases/tag/v1.7.4)** 按 **F2** 查看[设备、任务和待审批事项](docs/tui.md#dashboard)。在[已保存的项目](docs/projects.md#remember-a-checkout)里运行 CI，或让[多个 Agent](docs/pilot.md#review-a-team-plan) 分别分析再汇总结论。
 
 用[分布式编程工作区](docs/coding-workspaces.zh-CN.md)让主 Agent 指挥多机执行命令，或让每台机器独立运行 Agent。加上 `--git` 可以保留各设备的提交，把冲突交给指定设备处理。合并结果通过复测后再写回。还可以[给两台设备的 Codex 和 Claude Code 分派不同任务](docs/coding-workspaces.zh-CN.md#分别指挥每台设备的-agent)，运行中单独追加要求，下次接着各自的对话继续。
 
@@ -51,10 +51,10 @@ curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh
 
 | 安装方式 | 命令 | 适用环境 |
 | --- | --- | --- |
-| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.3/sundancer-1.7.3.tgz` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
+| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.4/sundancer-1.7.4.tgz` | 提供 Apple Silicon Mac、Linux x86-64 和 ARM64 的预编译版 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | 在 macOS 或 Linux 上用稳定版 Rust 和 C 工具链从源码构建 |
 
-习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.3) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
+习惯用 [Homebrew](https://github.com/aeilot/homebrew-tap) 或 [uv](https://pypi.org/project/sundancer/) 的话，运行 `brew install aeilot/tap/sundancer` 或 `uv tool install sundancer`。[GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.4) 也提供独立压缩包和 [Linux 安装包](docs/distribution.md#linux-packages)。
 
 先用 `sundancer --version` 核对版本，再运行 `sundancer` 打开终端。试跑本机 CPU 实验时，依次输入 `/node` 和 `/start @local`。要连接另一台设备，输入 `/pair`。两项操作都无需模型账号。
 
@@ -65,7 +65,7 @@ curl -fsSL https://studio.aeilot.top/sundancer/install.sh | sh
 [示例客户端](examples/agent.py)使用刚装好的 Sundancer 和 Python 3.9 及以上版本的标准库。下载仓库是为了获取示例脚本，无需重新编译。
 
 ```sh
-git clone --depth 1 --branch v1.7.3 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v1.7.4 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```

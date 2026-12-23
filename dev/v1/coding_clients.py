@@ -154,7 +154,8 @@ def codex():
 
 def claude():
     head = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--replay-user-messages", "--permission-mode", "acceptEdits"]
+            "--replay-user-messages", "--permission-mode", "acceptEdits",
+            "--settings", '{"permissions":{"allow":["Bash(python3 -B check.py)"]}}']
     assert sys.argv[1:-2] == head and sys.argv[-2] in ("--session-id", "--resume")
     resume, native = sys.argv[-2] == "--resume", str(uuid.UUID(sys.argv[-1]))
     log("open", resume=resume, native=native)

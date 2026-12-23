@@ -4,6 +4,10 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.7.4](https://github.com/aeilot/sundancer/releases/tag/v1.7.4)
+
+- Let Claude Code run the project's configured test in a [coding workspace](docs/coding-workspaces.md#direct-each-agent). Before, it could edit files but its own permission check refused every test. The review shows the one command it may run. Only the controller needs this update.
+
 ## [1.7.3](https://github.com/aeilot/sundancer/releases/tag/v1.7.3)
 
 - Give each device [its own client, goal and conversation](docs/coding-workspaces.md#direct-each-agent) with `--assign`, `--assignments` or MCP `assignments`. A worker receives only its own instructions.

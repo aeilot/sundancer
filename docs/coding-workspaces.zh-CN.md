@@ -66,6 +66,8 @@ sundancer cow run --git --mode agents --on @local,@arch --edit policy.py \
 
 预览会列出每个收件人、目标、对话和消息上限。每台设备的快照里只有自己的目标。想让两台同时运行，`sundancer.json` 的 `parallelism` 不能小于设备数。
 
+Claude Code 可以直接运行一条命令，也就是 `sundancer.json` 里的 `test`，预览会完整显示它。其他命令仍按那台设备上 Claude Code 自己的设置处理。如果测试命令的参数里有空格、引号或通配符，就不会预先放行，请把它写进 `tests/check.sh` 这样的脚本。Codex 在它自己的工作区沙箱里运行命令。Agent 可以修改测试会执行的文件，所以这只是为了方便，不是安全边界。
+
 Agent 工作时，可以只给其中一台追加要求。
 
 ```sh

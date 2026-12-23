@@ -212,7 +212,7 @@ class Codex(Client):
 
     ARGV = ["codex", "app-server"]
 
-    def __init__(self, tree, env, inbox, native):
+    def __init__(self, tree, env, inbox, native, test):
         super().__init__(self.ARGV, tree, env, inbox)
         self.resume, self.serial = native, 0
         self.calls = {}
@@ -352,9 +352,10 @@ class Claude(Client):
     ARGV = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--replay-user-messages", "--permission-mode", "acceptEdits"]
 
-    def __init__(self, tree, env, inbox, native):
+    def __init__(self, tree, env, inbox, native, test):
         self.expected = native or str(uuid.uuid4())
-        super().__init__([*self.ARGV, "--resume" if native else "--session-id", self.expected],
+        super().__init__([*self.ARGV, *claude_options(test),
+                          "--resume" if native else "--session-id", self.expected],
                          tree, env, inbox)
         self.open_messages = {}  # UUID -> message ID, or None for the goal.
         self.seen, self.confirmed = set(), set()
@@ -421,8 +422,8 @@ class Conversation:
     CLIENTS = {"codex": Codex, "claude": Claude}
     reminder = ""
 
-    def __init__(self, scope, task):
-        self.scope, self.task = scope, task
+    def __init__(self, scope, task, test):
+        self.scope, self.task, self.test = scope, task, test
         self.started = time.monotonic()
         self.home = Path(os.environ["SUNDANCER_SESSION_DIR"])
         self.guard = os.open(self.home / "run.lock",
@@ -463,7 +464,7 @@ class Conversation:
         deadline = self.started + budget - min(30, budget / 5)
         self.inbox.update(stage="starting")
         native = self.record.get("native") if self.scope.get("after") else None
-        client = self.CLIENTS[self.scope["agent"]](tree, env, self.inbox, native)
+        client = self.CLIENTS[self.scope["agent"]](tree, env, self.inbox, native, self.test)
         try:
             client.open(prompt)
             opened, stage, quiet_since = False, "starting", None

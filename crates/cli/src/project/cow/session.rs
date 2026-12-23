@@ -50,6 +50,10 @@ pub(super) struct Origin {
     pub previous: Option<Previous>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
+    /// The one command Claude Code may run without asking. Frozen here so an
+    /// earlier record never claims more than its snapshot grants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
     /// One client, goal and conversation per worker. Absent in older records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assignments: Vec<Assignment>,
@@ -237,6 +241,24 @@ impl Saved {
         body
     }
 
+    /// What Claude Code may execute without a person present to approve it.
+    fn test_access(&self) -> Option<String> {
+        let origin = &self.session.origin;
+        let command = |argv: &[String]| argv.iter().any(|a| a == "claude");
+        let claude = origin.assignments.iter().any(|a| a.agent == "claude")
+            || (origin.goal.is_some()
+                && matches!(&self.rec.config.test, Suite::Command(argv) if command(argv)));
+        if !claude || !matches!(origin.role, Role::Edit) {
+            return None;
+        }
+        Some(match &origin.test {
+            Some(test) => format!(
+                "Claude Code may run exactly this command: {test}. It has the worker account's permissions and runs any project code the agent has edited. Other commands follow that device's own Claude Code settings."
+            ),
+            None => "Claude Code is not given permission to run this project's test command. Use cow test to check the result.".into(),
+        })
+    }
+
     pub fn preview(&self, dev: &Device) -> Result<Value> {
         let source = self.rec.policy.verify(dev)?;
         let mut body = view::scope(&self.rec.policy, &source)?;
@@ -259,6 +281,9 @@ impl Saved {
             body["agent_warning"] = json!(
                 "One agent process per worker. Each may share the approved inputs with its provider and spend model quota. Review provider settings first."
             );
+            if let Some(text) = self.test_access() {
+                body["test_access"] = json!(text);
+            }
             if self.rec.assigned() {
                 body["message_scope"] = json!(self.message_scope());
             }

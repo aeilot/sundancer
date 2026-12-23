@@ -18,6 +18,8 @@ import threading
 from cow_sessions import Lab, finish
 from pipeline import NATIVE
 
+# Only the first is the project's own test command.
+COMMANDS = ["python3 -B check.py", "python3 -B check.py --other", "python3 -c 'print(1)'"]
 EDIT = "order = 'fifo'\nties = 'stable'\n"
 
 
@@ -55,6 +57,12 @@ class Model(BaseHTTPRequestHandler):
             call = name, args
         elif "EDIT-NOW" in text and not codex and text.count("tool_result") == 1:
             call = "Write", dict(file_path=self.policy(data, text), content=EDIT)
+        elif "EDIT-NOW" in text and not codex and tools:
+            results = [part for m in data["messages"] if isinstance(m["content"], list)
+                       for part in m["content"] if part["type"] == "tool_result"]
+            self.server.results = [not r.get("is_error") for r in results[2:]]
+            if len(results) - 2 < len(COMMANDS):
+                call = "Bash", dict(command=COMMANDS[len(results) - 2], description="check")
         events = (self.codex if codex else self.claude)(data, call, "saw " + " ".join(marks))
         body = b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
         self.send_response(200)
@@ -139,6 +147,7 @@ def exercise(lab, server):
     assert arch["session"]["reply"] == "saw MARK-arch1 MARK-arch2", arch["session"]
     for row in (mac, arch):
         assert [m["state"] for m in row["session"]["messages"]] == ["completed"], row["session"]
+    assert server.results == [True, False, False], ("allowed commands", server.results)
     diff = lab.cow("diff", first)
     assert diff["state"] == "merged" and "+order = 'fifo'" in diff["diff"], diff
 
@@ -157,7 +166,7 @@ if __name__ == "__main__":
         raise SystemExit("Requires macOS with codex and claude installed")
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server, \
             tempfile.TemporaryDirectory(prefix="sundancer-cow-clients-") as temp:
-        server.guard, server.calls = threading.Lock(), []
+        server.guard, server.calls, server.results = threading.Lock(), [], []
         server.gate = threading.Event()
         server.arrived = {True: threading.Event(), False: threading.Event()}
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -173,4 +182,4 @@ if __name__ == "__main__":
             server.shutdown()
     for name in ("codex", "claude"):
         version = subprocess.check_output([shutil.which(name), "--version"], text=True).strip()
-        print(f"PASS  {version} edited, took a message and resumed its own conversation")
+        print(f"PASS  {version} edited, took a message, kept to its commands and resumed its own conversation")

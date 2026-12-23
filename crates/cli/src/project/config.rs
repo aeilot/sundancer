@@ -127,6 +127,25 @@ impl Config {
         Ok(config)
     }
 
+    /// The project's test as one literal shell command. A client may treat
+    /// wildcards, quotes or operators in an allowed command as a wider rule,
+    /// so anything but plain words is never allowed in advance.
+    pub fn plain_test(&self) -> Option<String> {
+        let command = match &self.test {
+            Suite::Cargo => "cargo test --locked --offline --workspace".into(),
+            Suite::Python => "python3 -B -m unittest discover tests".into(),
+            Suite::Shell => "/bin/sh -eu tests/check.sh".into(),
+            Suite::Command(argv) => {
+                let plain = |c: char| c.is_ascii_alphanumeric() || "_-./:=@%+,".contains(c);
+                if !argv.iter().all(|a| a.chars().all(plain)) {
+                    return None;
+                }
+                argv.join(" ")
+            }
+        };
+        Some(command)
+    }
+
     pub fn policy(&self, snapshot: String) -> Policy {
         Policy {
             session: None,
@@ -279,5 +298,35 @@ impl Init {
             json!({"state":"initialized","remembered":remembered,"path":path,"config":config,"missing":missing,
             "next":"Review the file list and test command in sundancer.json, then run sundancer ci --preview"}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(test: Value) -> Option<String> {
+        let config: Config = serde_json::from_value(json!({
+            "version":1,"name":"ci","on":["@local"],"files":["tests"],"test":test,
+            "outputs":["ci.json"],"timeout_secs":60,"max_runs":1,"ttl_secs":600,"parallelism":1
+        }))
+        .unwrap();
+        config.plain_test()
+    }
+
+    #[test]
+    fn only_a_literal_test_command_can_be_allowed_in_advance() {
+        assert_eq!(plain(json!("shell")).unwrap(), "/bin/sh -eu tests/check.sh");
+        assert_eq!(
+            plain(json!({"command":["uv","run","--offline","tests/a_b.py"]})).unwrap(),
+            "uv run --offline tests/a_b.py"
+        );
+        // Each could match, or run, more than the reviewed argument vector.
+        for word in [
+            "tests/*", "a b", "x)", "$(id)", "`id`", "a;id", "a&&id", "a|id", ">x", "~/x", "a'b",
+            "a\\b", "{a,b}", "?", "#", "é",
+        ] {
+            assert_eq!(plain(json!({"command":["pytest", word]})), None, "{word}");
+        }
     }
 }

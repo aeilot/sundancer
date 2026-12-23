@@ -291,6 +291,7 @@ impl Saved {
         config.max_runs = 1;
         let snapshot = ci::capture(dev, tmp.path(), &config.files, &config.test)?;
         let origin = Origin {
+            test: None,
             root: parent.root.clone(),
             key: parent.key.clone(),
             config,
@@ -339,6 +340,7 @@ impl Saved {
         let mut config = parent.config.clone();
         config.max_runs = 1;
         let origin = Origin {
+            test: None,
             root: parent.root.clone(),
             key: parent.key.clone(),
             config: config.clone(),

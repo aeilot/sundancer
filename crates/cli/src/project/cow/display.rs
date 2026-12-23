@@ -137,7 +137,7 @@ pub(crate) fn lines(body: &Value) -> Vec<String> {
     if body["on"].is_string() {
         lines.push(delivery(body));
     }
-    for key in ["warning", "agent_warning", "message_scope"] {
+    for key in ["warning", "agent_warning", "test_access", "message_scope"] {
         if let Some(text) = body[key].as_str() {
             lines.push(text.into());
         }
