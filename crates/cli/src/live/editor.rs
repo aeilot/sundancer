@@ -58,6 +58,11 @@ const COMMANDS: &[Command] = &[
         Optional("[@device…|status|resume|renew|pending|review|approve|decline]"),
         || ui_text!("Project CI"),
     ),
+    (
+        "cow",
+        Optional("[run|status|resume|diff|resolve|delegate|test|apply]"),
+        || ui_text!("Edit private copies and review changes"),
+    ),
     ("notifications", Optional("[on|off]"), || {
         ui_text!("Desktop notifications")
     }),
@@ -360,6 +365,7 @@ impl Editor {
                     self.text.split_whitespace().next(),
                     Some(
                         "/ci"
+                            | "/cow"
                             | "/approvals"
                             | "/project"
                             | "/start"
@@ -816,7 +822,15 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
         && command.starts_with('/')
         && !matches!(
             command,
-            "/start" | "/send" | "/design" | "/team" | "/ci" | "/project" | "/doctor" | "/run"
+            "/start"
+                | "/send"
+                | "/design"
+                | "/team"
+                | "/ci"
+                | "/cow"
+                | "/project"
+                | "/doctor"
+                | "/run"
         )
     {
         return false;
@@ -834,7 +848,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
                 && words.all(|word| word.starts_with('@'))
         }
         "/project" => device && first_word == Some("on") && words.all(|word| word.starts_with('@')),
-        "/approvals" => device,
+        "/approvals" | "/cow" => device,
         "/send" => !first && device,
         "/route" => first && device && row.name != "local",
         "/request" | "/device" | "/name" | "/task" | "/tasks" | "/cancel" => first && device,

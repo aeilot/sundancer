@@ -4,6 +4,7 @@
 mod approvals;
 mod catalog;
 use crate::controller;
+use crate::project::cow::agent as cow;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
@@ -82,10 +83,21 @@ pub async fn serve(
     read_only: bool,
     allow_agents: bool,
     allow_approvals: bool,
+    cow_project: Option<&Path>,
 ) -> Result<()> {
     let mut tools = catalog::tools(read_only);
     if allow_approvals && !read_only {
         tools.extend(approvals::tools());
+    }
+    ensure!(
+        !read_only || cow_project.is_none(),
+        "editing requires a writable MCP session"
+    );
+    let workspace = cow_project
+        .map(|root| cow::Scope::open(dev, root, allow_agents, allow_approvals))
+        .transpose()?;
+    if let Some(scope) = &workspace {
+        tools.extend(scope.tools());
     }
     let remote = sundancer_runtime::harness::Connections::new(dev, 1);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -135,7 +147,7 @@ pub async fn serve(
                 if let Err(e) = catalog::check(&tools, name, &args, read_only) {
                     err(&id, -32602, &e.to_string())
                 } else {
-                    match call(dev, &remote, name, &args, allow_agents).await {
+                    match call(dev, &remote, name, &args, allow_agents, workspace.as_ref()).await {
                         Ok(v) => ok(
                             &id,
                             json!({"content":[{"type":"text","text":v.to_string()}],
@@ -228,9 +240,16 @@ async fn call(
     name: &str,
     args: &Value,
     allow_agents: bool,
+    workspace: Option<&cow::Scope>,
 ) -> Result<Value> {
     let home = dev.home();
     match name {
+        name if name.starts_with("cow_") => {
+            workspace
+                .context("no editing project")?
+                .call(dev, name, args)
+                .await
+        }
         "request_grant" | "list_approvals" | "show_approval" | "decide_approval" => {
             approvals::call(dev, name, args).await
         }

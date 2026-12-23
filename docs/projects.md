@@ -2,6 +2,8 @@
 
 Sundancer can run one source revision on several workers from a project directory. Each worker gets a separate stage in the same pipeline. The controller verifies the results independently. No model account is required.
 
+To propose changes on the same inputs, use [copy-on-write coding workspaces](coding-workspaces.md). The original CI suite and output checks run against the combined snapshot before write-back.
+
 ## Start with one machine
 
 From an existing Rust project with a committed Cargo.lock and cached dependencies, run the following commands. A Python project with unittest tests under `tests/` or a shell project with `tests/check.sh` also works.

@@ -1,53 +1,103 @@
-# Sundancer 分布式编程工作区设计草案
+# 分布式编程工作区
 
-讨论稿。这里描述完整 coding agent 的工作方式。1.7.1 已有的[委托审批](approvals.md)、[单次只读附件](tui.md#open-a-project)和[锁定依赖](projects.md#locked-python-libraries)可以独立使用。持续编辑、跨设备写时复制、冲突解决和最终合并仍是设计。
+[English](coding-workspaces.md) · [项目配置](projects.md) · [委托审批](approvals.md) · [MCP 接口](mcp.md#coding-workspaces)
 
-## 用户做哪些决定
+从 1.7.2 开始，主 Agent 可以让 Mac 和 Arch 在各自的项目副本里改代码、运行普通命令，也可以让每台设备各运行一个编程 Agent。主控收回变更，合并、复测，最后由你确认写回。中途退出不会把候选修改写进原仓库。
 
-开始时选项目、参与设备和协作方式，确认可发送的数据、允许的工具和预算。执行中只在越界或缺少信息时询问。结束时默认展示一个经过联合验证的 diff，由用户决定是否写回。关闭会话、取消任务、放弃副本都不会改写原工作区。
+## 先在本机试一次
 
-|  | 集中模式 | 协作模式 |
+准备 Python 3.9 以上版本和 Git 2.29 以上版本。下面的示例使用临时示例目录，不需要模型或第二台机器。需要启动本机 worker 时，先在终端界面执行 `/node`。
+
+```sh
+mkdir sundancer-cow-demo
+cd sundancer-cow-demo
+mkdir tests
+printf 'base\n' > tests/text
+printf 'test "$(cat tests/text)" = edited\n' > tests/check.sh
+sundancer init --file tests
+sundancer cow run --git --on @local --edit tests/text -- python3 -c 'from pathlib import Path; Path("tests/text").write_text("edited\n")'
+```
+
+核对文件、目标和命令后按 **Y**。用返回的 `cw-…` 替换 `EDIT_ID`。运行完成时，原目录的 `tests/text` 仍然是 `base`。
+
+```sh
+sundancer cow status EDIT_ID
+sundancer cow diff EDIT_ID
+sundancer cow test EDIT_ID
+sundancer cow status TEST_ID
+sundancer cow apply EDIT_ID
+cat tests/text
+```
+
+`test` 会返回新的 `TEST_ID`。等测试通过，再拿最初的 `EDIT_ID` 执行 `apply`。确认后文件才会变为 `edited`。终端界面输入 `/cow` 查看帮助，用 `/cow` 替代 `sundancer cow`。可从第一页按 **Y** 确认，也可按 **End** 直接到底。
+
+## 选择谁来执行
+
+| 方式 | 各设备做什么 | 何时选 |
 | --- | --- | --- |
-| 谁思考 | 一台设备上的主 Agent 负责规划、修改、运行和判断下一步 | 主 Agent 拆分目标，每台参与设备有自己的 Agent，可以独立读、改、测试和修复 |
-| worker | 执行有权限的读写、命令和测试，不需要模型账号 | 执行本机 Agent 的工具调用，在自己的副本中迭代 |
-| 跨设备信息 | 主 Agent 按需读取远端文件和任务输出 | 默认交换任务说明、补丁、测试结果和必要的诊断摘要。原始对话和凭据留在本机 |
-| 成本 | 只有主 Agent 消耗模型额度 | 每个 Agent 有单独的模型预算，也计入任务总预算 |
-| 合并者 | 默认由主 Agent 负责，可另选设备 | 只指定一个合并者，可将某台设备的 Agent 提升为本次合并的主 Agent |
+| 默认 `central` | 主 Agent 给出程序和参数，worker 在副本里执行。省略命令时可复用项目配置的 `test.command`。 | 只有主控调用模型，让其他设备负责编辑、编译和测试。 |
+| `--mode agents` | 每台设备启动指定的 Agent，在副本中自行阅读、修改、调用工具和迭代。 | 多台机器需要独立判断，各自已有客户端和模型额度。 |
 
-两种模式共用工作区和任务协议。建议初始默认选集中模式。开启协作前显示额外的模型调用、共享范围和各设备是否就绪。没有本地模型的设备仍可作工具 worker。主 Agent 切换到另一台设备前，确认目标设备的模型和数据权限。
+已有项目先执行一次 `sundancer init`，检查 `sundancer.json` 的 `files`、测试命令、结果文件和时间限制。以下两条命令任选一条。这里假设项目包含 `src/cache.py`、`tools/fix.py` 和必要的测试，另一台设备已配对并命名为 `@arch`。
 
-控制端、负责思考的设备、保存原仓库的设备可以各不相同。比如 Mac 上的主 Agent 指挥 Arch 做计算，发生冲突时可以单独指定 Arch 上的主 Agent 合并。只有出现冲突才调用这名合并者，其他 worker 仍然只执行工具。协作模式下每台设备有自己的 Agent，但每项任务同一时间只有一个负责人。负责人掉线时，控制端检查已提交的补丁和执行收据，收回旧任务的写入权限，再安排接手者。旧设备恢复后交来的变更作为候选补丁保留，不能覆盖新版本。
+```sh
+sundancer cow run --on @local,@arch --git --edit src/cache.py -- python3 tools/fix.py
+sundancer cow run --on @local,@arch --git --mode agents --agent codex --goal '修复缓存淘汰测试，在自己的副本里验证，不提交或推送。' --edit src/cache.py
+```
 
-## 从同一版本开始，最后合并
+`--` 后面按原样传程序和参数。每台设备收到同一条命令或目标，可在程序里根据 `SUNDANCER_COW_DEVICE` 分工。`SUNDANCER_COW_MODE` 是协作模式，`SUNDANCER_COW_EDIT` 是能回传的路径数组。额外的实验结果用 `--output metrics.json` 声明，写到 `SUNDANCER_OUTPUT_DIR` 下。使用 `--agent codex` 或 `--agent claude` 时，先在目标设备安装并登录客户端。目标从标准输入传入，每台设备都可能向模型服务商发送项目内容并消耗额度。
 
-1. 控制端记录原目录、Git HEAD、已暂存和未暂存的改动。对获准参与的文件建立不可变基线 B，包含用户选中的未跟踪文件。排除凭据、环境和缓存。将数据集列为单独的只读输入，记录摘要。
-2. 每个任务在各设备得到独立的可写副本。读未修改的内容时复用 B，首次写入才产生私有内容，删除记录为删除标记。平台支持时使用文件系统克隆或叠加层，否则物化私有副本。可写文件不能硬链接到基线或原仓库。跨机器以内容摘要复用对象，只发送缺少的内容。
-3. 每个 Agent 都可以在自己的副本中搜索、读取、编辑、运行命令、检查退出码和日志、修复再跑。执行目录固定在副本中。COW 只隔离项目文件的更改。原生进程仍可能访问账号下的其他路径，需要强隔离时必须选用可限制挂载、网络和凭据的执行后端。
-4. 每个 worker 交回从 B 开始的变更集，包括文件路径、旧摘要、新摘要、删除与权限位，以及对应测试记录。任务结果和依赖环境单独保存。默认不合并 .venv、构建缓存、跟踪数据或日志。
-5. 合并 Agent 在全新的集成副本中应用互不相交的修改。对相同文件按 B、集成副本当前版本、传入版本做三方合并。文本冲突可交给指定设备的主 Agent。它能读相关文件、双方补丁、任务目标和获准的测试记录，决策及新增修改进入审计记录。二进制冲突、删除与修改冲突、权限变更、语义不清或超预算时，汇总到一次人工决策中。
-6. 对最终集成副本运行约定的联合测试。控制端核对原目录是否已变化。如果有新修改，先与当前目录再做一次三方合并并重测。用户最终确认绑定具体 diff 和目标状态。写回前再次检查目标，保留用户原有暂存状态，发生失败时提供可回退的变更记录。默认不提交、不推送。
+## Git 怎么协调两台机器
 
-建议把合并权和原目录写回权分开。比如 Arch 的主 Agent 可以解决冲突并提交候选补丁，只有原仓库所在设备能够核验结果并完成写回。合并者不必获得其他机器的完整目录、登录凭据或写回权限。
+1. 主控仅用批准的文件建立共同快照，包含这些文件还没提交的修改。启用 `--git` 后，从快照创建独立的根提交。工作仓库的历史、远端地址、钩子和 Git 配置留在原地。
+2. 每台设备重建并核对根提交，在独立的 `worker` 分支上创建 Git worktree。Agent 可以运行 `git status`、`git diff`，通过 `SUNDANCER_COW_GIT_BASE` 读取基线。各设备的文件优先用 APFS 克隆或 Linux FICLONE，不支持时复制到独立文件，写入互不影响。
+3. 任务结束时，Sundancer 只用声明的编辑路径生成一份提交。即使 Agent 暂存了别的文件，那些改动也不会回传。主控根据已核实的文本和执行位重建每台设备的提交，核对树和提交 ID。无需把整个 `.git` 传到对方机器。
+4. `cow diff` 在主控的私有 Git 仓库记录 `base`、`worker-1`、`worker-2` 等分支。合并成功后，`candidates/PIN` 的父提交包含各 worker 的贡献。原文件在运行期间有新改动时，`live/PIN` 单独记录这部分内容。冲突解决前保留各设备的提交。
 
-## 审批如何减少打断
+把下面的 `HISTORY_DIR` 替换为界面显示的路径，或 JSON 中的 `git_workspace.directory`。`CANDIDATE_ID` 对应 `git_history.candidate.commit`。每轮使用独立的私有仓库。大数据集会占用额外的 Git 存储空间，可以省略 `--git`。
 
-| 操作 | 建议行为 |
-| --- | --- |
-| 已授权文件读取、在任务副本中编辑、读取本任务已声明的结果 | 在会话范围内自动完成，显示进度 |
-| 执行已批准的命令、运行测试、按锁文件离线准备环境 | 检查程序、参数、工作目录、剩余次数、时限和设备版本后运行 |
-| 新命令、需要额外读取的日志或新增依赖 | AI 可以整理并发起一次具体申请。启用了审核代理时，在预先委托的范围内自动判断 |
-| 扩大共享目录、启用联网、切换模型提供商、提高额度、修改原目录 | 超出当前权限时集中询问。审批者不能给自己扩大权限 |
+```sh
+git --git-dir=HISTORY_DIR log --graph --oneline --all
+git --git-dir=HISTORY_DIR diff base worker-1
+git --git-dir=HISTORY_DIR show CANDIDATE_ID:src/cache.py
+```
 
-每个动作有稳定 ID，绑定项目基线、工作副本版本、设备成员版本和输入。网络中断后先查收据，不能判断是否执行过的命令保持待核对。取消后禁止新动作。已执行的外部操作无法靠丢弃副本撤销。
+## 减少重复确认
 
-## 两台机器怎样跑这次 trace
+交互模式一次确认本次文件共享和本地执行。有远端设备时，按正常 CI 流程审批。如果 Arch 已把对应项目的审批权委托给这台主控，可以在 `run`、`delegate` 或 `test` 加 `--use-delegation`，只审批与本次预览一致的请求。超出范围时仍会等待设备审核。用 `cow status ID` 看状态，审批完成后用 `cow resume ID` 继续原请求。
 
-用户只需表达目标，例如“用本地和 Arch 做 FIFO closed 复现，先跑一个 smoke，核对后分别跑 seed 0 和 1，输出差异报告，最后给我一个合并预览”。
+在非交互环境、`--json` 或 `--preview` 下，先返回预览，核对后执行 `sundancer cow start ID --confirm HASH`。同一确认值不会重复启动。每次新的编辑、冲突分派和测试都有独立编号。
 
-- 集中模式下，本机 Agent 读取两份预检。它会看到本机缺少项目 .venv，Arch 在预期路径没有仓库、数据和 uv。它准备同一份源快照和输入，按平台建立独立环境。缺少工具或无法离线安装时，明确指出缺什么、哪些操作需要授权。不能在未经同意时改为只跑本机并声称完成跨平台验证。
-- 协作模式下，本地 Agent 校准基准，Arch Agent 负责 Linux 环境适配。在各自副本中处理问题，提交代码差异和验证记录。只有当输入摘要、依赖策略和 smoke 结果可比，才并行分配后续任务。
-- 指定合并 Agent 处理双方对同一 wrapper 的更改，重跑相关验证。最终展示代码差异、未解决问题、每组结果的来源和写回目标。没有代码变更的实验只交付结果。
+可信客户端可单独启动 `sundancer mcp --cow-project /项目绝对路径`。需要内置 Agent 模式时加 `--allow-agents`，需要使用已有审批委托时加 `--allow-approvals`。已有 MCP 配置不会自动开启这些工具。下面是一段给主 Agent 的提示词。
 
-## 下一步需要定下的交互
+> 先检查 @local 和 @arch 的可用性、项目输入和依赖锁。用 cow_preview 开启 git，两台设备从同一份快照开始。只允许修改指定路径。按我的授权执行，等待并核验每个结果，遇到冲突只把该文件交给 @arch。合并后在两台设备复测，给我看差异和测试结果，保留原分支和暂存区。
 
-建议先让用户选“集中”或“协作”，再选主 Agent 和合并 Agent。两者默认相同。首次授权预览按设备显示命令、共享内容、网络和模型预算。完成后只显示一个集成 diff，允许查看任一设备的原始修改。即使已允许 AI 自动审批执行，也保留独立的最终合并决定。
+## 冲突只交给一台设备
+
+`cow diff` 自动合并互不重叠的修改。同一位置发生冲突时，可以用 `sundancer cow resolve EDIT_ID src/cache.py --from @arch` 采用完整的 Arch 版本。也可以用 `--keep`、`--delete`、`--file PATH` 或 `--text TEXT` 选择其他处理方式。
+
+```sh
+sundancer cow delegate EDIT_ID src/cache.py --on @arch --agent claude --goal '按 conflict.json 合并双方改动，把完整文件写到 resolution.txt。'
+sundancer cow status RESOLVER_ID
+sundancer cow resolve EDIT_ID src/cache.py --delegate RESOLVER_ID
+```
+
+分派只发送运行器和这个文件的 `conflict.json`，其中可能包含你的本地修改。也可以指定普通程序读取它并输出 `resolution.txt`。主控核对返回内容对应的冲突版本后才会纳入候选。想继续迭代时，执行 `sundancer cow run --from EDIT_ID --on @local -- python3 tools/fix.py`，沿用编辑路径和 Git 模式，无需先写回。接下来使用新编辑编号。
+
+## 复测与写回
+
+```sh
+sundancer cow test EDIT_ID --on @local,@arch
+sundancer cow status TEST_ID
+sundancer cow apply EDIT_ID
+```
+
+测试默认只跑 `@local`。指定多台时，所有设备都要通过项目原有的测试和结果检查。JSON 模式下审阅最终差异后，使用 `sundancer cow apply EDIT_ID --confirm HASH`。候选内容、原文件、相关暂存条目或 HEAD 变化时需要复核并重新测试。其他输入发生变化时要重新捕获。
+
+写回只修改已确认的文件，保留原分支、提交和暂存区，不会推送。多文件写入中途出错会尝试回滚。若进程被中断，先查提示中的 `write-back.json` 恢复记录和保留的备份。
+
+## 范围和权限
+
+- 每轮可指定 1 到 32 个 UTF-8 文本路径，基线合计最多 96 KiB。每个回传文件最多 96 KiB，每份序列化变更最多 128 KiB。新文件的父目录需要已包含在快照中。隐藏路径、链接、排除项和二进制编辑会被拒绝。运行器和计划也计入项目快照上限。
+- COW 隔离项目副本。原生命令仍有 worker 账号本来的文件和网络权限，可以访问其他路径。`--cow-project` 允许客户端请求原生命令，`--allow-agents` 只控制内置 Agent 流程。最终写回保留在 CLI 或终端界面。谨慎选择可信客户端、目标设备和共享文件。
+- 各设备可以用同一份 [uv.lock](projects.md#locked-python-libraries) 分别建环境。Git ID 和收据可核对内容一致性。实验是否可信还取决于执行设备和检验方法。

@@ -15,9 +15,13 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Compare parameters and retest the best | [End-to-end experiment](experiments.md) | Verify both stages and independent measurement groups. |
 | Recover work after an interruption | [Troubleshooting](troubleshooting.md), [collection recovery](workflow.md#collection-recovery) | The original attempt supplies the result or a specific decision remains unresolved. |
 
+## New in 1.7.2
+
+[Edit private project copies](coding-workspaces.md) with one controller or a coding agent on each worker. Use Git to track individual contributions, delegate a conflict and run the project tests before applying the combined diff. [中文指南](coding-workspaces.zh-CN.md)
+
 ## New in 1.7.1
 
-[Review on a paired device](approvals.md), [pin Python dependencies](projects.md#locked-python-libraries) and [send selected results to the master](tui.md#open-a-project). The [distributed coding workspace proposal in Chinese](coding-workspaces.zh-CN.md) describes future editing and merge workflows.
+[Review on a paired device](approvals.md), [pin Python dependencies](projects.md#locked-python-libraries) and [send selected results to the master](tui.md#open-a-project).
 
 ## Daily use in 1.7
 

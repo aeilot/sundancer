@@ -1270,7 +1270,10 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
     let indent = (usize::from(w).saturating_sub(hint.width()) / 2).clamp(1, 3) as u16;
     let footer = Rect::new(panel.x + indent, panel.y, w - 2 * indent, h);
     row(f, footer, h.saturating_sub(2), Line::from(hint.fg(BLUE)));
-    (skip, !more)
+    (
+        skip,
+        r.height > 0 && (!sheet.requires_full_review() || !more),
+    )
 }
 
 pub(super) fn draw(f: &mut Frame, a: &mut Live) {

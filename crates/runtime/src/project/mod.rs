@@ -6,7 +6,8 @@ mod dependencies;
 mod inbox;
 
 pub use capture::{
-    CaptureStats, capture, capture_incremental, capture_project, read_file, state_dir,
+    CaptureStats, TextFile, capture, capture_incremental, capture_project, check_edit_path,
+    read_file, revise, state_dir,
 };
 pub use dependencies::{DEPENDENCY_REPORT, Dependencies, lock_digest};
 pub(crate) use inbox::handle;

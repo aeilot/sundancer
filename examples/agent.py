@@ -37,11 +37,15 @@ def approve(env, controller):
 
 
 @contextmanager
-def client(binary, env, read_only=False, *, allow_approvals=False):
+def client(binary, env, read_only=False, *, allow_approvals=False, cow_project=None, allow_agents=False):
     """Start a real stdio server. Each call returns its structured JSON result."""
     command = [binary, "mcp"] + (["--read-only"] if read_only else [])
     if allow_approvals:
         command.append("--allow-approvals")
+    if cow_project is not None:
+        command.extend(["--cow-project", str(cow_project)])
+    if allow_agents:
+        command.append("--allow-agents")
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8", env=env) as server:
         ids = count(1)
@@ -71,6 +75,8 @@ def client(binary, env, read_only=False, *, allow_approvals=False):
             tools = {t["name"] for t in request("tools/list", {})["tools"]}
             assert ("start_task" in tools) != read_only
             assert ("decide_approval" in tools) == allow_approvals
+            assert ("cow_preview" in tools) == (cow_project is not None)
+            assert "cow_apply" not in tools
             yield call
         finally:
             server.stdin.close()

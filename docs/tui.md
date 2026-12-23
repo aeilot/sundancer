@@ -109,6 +109,12 @@ A one-turn attachment works independently of directory trust. Use `/attach run R
 - On the first question after eligible results arrive in that mission, **R** includes the suggested verified files once. **Y** sends without them.
 - When analyzing a failed run with local models, **L** includes the displayed excerpt of local stderr once. Check it for sensitive data first. **Y** excludes stderr. Later questions omit it. Reopen the run with `/watch ID` to review again.
 
+## Edit private project copies
+
+Open the project containing `sundancer.json`. Enter `/cow` for examples or `/cow run --git --on @local,@arch --edit src/main.py -- python3 fix.py` if the project includes those files. Review the recipients, command, input files and outputs. Press **Y** to approve from the first page, **End** to jump to the last page or **Esc** to cancel.
+
+Use `/cow status ID` and `/cow diff ID` on the original controller. Resolve conflicts, run `/cow test ID` and check the separate test ID. Use `/cow apply ID` with the original edit ID to review the tested diff. This is a separate write-back decision. See the [coding workspace guide](coding-workspaces.md) for agent mode, delegated review and Git history.
+
 ## Pair devices
 
 Open `/pair` on both computers. On the joining computer select the owner, press **Enter**, compare both full IDs and press **Y** to request membership. On the owner press **R**, compare IDs and choose **Y** or **N**. The nearby window expires. Discovery hides the current host's own addresses.

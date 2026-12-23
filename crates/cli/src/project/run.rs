@@ -235,7 +235,7 @@ impl Command {
         let history = History::open(dev, &self.project)?;
         let guard = history.lock()?;
         let old = history.load(dev)?;
-        let (mut rec, token) = if resume {
+        let (rec, token) = if resume {
             let rec = old.context("no saved CI request")?;
             if self.preview || self.confirm.is_some() {
                 rec.check_members(dev)?;
@@ -266,51 +266,63 @@ impl Command {
                 Selection::Preview(body) => return Ok(Outcome::Preview(body)),
             }
         };
-        if let Some(run) = &rec.run
-            && (resume || token == run.confirmation)
-        {
-            let db = Pipelines::open(dev.home())?;
-            let plan = rec.spec(run);
-            let current = db.lookup(&run.id)?;
-            if !current.as_ref().is_some_and(|p| p.state.terminal()) {
-                rec.check_members(dev)?;
-                node::ensure_running(dev).await?;
-                pipeline::start(dev, plan, false).await?;
-            }
-        } else {
-            rec.check_members(dev)?;
-            rec.policy.verify(dev)?;
-            node::ensure_running(dev).await?;
-            let mut notified = false;
-            let systems = loop {
-                let obs = approvals(dev, &mut rec, Some(&history)).await?;
-                if obs.systems.len() == rec.targets.len() {
-                    break obs.systems;
-                }
-                if obs.blocked
-                    || !self.wait
-                    || rec.targets.iter().any(|t| t.request.expires_ms <= now_ms())
-                {
-                    return Ok(Outcome::Waiting(obs.summary));
-                }
-                if !notified {
-                    output::diagnostic(
-                        "Waiting for CI approval.",
-                        obs.summary["next"].as_str().unwrap_or_default(),
-                        output::WARN,
-                    );
-                    notified = true;
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            };
-            let run = Run::new(token, systems);
-            let plan = pipeline::prepare(dev, rec.spec(&run), false).await?;
-            rec.run = Some(run);
-            // On interruption the same plan ID is recovered by ci resume.
-            history.save(&rec)?;
-            plan.launch(dev)?;
-        }
+        let result = launch(dev, &history, rec, token, resume, self.wait).await;
         drop(guard);
-        Ok(Outcome::Launched(rec))
+        result
     }
+}
+
+/// The caller owns the history writer lock and has checked the user's
+/// decision. Record a single stable pipeline ID before attempting launch.
+pub(super) async fn launch(
+    dev: &Device,
+    history: &History,
+    mut rec: Box<Record>,
+    token: String,
+    resume: bool,
+    wait: bool,
+) -> Result<Outcome> {
+    if let Some(run) = &rec.run
+        && (resume || token == run.confirmation)
+    {
+        let db = Pipelines::open(dev.home())?;
+        let plan = rec.spec(run);
+        let current = db.lookup(&run.id)?;
+        if !current.as_ref().is_some_and(|p| p.state.terminal()) {
+            rec.check_members(dev)?;
+            node::ensure_running(dev).await?;
+            pipeline::start(dev, plan, false).await?;
+        }
+    } else {
+        rec.check_members(dev)?;
+        rec.policy.verify(dev)?;
+        node::ensure_running(dev).await?;
+        let mut notified = false;
+        let systems = loop {
+            let obs = approvals(dev, &mut rec, Some(history)).await?;
+            if obs.systems.len() == rec.targets.len() {
+                break obs.systems;
+            }
+            if obs.blocked || !wait || rec.targets.iter().any(|t| t.request.expires_ms <= now_ms())
+            {
+                return Ok(Outcome::Waiting(obs.summary));
+            }
+            if !notified {
+                output::diagnostic(
+                    "Waiting for CI approval.",
+                    obs.summary["next"].as_str().unwrap_or_default(),
+                    output::WARN,
+                );
+                notified = true;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        };
+        let run = Run::new(token, systems);
+        let plan = pipeline::prepare(dev, rec.spec(&run), false).await?;
+        rec.run = Some(run);
+        // On interruption the same plan ID is recovered by ci resume.
+        history.save(&rec)?;
+        plan.launch(dev)?;
+    }
+    Ok(Outcome::Launched(rec))
 }

@@ -1,6 +1,6 @@
 ---
 name: sundancer
-description: Use Sundancer to inspect paired workers, start or recover granted tasks, schedule dependent tasks and scoped agent analyses, retrieve verified outputs, and run benchmark sweeps or saved workflows. 用 Sundancer 查看设备与授权、跨设备跑任务、重连取结果、跑分与复测。
+description: Use Sundancer to inspect paired workers, run approved tasks, coordinate coding workspaces and Git worktrees, retrieve verified outputs, and run benchmark sweeps or saved workflows. 用 Sundancer 查看设备与授权、跨设备编程和合并、重连取结果、跑分与复测。
 ---
 
 # Sundancer
@@ -26,6 +26,15 @@ Use the Sundancer MCP tools under the client's server prefix. Keep the same cont
 ## Request a missing grant
 
 If the user has authorized sharing the program, use `request_grant` when available. Send a fixed argument vector or a script to the full remote device ID. Reuse the request ID for retries. On a server with `--allow-approvals`, use `list_approvals` and `show_approval` to inspect eligible requests. Only use `decide_approval` under a matching delegation within the user's intended scope. Verify the caller, source, arguments, environment and limits before using the exact confirmation. A request alone starts no work. If a tool is unavailable, identify the worker and permission needed.
+
+## Work on private copies
+
+Use these tools only when the operator enabled `mcp --cow-project DIR` for the intended project. Native commands have the worker account's privileges. Check the selected devices and the user's scope for source sharing, execution, provider use and delegated approvals.
+
+1. Use `cow_preview` with explicit `on` targets, exact `edit` paths and literal `argv` for a centrally controlled run. Set `git` to true for private worktrees and verified commits. For independent coding agents, select `mode: agents` and a supported `agent` and `goal`. Each may consume provider quota.
+2. Verify files, recipients, command, limits and outputs before `cow_start`. Use the returned workspace ID and exact confirmation. If authorized, request `use_delegation` for an existing matching delegation. Check `cow_status` and resume the same request with `cow_resume`.
+3. Read `cow_diff`. Resolve only within scope using `cow_resolve`, or assign a single conflict to an authorized device with `cow_delegate`. A conflict can include unsaved local changes. Use `cow_refine` for another round before write-back.
+4. Prepare `cow_test` for the combined candidate and start the separate test workspace. Report verified outcomes and the original edit ID. The operator reviews write-back with `sundancer cow apply EDIT_ID`. Never infer permission to commit or push.
 
 ## Coordinate several devices
 

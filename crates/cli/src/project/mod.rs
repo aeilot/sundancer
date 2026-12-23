@@ -1,6 +1,7 @@
 //! One project command over the normal snapshot, grant and pipeline APIs.
 //! Only an explicit launch or resume may submit work.
 mod config;
+pub(crate) mod cow;
 mod history;
 pub(crate) mod interactive;
 pub(crate) mod registry;

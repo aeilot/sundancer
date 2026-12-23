@@ -246,6 +246,7 @@ pub(super) async fn perform(
     match work {
         Work::Approvals(op) => op.run(dev).await,
         Work::Ci(op) => op.run(dev, root).await,
+        Work::Cow(op) => op.run(dev, root).await,
         Work::Maintenance(action) => action.run(dev).await,
         Work::Storage(days) => {
             let report = sundancer_runtime::storage::inspect(dev.home(), days, false, None)?;

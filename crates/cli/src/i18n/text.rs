@@ -391,6 +391,34 @@ text_catalog! {
         "프로젝트 CI 검토",
         "Revisar CI del proyecto"
     ],
+    "Edit private copies and review changes" => [
+        "在独立副本中编辑并审核改动",
+        "在獨立副本中編輯並審核變更",
+        "専用コピーで編集して変更を確認",
+        "개별 복사본 편집 및 변경 사항 검토",
+        "Editar copias privadas y revisar los cambios"
+    ],
+    "Checking workspace changes…" => [
+        "正在检查工作区改动…",
+        "正在檢查工作區變更…",
+        "ワークスペースの変更を確認中…",
+        "작업 공간 변경 사항 확인 중…",
+        "Revisando los cambios del espacio de trabajo…"
+    ],
+    "Apply this tested diff to the original worktree?" => [
+        "将已通过测试的改动写回原工作目录？",
+        "將已通過測試的變更寫回原工作目錄？",
+        "テスト済みの変更を元の作業ツリーに適用しますか？",
+        "테스트를 통과한 변경 사항을 원래 작업 트리에 적용할까요?",
+        "¿Aplicar los cambios probados al árbol de trabajo original?"
+    ],
+    "Share these inputs and request one run per worker?" => [
+        "共享这些输入并在每台设备上申请运行一次？",
+        "共享這些輸入並在每台裝置上申請執行一次？",
+        "これらの入力を共有し、各ワーカーに1回ずつ実行を依頼しますか？",
+        "이 입력을 공유하고 각 작업자에게 한 번씩 실행을 요청할까요?",
+        "¿Compartir estas entradas y solicitar una ejecución por dispositivo?"
+    ],
     "Reading the pinned CI request…" => [
         "正在读取已固定的 CI 请求…",
         "正在讀取已固定的 CI 請求…",

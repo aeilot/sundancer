@@ -64,7 +64,8 @@ def check_examples(problems):
         return re.findall(r"^```(?:sh|text)\n(.*?)^```$", text, re.M | re.S)
 
     home = blocks("README.md")
-    installs = ["npm install -g sundancer", "cargo install --locked sundancer-cli",
+    npm = f"npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v{VERSION}/sundancer-{VERSION}.tgz"
+    installs = [npm, "cargo install --locked sundancer-cli",
                 "brew install aeilot/tap/sundancer", "uv tool install sundancer"]
     for name in ("README.md", "README.zh-CN.md"):
         readme = (ROOT / name).read_text(encoding="utf-8")

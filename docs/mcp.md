@@ -46,6 +46,21 @@ To allow separately granted analysis stages, pass `--allow-agents` to both setup
 
 To enable [agent grant requests and decisions](approvals.md#agent-tools-and-fixed-commands) on a trusted client, configure `sundancer mcp --allow-approvals` manually. This adds four tools for full remote device IDs. A request saves an inert proposal. A decision requires prior delegation by the worker. It cannot be combined with `--read-only`.
 
+## Coding workspaces
+
+Start a separate stdio server with `sundancer mcp --cow-project /absolute/project`. The server pins this worktree, the contents of `sundancer.json` and the configured device membership at startup. Restart it after changing the selection. This option requires a writable server. Existing servers expose no workspace tools by default.
+
+| Tools | Authority |
+| --- | --- |
+| `cow_preview`, `cow_refine` | Prepare a run for explicit `on` targets. Set `git` to true for independent Git worktrees. Supply `edit` on the first round and the prior `id` on later rounds. |
+| `cow_start`, `cow_resume`, `cow_status` | Accept an exact preview with its confirmation, resume that same request, or inspect it. One execution per worker. |
+| `cow_diff`, `cow_resolve`, `cow_test` | Review changes, propose a resolution, or prepare the configured project tests. A test has its own workspace ID and confirmation. |
+| `cow_delegate` | With `--allow-agents`, prepare a one-file conflict assignment to a selected device. |
+
+**Trust the client with native execution.** A literal `argv` can start any program permitted to the worker account, including an agent. The `--allow-agents` switch exposes the built-in agent workflow. It does not filter arbitrary commands. With `--allow-approvals`, `use_delegation` can exercise a matching existing worker delegation. See [approval tools](approvals.md#agent-tools-and-fixed-commands).
+
+There is no MCP write-back tool or resolution by local file path. Use [the terminal or CLI](coding-workspaces.md#test-and-apply) to apply a tested candidate. Native processes and the MCP client's own shell retain their ordinary account privileges.
+
 ## Connect a client
 
 1. On each machine that will execute programs or serve files, start `/node` in the terminal or `sundancer node serve` in a shell. Use the same build throughout the fleet.

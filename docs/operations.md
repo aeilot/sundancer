@@ -1,6 +1,6 @@
 # Operating Sundancer day to day
 
-These commands apply to [Sundancer 1.7.1](distribution.md). Check `sundancer --version` on each host. A device's identity, permissions, history and local preferences belong to its Sundancer home. Keep that directory private.
+These commands apply to [Sundancer 1.7.2](distribution.md). Check `sundancer --version` on each host. A device's identity, permissions, history and local preferences belong to its Sundancer home. Keep that directory private.
 
 ## A daily session
 

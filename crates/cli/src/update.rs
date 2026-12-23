@@ -30,9 +30,15 @@ fn channel(path: &Path) -> (&'static str, &'static str) {
     let prefix = bin.parent().unwrap_or(bin);
     if bin.ends_with("node_modules/sundancer/native") {
         if bin.ends_with("lib/node_modules/sundancer/native") {
-            return ("npm-global", "npm install -g sundancer@latest");
+            return (
+                "npm-global",
+                "Download and verify the new .tgz from GitHub Releases, then run npm install -g --ignore-scripts ./sundancer-VERSION.tgz with that filename.",
+            );
         }
-        return ("npm-project", "npm install sundancer@latest");
+        return (
+            "npm-project",
+            "Download and verify the new .tgz from GitHub Releases, then run npm install --ignore-scripts ./sundancer-VERSION.tgz with that filename.",
+        );
     }
     if path.ends_with("bin/sundancer") {
         if prefix
@@ -224,7 +230,12 @@ mod tests {
             ("/usr/bin/sundancer", "system"),
             ("/tmp/Cellar/sundancer/target/debug/sundancer", "standalone"),
         ] {
-            assert_eq!(channel(Path::new(path)).0, name, "{path}");
+            let (detected, guide) = channel(Path::new(path));
+            assert_eq!(detected, name, "{path}");
+            if name.starts_with("npm-") {
+                assert!(guide.contains(".tgz") && guide.contains("--ignore-scripts"));
+                assert_eq!(guide.contains(" -g "), name == "npm-global");
+            }
         }
     }
 }

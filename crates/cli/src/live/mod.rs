@@ -6,6 +6,7 @@ mod availability;
 mod clipboard;
 mod containers;
 mod conversation;
+mod cow;
 mod dashboard;
 mod device;
 mod diagnostics;
@@ -93,6 +94,7 @@ enum Work {
     Diagnostics,
     Storage(u32),
     Ci(Box<projects::Operation>),
+    Cow(Box<cow::Operation>),
     Approvals(Box<approvals::Operation>),
     Maintenance(maintenance::Action),
     Docker(String),
@@ -205,7 +207,9 @@ enum Sheet {
 
 impl Sheet {
     fn requires_full_review(&self) -> bool {
-        if let Self::Confirm(_, _, Work::Chat(conversation::Action::Approve(..))) = self {
+        if let Self::Confirm(_, _, Work::Chat(conversation::Action::Approve(..)) | Work::Cow(_)) =
+            self
+        {
             return false;
         }
         matches!(
@@ -757,6 +761,7 @@ impl Live {
             }
             Work::Approvals(_) => ui_text!("Checking approvals…"),
             Work::Ci(_) => ui_text!("Reading the pinned CI request…"),
+            Work::Cow(_) => ui_text!("Checking workspace changes…"),
             Work::Maintenance(_) => ui_text!("Reading settings…"),
             Work::Diagnostics | Work::Storage(_) => {
                 ui_text!("Checking local storage and job records…")
@@ -775,6 +780,7 @@ impl Live {
         self.starting = matches!(&work, Work::Direct(req) if req.committing())
             || matches!(&work, Work::Pipeline(action) if action.commits())
             || matches!(&work, Work::Ci(action) if action.commits())
+            || matches!(&work, Work::Cow(action) if action.commits())
             || matches!(&work, Work::Approvals(action) if action.confirmed)
             || matches!(
                 work,
@@ -1193,6 +1199,7 @@ impl Live {
             "/dashboard" => self.dashboard(args)?,
             "/service" => self.maintenance(cmd,args)?,
             "/ci" => self.ci(args)?,
+            "/cow" => self.cow(args)?,
             "/approvals" => self.approvals(args)?,
             "/project"=>self.projects(args)?,
             "/new" => {

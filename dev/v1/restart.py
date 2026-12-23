@@ -46,7 +46,7 @@ def exercise(root, legacy):
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
             version = native(env, "--version", binary=legacy).split()[1]
-            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0", "1.7.0"), version
+            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0", "1.7.0", "1.7.1"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")

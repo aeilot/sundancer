@@ -4,15 +4,39 @@ use std::{fs::File, io::Read};
 use sundancer_runtime::{Ledger, valid_id};
 use uuid::Uuid;
 
-pub(super) struct History(PathBuf);
+pub(super) struct History {
+    dir: PathBuf,
+    // Each editing worker receives its own fixed alias in the reviewed
+    // command. Ordinary project runs continue to use one identical argv.
+    worker_arg: bool,
+}
 
 impl History {
     pub fn open(dev: &Device, project: &Path) -> Result<Self> {
-        Ok(Self(ci::state_dir(dev, project)?))
+        Ok(Self {
+            dir: ci::state_dir(dev, project)?,
+            worker_arg: false,
+        })
+    }
+
+    pub(super) fn workspace(dir: PathBuf, worker_arg: bool) -> Self {
+        Self { dir, worker_arg }
+    }
+
+    fn destination(&self, policy: &Policy, alias: &str) -> Result<Policy> {
+        let mut dest = policy.clone();
+        if self.worker_arg {
+            let Suite::Command(argv) = &mut dest.test else {
+                bail!("editing workers require a fixed command")
+            };
+            argv.push(alias.into());
+            dest.validate()?;
+        }
+        Ok(dest)
     }
 
     pub fn lock(&self) -> Result<File> {
-        let path = self.0.join("writer.lock");
+        let path = self.dir.join("writer.lock");
         let file = match File::create_new(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ledger::open_artifact(&path)?,
@@ -24,14 +48,14 @@ impl History {
     }
 
     pub(super) fn key(&self) -> Result<&str> {
-        self.0
+        self.dir
             .file_name()
             .and_then(|s| s.to_str())
             .context("invalid project key")
     }
 
     pub fn load(&self, dev: &Device) -> Result<Option<Record>> {
-        let file = match Ledger::open_artifact(&self.0.join("current.json")) {
+        let file = match Ledger::open_artifact(&self.dir.join("current.json")) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -47,11 +71,11 @@ impl History {
     pub fn save(&self, rec: &Record) -> Result<()> {
         let bytes = serde_json::to_vec(rec)?;
         ensure!(bytes.len() <= 1024 * 1024, "CI request too large");
-        let mut temp = tempfile::NamedTempFile::new_in(&self.0)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&self.dir)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
-        temp.persist(self.0.join("current.json"))?;
-        File::open(&self.0)?.sync_all()?;
+        temp.persist(self.dir.join("current.json"))?;
+        File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
 }
@@ -134,7 +158,7 @@ impl Record {
                 controller_rev,
                 worker,
                 worker_rev,
-                policy: policy.clone(),
+                policy: history.destination(&policy, &alias)?,
                 share,
                 expires_ms,
             };
@@ -174,7 +198,11 @@ impl Record {
             })
             .collect::<Vec<_>>();
         Ok(ci::digest(&serde_json::to_vec(&(
-            "sundancer/ci/revision/1",
+            if history.worker_arg {
+                "sundancer/cow/revision/1"
+            } else {
+                "sundancer/ci/revision/1"
+            },
             history.key()?,
             &self.config,
             &self.policy,
@@ -212,7 +240,7 @@ impl Record {
             ensure!(
                 o.controller == controller
                     && o.id == self.id
-                    && o.policy == self.policy
+                    && o.policy == history.destination(&self.policy, &target.alias)?
                     && seen.insert(&o.worker),
                 "CI request no longer matches the controller"
             );
@@ -262,7 +290,7 @@ impl Record {
                     ..Default::default()
                 },
                 max_attempts: 1,
-                args: self.policy.args(),
+                args: t.request.policy.args(),
                 expect: self.policy.outputs.clone(),
                 digest: Some(ci::digest(self.policy.runner().as_bytes())),
                 analysis: None,

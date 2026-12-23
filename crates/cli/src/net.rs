@@ -35,6 +35,8 @@ pub enum Network {
     Service(crate::service::Command),
     /// Run a pinned project revision on approved workers, or inspect CI status.
     Ci(crate::project::Command),
+    /// Edit private copies, combine verified changes, test and apply a reviewed diff.
+    Cow(crate::project::cow::Command),
     /// Inspect this device or serve trusted peers over direct QUIC.
     #[command(subcommand)]
     Node(Node),
@@ -161,6 +163,10 @@ pub enum Network {
     Workflow(WorkflowCmd),
     /// Serve the Sundancer MCP tools on stdin/stdout for an existing agent session.
     Mcp {
+        /// Allow this agent to request native editing and tests for one worktree.
+        /// May approve local commands. No tool writes back the merged diff.
+        #[arg(long, value_name = "DIR", conflicts_with = "read_only")]
+        cow_project: Option<PathBuf>,
         /// Expose discovery, status and reading only. Reject starts and cancellation.
         #[arg(long)]
         read_only: bool,
@@ -822,6 +828,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         Network::Notifications(cmd) => cmd.execute(&dev).await?,
         Network::Service(cmd) => cmd.execute(&dev).await?,
         Network::Ci(cmd) => return cmd.execute(&dev).await,
+        Network::Cow(cmd) => return cmd.execute(&dev).await,
         Network::Restart | Network::Node(Node::Restart) => {
             json!(crate::node::restart(&dev, None).await?)
         }
@@ -923,7 +930,17 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             read_only,
             allow_agents,
             allow_approvals,
-        } => return crate::mcp::serve(&dev, read_only, allow_agents, allow_approvals).await,
+            cow_project,
+        } => {
+            return crate::mcp::serve(
+                &dev,
+                read_only,
+                allow_agents,
+                allow_approvals,
+                cow_project.as_deref(),
+            )
+            .await;
+        }
         Network::Agent(cmd) => {
             use sundancer_runtime::delegation;
             match cmd {

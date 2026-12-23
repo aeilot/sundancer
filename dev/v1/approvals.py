@@ -11,7 +11,7 @@ import tempfile
 import time
 from zipfile import ZipFile
 
-from pipeline import NATIVE, Terminal, native, serve
+from pipeline import NATIVE, Terminal, native, serve, until
 
 
 def setup_locked(project, env):
@@ -189,7 +189,8 @@ print(json.dumps({"type":"result", "is_error":False, "structured_output":{
             wheel,
         )
         req = offer()
-        policy("allow", "--reviewer", controller, "--controller", controller, "--mission", "ci-locked")
+        policy("allow", "--reviewer", controller, "--controller", controller, "--mission", "ci-locked",
+               "--max-runs", "3")
         info = call(ctl, "approvals", "show", req, *target)
         assert info["offer"]["policy"]["dependencies"] == {"python": version, "offline": True}
         call(ctl, "approvals", "approve", req, "--confirm", info["confirmation"], *target)
@@ -203,6 +204,28 @@ print(json.dumps({"type":"result", "is_error":False, "structured_output":{
             assert report["packages"] == {"demo-lib": "1.2.3"}, report
         assert not (project / ".venv").exists()
         print("Two workers installed and tested the same locked wheel completely offline.")
+        # The same lock must be available inside each private Git worktree.
+        command = ('import demo_lib;from pathlib import Path;assert not Path(".venv").exists();'
+                   'Path("tests/version").write_text(str(demo_lib.value))')
+        preview = call(ctl, "cow", "run", "--git", "--use-delegation", "--edit", "tests/version",
+                       "--", "python3", "-c", command)
+        workspace = preview["workspace"]
+        start = call(ctl, "cow", "start", workspace, "--confirm", preview["confirmation"])
+        assert list(start["delegated_reviews"].values()) == ["approved"]
+
+        def completed():
+            status = call(ctl, "cow", "status", workspace)
+            return status if status.get("terminal") else None
+
+        status = until(completed, "locked private worktrees", timeout=60)
+        assert len(status["workers"]) == 2
+        for row in status["workers"]:
+            assert row["verified"] and row["dependencies"]["lock_sha256"] == digest
+            assert row["dependencies"]["packages"] == {"demo-lib": "1.2.3"}
+        diff = call(ctl, "cow", "diff", workspace)
+        assert diff["changed"] == ["tests/version"] and "+123" in diff["diff"]
+        assert not (project / "tests/version").exists() and not (project / ".venv").exists()
+        print("Two private Git worktrees used the same offline dependency lock.")
 
 
 if __name__ == "__main__":

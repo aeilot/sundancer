@@ -6,6 +6,7 @@ use crate::{client::digest_reader, ledger::private_dir, local_files::open_child}
 use anyhow::Context;
 use rustix::fs::Dir;
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions, Permissions},
     io::{Read, Seek},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -65,6 +66,19 @@ fn check_component(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Apply exactly the same path exclusions to proposed additions as to
+/// existing inputs. Each path is relative to the captured project root.
+pub fn check_edit_path(path: &str) -> Result<()> {
+    ensure!(
+        strata::valid_path(&format!("project/{path}")) && path.split('/').count() <= 32,
+        "expected a portable project file path"
+    );
+    for part in path.split('/') {
+        check_component(part)?;
+    }
+    Ok(())
+}
+
 #[derive(Default, Serialize)]
 pub struct CaptureStats {
     pub stored_objects: usize,
@@ -84,6 +98,19 @@ struct Capture {
 }
 
 impl Capture {
+    fn new(dev: &Device, store: &Strata) -> Result<Self> {
+        let home = fs::metadata(dev.home())?;
+        Ok(Self {
+            objects: store.objects_dir(),
+            home: (home.dev(), home.ino()),
+            visited: 0,
+            bytes: 0,
+            entries: Vec::new(),
+            seen: BTreeSet::new(),
+            stats: CaptureStats::default(),
+        })
+    }
+
     fn store(
         &mut self,
         path: String,
@@ -222,17 +249,8 @@ pub fn capture_project(
         "choose 1 to 1023 project paths"
     );
     let (dir, key) = root(dev, project)?;
-    let home = fs::metadata(dev.home())?;
     let store = Strata::open(dev.home())?;
-    let mut pending = Capture {
-        objects: store.objects_dir(),
-        home: (home.dev(), home.ino()),
-        visited: 0,
-        bytes: 0,
-        entries: Vec::new(),
-        seen: BTreeSet::new(),
-        stats: CaptureStats::default(),
-    };
+    let mut pending = Capture::new(dev, &store)?;
     let script = dependencies::runner(deps);
     pending.store(
         "ci.sh".into(),
@@ -261,6 +279,63 @@ pub fn capture_project(
     let snap = store.import(pending.entries, None)?;
     check_files(&snap.manifest()?, test, deps)?;
     Ok((snap, pending.stats))
+}
+
+/// The text and executable bit form one version of a project file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TextFile {
+    pub text: String,
+    pub executable: bool,
+}
+
+/// Create a new immutable snapshot from an existing project. Only edited
+/// files pass through the object writer. Never recapture a live directory
+/// when sending an integration candidate to a worker.
+pub fn revise(
+    dev: &Device,
+    base: &Snapshot,
+    edits: &BTreeMap<String, Option<TextFile>>,
+    test: &Suite,
+    deps: Option<&Dependencies>,
+) -> Result<Snapshot> {
+    test.validate()?;
+    if let Some(deps) = deps {
+        deps.validate(test)?;
+    }
+    base.check()?;
+    let store = Strata::open(dev.home())?;
+    let mut pending = Capture::new(dev, &store)?;
+    for entry in &base.entries {
+        if !entry
+            .path()
+            .strip_prefix("project/")
+            .is_some_and(|p| edits.contains_key(p))
+        {
+            pending.entries.push(entry.clone());
+        }
+    }
+    for (name, version) in edits {
+        check_edit_path(name)?;
+        if let Some(file) = version {
+            ensure!(!file.text.contains('\0'), "only text files can be edited");
+            let bytes = file.text.as_bytes();
+            ensure!(
+                bytes.len() as u64 <= MAX_BYTES - pending.bytes,
+                "edits exceed 64 MiB"
+            );
+            pending.store(
+                format!("project/{name}"),
+                std::io::Cursor::new(bytes),
+                bytes.len() as u64,
+                file.executable,
+            )?;
+        }
+    }
+    pending.entries.sort_by(|a, b| a.path().cmp(b.path()));
+    let snapshot = store.import(pending.entries, None)?;
+    check_files(&snapshot.manifest()?, test, deps)?;
+    Ok(snapshot)
 }
 
 pub fn read_file(dev: &Device, snap: &Snapshot, name: &str) -> Result<String> {

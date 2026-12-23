@@ -4,6 +4,13 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.7.2](https://github.com/aeilot/sundancer/releases/tag/v1.7.2)
+
+- Run [copy-on-write coding workspaces](docs/coding-workspaces.md) with `sundancer cow` or `/cow`. A controller can issue literal commands or start one coding agent per device. Reuse a merged candidate across rounds with `--from`.
+- Add `--git` to give each worker a private worktree from the approved files. The controller reconstructs and verifies individual commits and records the combined tree in a separate Git repository. No original Git history or remote configuration is transferred.
+- Merge independent edits, send one conflict to a selected device and test the resulting snapshot on one or more workers. Review the tested diff before writing it back. The original branch and staging area stay in place.
+- Opt into [workspace MCP tools](docs/mcp.md#coding-workspaces) for one project. The client can request edits and tests, with separate options for agents and delegated approvals. Final write-back stays in the CLI or terminal.
+
 ## [1.7.1](https://github.com/aeilot/sundancer/releases/tag/v1.7.1)
 
 - In the [terminal](docs/tui.md#start-a-conversation), confirm a message scope once with **Y** or send just one message with **O**. Move between Chat and Plan without repeating the same decision. Start an authorized plan from its first page, or grant and launch an eligible local draft with **S** after reviewing the source.
