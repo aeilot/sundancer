@@ -15,7 +15,11 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Compare parameters and retest the best | [End-to-end experiment](experiments.md) | Verify both stages and independent measurement groups. |
 | Recover work after an interruption | [Troubleshooting](troubleshooting.md), [collection recovery](workflow.md#collection-recovery) | The original attempt supplies the result or a specific decision remains unresolved. |
 
-## Daily use in 1.7.0
+## New in 1.7.1
+
+[Review on a paired device](approvals.md), [pin Python dependencies](projects.md#locked-python-libraries) and [send selected results to the master](tui.md#open-a-project). The [distributed coding workspace proposal in Chinese](coding-workspaces.zh-CN.md) describes future editing and merge workflows.
+
+## Daily use in 1.7
 
 Start a [fresh conversation or resume one](tui.md#start-a-conversation). Check [reasoning effort and live progress](pilot.md#reasoning-effort-and-live-progress) before sending a question.
 

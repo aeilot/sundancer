@@ -5,6 +5,7 @@ Tab 제어판 전환   ·   Shift+Tab 메시지 모드 전환
 /theme   ↑↓ 미리 보기   Enter 사용   S 저장   Esc 뒤로   ·   /theme reset
 
 대화로 목표를 다듬고 계획 모드에서 제안을 요청하세요.
+Y 현재 범위 기억   O 한 번 전송   ·   R 결과 포함   L 오류 로그 한 번 포함
 /new   새 대화   ·   sundancer resume --last
 /chat MISSION   여러 기기의 대화   ·   /chats 전환   ·   /chat off 나가기
 /team @codex @claude GOAL   병렬 분석과 로컬 종합. /plan 으로 검토하세요.
@@ -15,6 +16,7 @@ Tab 제어판 전환   ·   Shift+Tab 메시지 모드 전환
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all 은 이 기기와 페어링한 기기를 포함합니다. 공유 전 목록을 확인하세요.
 /open PATH   디렉터리 열기   ·   /trust [off|session|always]
+/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear
 신뢰하면 마스터가 텍스트를 선택해 읽고 제공업체에 보낼 수 있습니다.
 /setup   로컬 에이전트 확인. 설치와 로그인은 따로 검토하세요.
 /agents   마스터 선택   ·   S 설정   ·   /usage 사용량과 한도
@@ -45,6 +47,10 @@ C 비공개 초대 복사   ·   M 수동   ·   V 표시   ·   /join 붙여넣
 F2   /dashboard [devices|activity|approvals|system]   기기, 작업, 승인, 설정
 /project [remember|on @local @arch|config]   프로젝트 및 대상 기기 저장
 /ci [@device…|status|resume|renew]   ·   /ci pending
+/approvals @arch [ID]   ·   /approvals approve ID --worker @arch
+/approvals auto @worker [@claude|@codex] [ID]
+/approvals allow --reviewer @mac --controller @mac --mission NAME
+/approvals auto --worker @arch --controller @local --mission NAME --agent codex
 /ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   CI 요청, 소스 및 권한 검토
 /storage [30d]   완료된 작업의 캐시 정리 미리 보기. 삭제하지 않음
 /recovery [on|off]   ·   /notifications [on|off]

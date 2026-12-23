@@ -262,9 +262,9 @@ impl Record {
                     ..Default::default()
                 },
                 max_attempts: 1,
-                args: self.policy.test.args(),
+                args: self.policy.args(),
                 expect: self.policy.outputs.clone(),
-                digest: Some(ci::digest(ci::RUNNER.as_bytes())),
+                digest: Some(ci::digest(self.policy.runner().as_bytes())),
                 analysis: None,
             })
             .collect();

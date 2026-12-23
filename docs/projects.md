@@ -126,3 +126,29 @@ The program runs from the copied project directory with up to 30 literal argumen
 * **Choose another directory.** Use `init --project DIR`, `ci --project DIR` or `ci status --project DIR`. History lives in the private Sundancer home and is scoped to the physical working directory. Earlier runs remain in `sundancer pipeline list`.
 
 The controller authorizes a temporary source share per remote worker for up to an hour or the grant lifetime, whichever is shorter. It closes that share when it processes a decision or supersedes the request. A worker can retain copied files. Closing a share cannot recall copies. Native tests have the account's filesystem and network privileges, including build scripts and dependencies. For a different execution boundary use the [explicit grant workflow](execution.md). See [stage inputs](pipeline-inputs.md) to pass a specific verified output to another script.
+
+## Locked Python libraries
+
+Starting with 1.7.1, a Python project can share one uv.lock across macOS and Linux. Each worker builds a private virtual environment for the attempt and selects packages for its own platform. The source snapshot includes pyproject.toml and uv.lock. It excludes the developer's .venv.
+
+From a project with a reviewed lockfile and unittest tests, choose an installed Python minor version or an exact patch version.
+
+```sh
+sundancer init --suite python --python 3.12 --on @local,@arch
+sundancer ci --preview
+sundancer ci
+```
+
+For an existing sundancer.json, add the following fields or merge them into the existing lists. Keep any other required inputs and outputs. Use the python suite or a command beginning with python or python3.
+
+```json
+{
+  "dependencies": {"python": "3.12", "offline": true},
+  "files": ["tests", "src", "pyproject.toml", "uv.lock"],
+  "outputs": ["ci.json", "dependencies.json"]
+}
+```
+
+Each worker must already have uv and a compatible interpreter. The default offline sync needs cached packages or portable local inputs. Include local wheels, workspace members and build inputs explicitly in the capture. Use `--allow-downloads` during initialization or set offline to false to permit locked package downloads. Interpreter downloads remain disabled. Native tests and build hooks have normal account access. Offline dependency resolution does not isolate these processes from the network.
+
+The [runner](../examples/ci-python.sh) uses locked resolution, then reports the Python version, lock digest and installed distribution versions. The controller checks the captured lock, Python pin, reported versions and unconditional direct dependencies. Platform markers can select different distributions. A stale lock or unavailable wheel fails the run. A changed lock, Python pin or download policy requires a new approval. A report describes the environment observed by the worker and does not attest to native code or an untrusted host. Projects without a dependency policy keep their original runner.

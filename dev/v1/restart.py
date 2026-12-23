@@ -46,14 +46,14 @@ def exercise(root, legacy):
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
             version = native(env, "--version", binary=legacy).split()[1]
-            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0"), version
+            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0", "1.7.0"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")
                 ui.exit_twice()
             previous = status()
             assert previous["version"] == version and previous["job"], previous
-            schemas = {"1.5": (11, 7), "1.6": (12, 7)}.get(version[:3], (10, 6))
+            schemas = {"1.5": (11, 7), "1.6": (12, 7), "1.7": (12, 7)}.get(version[:3], (10, 6))
             check_busy_upgrade(root, env, legacy, identity, refuse, schemas)
             assert status() == previous
         initial = run("node", "restart")

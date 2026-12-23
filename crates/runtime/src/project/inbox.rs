@@ -282,7 +282,7 @@ impl Review {
     }
 }
 
-/// Pull only after a local review command. Check the exact identity, size,
+/// Pull only after an authorized review command. Check the exact identity, size,
 /// layout and bundled runner before downloading a single object.
 pub async fn review(dev: &Device, id: &str, dial: Dial) -> Result<Review> {
     let o = pending(dev)?
@@ -323,26 +323,40 @@ pub async fn review(dev: &Device, id: &str, dial: Dial) -> Result<Review> {
 }
 
 /// The worker operator approves the exact review. The grant and decision
-/// commit in one transaction. No RPC calls this function.
+/// commit in one transaction.
 pub fn approve(dev: &Device, review: Review, confirmation: &str) -> Result<Decision> {
-    let o = &review.offer;
-    let peer = &o.controller;
-    ensure!(
-        o.confirmation()? == confirmation,
-        "confirmation does not match this worker review"
-    );
-    ensure!(o.worker == dev.id().to_string(), "wrong worker");
-    o.verify(dev)?;
-    o.policy.verify(dev)?;
-    let ledger = Ledger::open(dev.home())?;
-    let tx = ledger.db.unchecked_transaction()?;
-    ensure!(tx.execute("UPDATE project_reviews SET state='approved'
+    review.approve_checked(dev, confirmation, |_| Ok(()))
+}
+
+impl Review {
+    /// A delegated decision must charge its authority in this transaction.
+    pub(crate) fn approve_checked(
+        self,
+        dev: &Device,
+        confirmation: &str,
+        check: impl FnOnce(&Ledger) -> Result<()>,
+    ) -> Result<Decision> {
+        let review = self;
+        let o = &review.offer;
+        let peer = &o.controller;
+        ensure!(
+            o.confirmation()? == confirmation,
+            "confirmation does not match this worker review"
+        );
+        ensure!(o.worker == dev.id().to_string(), "wrong worker");
+        o.verify(dev)?;
+        o.policy.verify(dev)?;
+        let ledger = Ledger::open(dev.home())?;
+        let tx = ledger.db.unchecked_transaction()?;
+        ensure!(tx.execute("UPDATE project_reviews SET state='approved'
         WHERE id=?1 AND peer=?2 AND member_rev=?3 AND offer=?4 AND state='pending' AND expires_ms>?5",
         params![o.id,peer,o.controller_rev,serde_json::to_string(o)?,now_ms()])?==1,
         "CI request expired, changed or already handled");
-    ledger.approve_grant(dev, review.grant)?;
-    tx.commit()?;
-    decision(dev, peer, &o.id)
+        check(&ledger)?;
+        ledger.approve_grant(dev, review.grant)?;
+        tx.commit()?;
+        decision(dev, peer, &o.id)
+    }
 }
 
 pub fn decline(dev: &Device, id: &str) -> Result<()> {

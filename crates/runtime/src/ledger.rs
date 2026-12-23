@@ -1,5 +1,5 @@
-//! Local authorization records. Only the user of this device writes grants;
-//! a remote request can reference a grant but never widen it.
+//! Local authorization records. A worker issues grants through local approval
+//! or an explicit delegation. A task request cannot widen an existing grant.
 use crate::Refusal;
 use anyhow::{Context, Result, bail, ensure};
 use nix::libc;
@@ -117,6 +117,15 @@ fn from_json<T: serde::de::DeserializeOwned>(
 }
 
 impl Grant {
+    // Script paths are absolute, review/... or snapshot IDs. A separate
+    // namespace preserves the on-disk schema and the immutable argv digest.
+    pub(crate) fn command_path(&self) -> Option<&str> {
+        self.script.strip_prefix("command:")
+    }
+    pub fn executable(&self) -> Option<&str> {
+        self.command_path().or(self.interpreter.as_deref())
+    }
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         let args: String = row.get("args")?;
         Ok(Self {
@@ -176,6 +185,15 @@ pub enum Program {
 pub struct GrantPreview(Grant, Option<String>);
 
 impl GrantPreview {
+    pub(crate) fn fixed_command(mut self, path: &Path) -> Result<Self> {
+        ensure!(
+            path.is_absolute() && self.1.is_some() && self.0.interpreter.is_none(),
+            "invalid command"
+        );
+        self.0.script = format!("command:{}", path.to_str().context("non UTF-8 executable")?);
+        Ok(self)
+    }
+
     pub(crate) fn with_interpreter_for(
         mut self,
         target: crate::execution::Target,
@@ -850,6 +868,22 @@ impl Ledger {
             (None, _) => self.script_path(&grant.digest),
             (Some(_), None) => bail!(Refusal("INTEGRITY")),
         };
+        if let Some(program) = grant.command_path() {
+            ensure!(
+                args.is_empty() && Path::new(program).is_absolute(),
+                Refusal("DENIED")
+            );
+            let mut bytes = Vec::new();
+            open_nofollow(&copy)?.take(65537).read_to_end(&mut bytes)?;
+            ensure!(
+                crate::project::digest(&bytes) == grant.digest,
+                Refusal("INTEGRITY")
+            );
+            let mut argv: Vec<String> = serde_json::from_slice(&bytes)?;
+            ensure!(!argv.is_empty(), Refusal("INTEGRITY"));
+            argv[0] = program.to_string();
+            return Ok(argv);
+        }
         let intact = open_nofollow(&copy)
             .map_err(anyhow::Error::from)
             .and_then(|f| digest_reader(f, MAX_SCRIPT))

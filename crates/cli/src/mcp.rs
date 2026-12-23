@@ -1,6 +1,7 @@
 //! Sundancer MCP server on stdin/stdout, for an agent session the user
 //! already has open. Direct tasks and workflow controllers outlive the
 //! session. Serving tools does not start a model.
+mod approvals;
 mod catalog;
 use crate::controller;
 use anyhow::{Context as _, Result, ensure};
@@ -76,8 +77,16 @@ fn err(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-pub async fn serve(dev: &Device, read_only: bool, allow_agents: bool) -> Result<()> {
-    let tools = catalog::tools(read_only);
+pub async fn serve(
+    dev: &Device,
+    read_only: bool,
+    allow_agents: bool,
+    allow_approvals: bool,
+) -> Result<()> {
+    let mut tools = catalog::tools(read_only);
+    if allow_approvals && !read_only {
+        tools.extend(approvals::tools());
+    }
     let remote = sundancer_runtime::harness::Connections::new(dev, 1);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -222,6 +231,9 @@ async fn call(
 ) -> Result<Value> {
     let home = dev.home();
     match name {
+        "request_grant" | "list_approvals" | "show_approval" | "decide_approval" => {
+            approvals::call(dev, name, args).await
+        }
         "list_activity" => {
             sundancer_runtime::activity::recent(
                 dev,

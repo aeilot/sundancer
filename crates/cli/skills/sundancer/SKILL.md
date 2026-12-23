@@ -15,13 +15,17 @@ Use the Sundancer MCP tools under the client's server prefix. Keep the same cont
 ## Choose an authorized program
 
 1. Call `list_devices` with `{}`. A paired device can be offline. Use `list_programs` with its `device` to check the live worker, even for `@local`. Use `via` only for a known remote route.
-2. Match the mission, grant, script digest, ordered argument rules, outputs, expiry and remaining runs to the request. A grant ID alone does not identify what a program does. If access is missing, identify the worker and the specific grant needed. Only the worker operator can grant execution. Native programs run with that account's privileges.
+2. Match the mission, grant, program digest, ordered argument rules, outputs, expiry and remaining runs to the request. A grant ID alone does not identify what a program does. A worker owner or an authorized reviewer can grant execution. Native programs run with the worker account's privileges.
 3. For one requested execution, call `start_task` with a new task ID (1–55 ASCII letters, digits, `-`, `_`). Pass positional **strings** within the grant. Use the full worker ID for repeatable calls. For example, given the project's `ci` / `syntax` grant and an unused `smoke` ID, replace `WORKER_ID` in these tool calls.
 
 ```jsonl
 {"name":"start_task","arguments":{"device":"WORKER_ID","mission":"ci","grant":"syntax","task":"smoke","args":[]}}
 {"name":"task_status","arguments":{"device":"WORKER_ID","mission":"ci","task":"smoke"}}
 ```
+
+## Request a missing grant
+
+If the user has authorized sharing the program, use `request_grant` when available. Send a fixed argument vector or a script to the full remote device ID. Reuse the request ID for retries. On a server with `--allow-approvals`, use `list_approvals` and `show_approval` to inspect eligible requests. Only use `decide_approval` under a matching delegation within the user's intended scope. Verify the caller, source, arguments, environment and limits before using the exact confirmation. A request alone starts no work. If a tool is unavailable, identify the worker and permission needed.
 
 ## Coordinate several devices
 

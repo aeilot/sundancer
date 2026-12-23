@@ -72,7 +72,10 @@ def exercise(root):
             send(a, "Alpha", "a")
             one = get("project", "status")["chat"]
             assert one.startswith("chat-")
-            send(b, "Beta")
+            send(b, "Beta", "o")
+            b.send("Review again\r")
+            b.expect("Ask the master agent?")
+            b.close_sheet()
             two = get("project", "status")["chat"]
             assert one != two and "Alpha" not in b.screen()
             # A saved effort change in another process must invalidate auto-send.

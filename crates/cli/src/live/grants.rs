@@ -273,9 +273,7 @@ pub(super) fn lines(g: &Grant, fleet: &Fleet) -> Vec<String> {
         format!("SHA-256   {}", g.digest),
         ui_format!(
             "Interpreter   {}",
-            g.interpreter
-                .as_deref()
-                .unwrap_or(ui_text!("direct execution"))
+            g.executable().unwrap_or(ui_text!("direct execution"))
         ),
         ui_format!(
             "Attempts   {}   ·   timeout   {}   ·   {}s remaining",

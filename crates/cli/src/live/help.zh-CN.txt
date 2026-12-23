@@ -5,6 +5,7 @@ Tab 显示或隐藏控制面板   ·   Shift+Tab 切换消息模式
 /theme   ↑↓ 预览   Enter 本次使用   S 保存   Esc 返回   ·   /theme reset
 
 先用对话明确目标。切到计划模式后再请求方案。
+Y 记住当前发送范围   O 仅发一次   ·   R 本次带结果   L 本次带错误日志
 /new   新对话   ·   sundancer resume --last
 /chat MISSION   跨设备对话   ·   /chats 切换   ·   /chat off 返回运行
 /team @codex @claude GOAL   并行分析并在本机汇总。用 /plan 审阅。
@@ -15,6 +16,7 @@ Tab 显示或隐藏控制面板   ·   Shift+Tab 切换消息模式
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all 包含本机与已配对设备。分享前请核对列表。
 /open PATH   打开目录   ·   /trust [off|session|always]
+/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear
 信任后，主 Agent 可以自行读取部分文本并发送给模型提供商。
 /setup   检查本机 Agent，分别确认安装和登录。
 /agents   选择主 Agent   ·   S 设置   ·   /usage 用量与限额
@@ -45,6 +47,10 @@ C 复制私密邀请   ·   M 手动   ·   V 显示   ·   /join 粘贴
 F2   /dashboard [devices|activity|approvals|system]   设备、任务、审批与设置
 /project [remember|on @local @arch|config]   记住项目和目标设备
 /ci [@device…|status|resume|renew]   ·   /ci pending
+/approvals @arch [ID]   ·   /approvals approve ID --worker @arch
+/approvals auto @worker [@claude|@codex] [ID]
+/approvals allow --reviewer @mac --controller @mac --mission NAME
+/approvals auto --worker @arch --controller @local --mission NAME --agent codex
 /ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   审阅 CI 请求、源码与权限
 /storage [30d]   预览可清理的已完成任务缓存，不删除文件
 /recovery [on|off]   ·   /notifications [on|off]

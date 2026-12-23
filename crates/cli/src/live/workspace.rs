@@ -3,9 +3,66 @@
 use super::{Live, Sheet, picker};
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
-use sundancer_runtime::conversation::{Trust, Workspace};
+use sundancer_runtime::conversation::{Attachments, Trust, Workspace};
 
 impl Live {
+    pub(super) fn file_labels(&self, files: &Attachments) -> Vec<String> {
+        files
+            .labels()
+            .into_iter()
+            .map(|mut line| {
+                for (id, alias) in &self.fleet.members {
+                    line = line.replace(&format!("@{id}"), &format!("@{alias}"));
+                }
+                line
+            })
+            .collect()
+    }
+
+    pub(super) fn attach(&mut self, args: &str) -> Result<()> {
+        ensure!(
+            self.task.is_none(),
+            ui_text!("finish the current request first")
+        );
+        let words: Vec<_> = args.split_whitespace().collect();
+        match words.as_slice() {
+            [] => {
+                let mut lines = self.file_labels(&self.attachments);
+                lines.extend(
+                    [
+                        "/attach run RUN NAME [TASK]",
+                        "/attach share @device SHARE PATH",
+                        "/attach clear",
+                    ]
+                    .map(String::from),
+                );
+                self.page(
+                    ui_text!("Attach verified results or shared text once"),
+                    lines,
+                );
+                return Ok(());
+            }
+            ["clear"] => self.attachments = Default::default(),
+            ["run", run, name] => self.attachments.run(&self.dev, run, name, None)?,
+            ["run", run, name, task] => self.attachments.run(&self.dev, run, name, Some(task))?,
+            ["share", device, share, path] => {
+                self.attachments
+                    .share(&self.dev, &self.fleet.resolve(device)?, share, path)?
+            }
+            _ => anyhow::bail!(
+                "/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear"
+            ),
+        }
+        if !self.attachments.is_empty() {
+            self.compose = super::Compose::Chat;
+        }
+        self.note(format!(
+            "/attach   {}   ·   /attach clear",
+            self.attachments.labels().len()
+        ));
+        Ok(())
+    }
+
     pub(super) fn workspace_label(&self) -> String {
         let folder = self
             .workspace
@@ -110,6 +167,9 @@ impl Live {
     }
     pub(super) fn trust_workspace(&mut self, trust: Trust) -> Result<()> {
         self.workspace.set_trust(trust)?;
+        if trust == Trust::Restricted {
+            self.attachments = Default::default();
+        }
         self.consent = None;
         self.note(self.workspace_label());
         Ok(())

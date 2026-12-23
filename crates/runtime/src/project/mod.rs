@@ -1,10 +1,14 @@
 //! Project CI reuses ordinary snapshots, program grants and pipelines.
-//! Peers can offer a bounded review or ask for its status. Only a local
-//! action can import a snapshot, approve a program or start a run.
+//! A worker may authorize a reviewer to inspect a snapshot and issue its
+//! exact grant. The controller decides whether to start the run.
 mod capture;
+mod dependencies;
 mod inbox;
 
-pub use capture::{CaptureStats, capture, capture_incremental, read_file, state_dir};
+pub use capture::{
+    CaptureStats, capture, capture_incremental, capture_project, read_file, state_dir,
+};
+pub use dependencies::{DEPENDENCY_REPORT, Dependencies, lock_digest};
 pub(crate) use inbox::handle;
 pub use inbox::{Decision, Offer, Review, State, approve, decline, offer, pending, review, status};
 
@@ -82,6 +86,8 @@ pub struct Policy {
     pub mission: String,
     pub snapshot: String,
     pub test: Suite,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Dependencies>,
     pub outputs: Vec<String>,
     pub timeout_secs: u64,
     pub ttl_secs: u64,
@@ -97,6 +103,13 @@ impl Policy {
     pub fn validate_settings(&self) -> Result<()> {
         ensure!(valid_id(&self.mission), "invalid CI mission");
         self.test.validate()?;
+        if let Some(deps) = &self.dependencies {
+            deps.validate(&self.test)?;
+            ensure!(
+                self.outputs.iter().any(|n| n == DEPENDENCY_REPORT),
+                "locked Python projects must return dependencies.json"
+            );
+        }
         let mut names = BTreeSet::new();
         ensure!(
             self.outputs.len() <= 16
@@ -119,9 +132,22 @@ impl Policy {
         Ok(())
     }
 
+    pub fn runner(&self) -> &'static str {
+        dependencies::runner(self.dependencies.as_ref())
+    }
+
+    pub fn args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(deps) = &self.dependencies {
+            args.push(deps.python.clone());
+            args.push(if deps.offline { "offline" } else { "online" }.into());
+        }
+        args.extend(self.test.args());
+        args
+    }
+
     fn rules(&self) -> Vec<ArgRule> {
-        self.test
-            .args()
+        self.args()
             .into_iter()
             .map(|a| ArgRule::Choice(vec![a]))
             .collect()
@@ -131,7 +157,7 @@ impl Policy {
         self.validate()?;
         manifest.check()?;
         ensure!(manifest.id == self.snapshot, "CI snapshot changed");
-        check_files(manifest, &self.test)
+        check_files(manifest, &self.test, self.dependencies.as_ref())
     }
 
     pub fn verify(&self, dev: &Device) -> Result<Snapshot> {
@@ -167,7 +193,7 @@ impl Policy {
         ensure!(
             program.grant == id
                 && program.mission == self.mission
-                && program.digest == digest(RUNNER.as_bytes())
+                && program.digest == digest(self.runner().as_bytes())
                 && program.snapshot.as_ref() == Some(&self.snapshot)
                 && program.args == self.rules()
                 && program.outputs == self.outputs
@@ -182,7 +208,7 @@ impl Policy {
     }
 }
 
-fn check_files(manifest: &Manifest, suite: &Suite) -> Result<()> {
+fn check_files(manifest: &Manifest, suite: &Suite, deps: Option<&Dependencies>) -> Result<()> {
     ensure!(
         (2..=MAX_FILES).contains(&manifest.entries.len())
             && serde_json::to_vec(manifest)?.len() <= 192 * 1024,
@@ -190,6 +216,7 @@ fn check_files(manifest: &Manifest, suite: &Suite) -> Result<()> {
     );
     let mut total = 0;
     let mut runner = false;
+    let script = dependencies::runner(deps);
     let mut paths = BTreeSet::new();
     for entry in &manifest.entries {
         let Entry::File {
@@ -205,7 +232,7 @@ fn check_files(manifest: &Manifest, suite: &Suite) -> Result<()> {
         ensure!(total <= MAX_BYTES, "CI snapshots are limited to 64 MiB");
         if path == "ci.sh" {
             ensure!(
-                *hash == digest(RUNNER.as_bytes()) && *size == RUNNER.len() as u64,
+                *hash == digest(script.as_bytes()) && *size == script.len() as u64,
                 "CI runner does not match this build, use the same version on both devices"
             );
             runner = true;
@@ -215,6 +242,12 @@ fn check_files(manifest: &Manifest, suite: &Suite) -> Result<()> {
         }
     }
     ensure!(runner, "missing CI runner");
+    if deps.is_some() {
+        ensure!(
+            paths.contains("project/pyproject.toml") && paths.contains("project/uv.lock"),
+            "include pyproject.toml and uv.lock in files for locked Python dependencies"
+        );
+    }
     match suite {
         Suite::Cargo => ensure!(
             paths.contains("project/Cargo.toml") && paths.contains("project/Cargo.lock"),

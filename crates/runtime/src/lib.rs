@@ -1,10 +1,11 @@
 //! Local authorization and dispatch over authenticated Beacon sessions.
 //!
-//! A remote device never sends a command line. It names a grant that the user
-//! of this device recorded, plus arguments inside that grant's range.
+//! A task names a worker-issued grant and supplies only arguments inside its
+//! range. Inert proposals and scoped approvals have a separate lifecycle.
 pub mod activity;
 pub mod analysis;
 mod analysis_remote;
+pub mod approvals;
 pub mod client;
 mod consensus;
 pub mod control;
@@ -548,6 +549,25 @@ impl Context {
         };
         let artifacts = match &job {
             Some(job) if recorded_outcome(&job.state) => {
+                if grant.command_path().is_some() && !record.collected {
+                    // Publish only the bounded stdout of this exact supervised
+                    // process. Keep stderr private to the worker account.
+                    let dir = ledger.outputs(&record.job)?;
+                    let mut stdout = Vec::new();
+                    let skipped = store.log_tail(
+                        &job.id,
+                        false,
+                        Some(crate::harness::INLINE_LIMIT),
+                        &mut stdout,
+                    )?;
+                    if skipped > 0 || job.stdout_dropped_bytes.is_some_and(|n| n > 0) {
+                        let marker = b"[earlier stdout omitted]\n";
+                        stdout.splice(..marker.len().min(stdout.len()), marker.iter().copied());
+                    }
+                    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+                    std::io::Write::write_all(&mut file, &stdout)?;
+                    file.persist(dir.join("stdout.txt"))?;
+                }
                 Some(ledger.collect_outputs(&record, Some(&job.id))?)
             }
             _ => None,
@@ -556,6 +576,10 @@ impl Context {
     }
 
     async fn request(self: Arc<Self>, peer: String, method: String, value: Value) -> Result<Value> {
+        if method.starts_with("approvals.") {
+            self.dev.member(&peer).map_err(|_| Refusal("DENIED"))?;
+            return approvals::handle(&self.dev, &peer, &method, value).await;
+        }
         if method == "task.with-inputs" {
             return inputs::receive(self, peer, value).await;
         }

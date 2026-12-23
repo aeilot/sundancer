@@ -17,6 +17,12 @@ pub struct Init {
     /// Choose cargo, python or shell instead of detecting a suite.
     #[arg(long,value_parser=["cargo","python","shell"])]
     suite: Option<String>,
+    /// Use uv.lock with an installed Python minor or patch version, e.g. 3.12.
+    #[arg(long)]
+    python: Option<String>,
+    /// Allow uv to download locked packages on workers. Default is offline.
+    #[arg(long, requires = "python")]
+    allow_downloads: bool,
     /// Relative file or directory. Repeat to replace the detected list.
     #[arg(long = "file", value_name = "PATH")]
     files: Vec<String>,
@@ -33,6 +39,8 @@ pub(super) struct Config {
     pub on: Vec<String>,
     pub files: Vec<String>,
     pub test: Suite,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<ci::Dependencies>,
     pub outputs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_passed: Option<u64>,
@@ -124,6 +132,7 @@ impl Config {
             mission: self.name.clone(),
             snapshot,
             test: self.test.clone(),
+            dependencies: self.dependencies.clone(),
             outputs: self.outputs.clone(),
             timeout_secs: self.timeout_secs,
             ttl_secs: self.ttl_secs,
@@ -210,11 +219,24 @@ impl Init {
             _ => (Suite::Shell, vec!["tests/check.sh"], &[][..]),
         };
         files.extend(optional.iter().copied().filter(|s| dir.join(s).exists()));
-        let files = if self.files.is_empty() {
+        let mut files = if self.files.is_empty() {
             files.into_iter().map(String::from).collect()
         } else {
             self.files
         };
+        let dependencies = self.python.map(|python| ci::Dependencies {
+            python,
+            offline: !self.allow_downloads,
+        });
+        let mut outputs = vec!["ci.json".into()];
+        if dependencies.is_some() {
+            for path in ["pyproject.toml", "uv.lock"] {
+                if !files.iter().any(|s| s == path) {
+                    files.push(path.into());
+                }
+            }
+            outputs.push(ci::DEPENDENCY_REPORT.into());
+        }
         let name = dir
             .file_name()
             .and_then(|s| s.to_str())
@@ -228,7 +250,8 @@ impl Init {
             on: self.on,
             files,
             test,
-            outputs: vec!["ci.json".into()],
+            dependencies,
+            outputs,
             min_passed,
             checks: BTreeMap::new(),
             timeout_secs: 600,

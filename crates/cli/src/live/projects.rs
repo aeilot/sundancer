@@ -94,6 +94,15 @@ fn rows(v: &Value) -> Vec<String> {
             ui_format!("Outputs   {}", p["outputs"]),
             format!("snapshot   {}", p["snapshot"]),
         ]);
+        if let Some(lock) = v["dependency_lock_sha256"].as_str() {
+            lines.push(format!(
+                "Python   {}   ·   uv.lock {lock}",
+                p["dependencies"]
+            ));
+            if p["dependencies"]["offline"] == false {
+                lines.push(ui_text!("uv can download packages on this worker.").into());
+            }
+        }
         for key in ["checks", "min_passed", "parallelism"] {
             if !v[key].is_null() {
                 lines.push(format!("{key}   {}", v[key]));
@@ -150,6 +159,9 @@ fn rows(v: &Value) -> Vec<String> {
         );
         if let Some(n) = worker["tests_passed"].as_u64() {
             row.push_str(&format!("   ·   {}", ui_format!("{} tests passed", n)));
+        }
+        if let Some(version) = worker["dependencies"]["python"].as_str() {
+            row.push_str(&format!("   ·   Python {version}"));
         }
         if worker["verified"] == true {
             row.push_str("   ✓");

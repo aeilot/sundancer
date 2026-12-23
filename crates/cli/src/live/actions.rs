@@ -228,6 +228,14 @@ fn draft_page(draft: sundancer_runtime::draft::Draft) -> Answer {
     Answer::Page(ui_format!("Script draft   /   {}", draft.id), lines)
 }
 
+pub(super) fn start_plan(dev: &Device, plan: &plan::Plan) -> Result<Answer> {
+    let result = controller::start(dev, &plan.spec, plan.settings.clone(), Some(plan), "matrix")?;
+    Ok(Answer::Started(
+        plan.spec.run.clone(),
+        result["job"].as_str().unwrap_or_default().into(),
+    ))
+}
+
 pub(super) async fn perform(
     dev: &Device,
     fleet: &Fleet,
@@ -236,6 +244,7 @@ pub(super) async fn perform(
     execution: Option<sundancer_runtime::execution::Target>,
 ) -> Result<Answer> {
     match work {
+        Work::Approvals(op) => op.run(dev).await,
         Work::Ci(op) => op.run(dev, root).await,
         Work::Maintenance(action) => action.run(dev).await,
         Work::Storage(days) => {
@@ -261,19 +270,7 @@ pub(super) async fn perform(
         Work::Direct(req) => req.perform(dev, fleet).await,
         Work::Share(action) => super::share::perform(dev, fleet, action, root, execution).await,
         Work::Run(line) => run(dev, fleet, &line, root).await,
-        Work::Start(plan) => {
-            let result = controller::start(
-                dev,
-                &plan.spec,
-                plan.settings.clone(),
-                Some(&plan),
-                "matrix",
-            )?;
-            Ok(Answer::Started(
-                plan.spec.run,
-                result["job"].as_str().unwrap_or_default().into(),
-            ))
-        }
+        Work::Start(plan) => start_plan(dev, &plan),
         Work::Serve => Ok(Answer::Message(node(dev).await?.message)),
         Work::Restart(None) => {
             let status = crate::node::status(dev).await?;
@@ -547,9 +544,9 @@ pub(super) async fn perform(
             }
             Ok(Answer::Page(ui_text!("Local drafts").into(), lines))
         }
-        Work::Analyze(run, question, agents, prior) => {
+        Work::Analyze(run, question, agents, prior, log) => {
             let results = Runs::open(dev.home())?.settings(&run)?.into;
-            let decision = analysis::analyze_with(
+            let decision = analysis::analyze_with_log(
                 dev.home(),
                 &dev.id().to_string(),
                 analysis::Request {
@@ -560,6 +557,7 @@ pub(super) async fn perform(
                     timeout: Duration::from_secs(300),
                 },
                 prior,
+                log,
             )
             .await?;
             Ok(Answer::Analysis(decision))

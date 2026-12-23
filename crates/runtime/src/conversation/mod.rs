@@ -1,6 +1,8 @@
 //! One private conversation per mission. The master can propose a graph using
 //! indices from a live catalog, but only an operator can start it. Conversation
 //! history is local to this controller and never inherited by child agents.
+mod attachments;
+pub use attachments::Attachments;
 mod catalog;
 mod experiment;
 pub use experiment::{Distribution, Draft};
@@ -276,6 +278,28 @@ pub async fn submit(
     agent: &str,
     options: Options,
 ) -> Result<Turn> {
+    submit_attached(
+        dev,
+        mission,
+        labels,
+        question,
+        agent,
+        options,
+        &Attachments::default(),
+    )
+    .await
+}
+
+/// Send only the pinned files selected by the operator for this turn.
+pub async fn submit_attached(
+    dev: &Device,
+    mission: &str,
+    labels: &BTreeMap<String, String>,
+    question: String,
+    agent: &str,
+    options: Options,
+    files: &Attachments,
+) -> Result<Turn> {
     ensure!(
         sundancer_pilot::LOCAL_AGENTS.contains(&agent),
         "select a local master agent"
@@ -296,7 +320,7 @@ pub async fn submit(
             "team proposals require --allow-agents"
         );
         ensure!(
-            options.workspace.is_none(),
+            options.workspace.is_none() && files.is_empty(),
             "team proposals cannot inspect a workspace"
         );
     }
@@ -311,7 +335,12 @@ pub async fn submit(
                     && previous.allow_agents == options.allow_agents
                     && previous.mode == options.mode
                     && previous.model == options.model
-                    && previous.effort == options.effort,
+                    && previous.effort == options.effort
+                    && previous
+                        .reads
+                        .iter()
+                        .filter(|r| r.starts_with("run://") || r.starts_with("share://"))
+                        .eq(files.labels().iter()),
                 "request key was already used for another question"
             );
             return Ok(previous);
@@ -320,8 +349,10 @@ pub async fn submit(
     if let Some(workspace) = &options.workspace {
         workspace.check(dev.home())?;
     }
+    let attached = files.read(dev, labels).await?;
     let (mut turn, key) = db.begin(agent, question, &options)?;
-    let result = answer(dev, &db, labels, &mut turn, options).await;
+    turn.reads = files.labels();
+    let result = answer(dev, &db, labels, &mut turn, options, attached).await;
     if let Err(error) = &result {
         turn.state = "failed".into();
         if let Some(failure) = error.downcast_ref::<analysis::AgentFailure>() {
@@ -374,6 +405,7 @@ async fn answer(
     labels: &BTreeMap<String, String>,
     turn: &mut Turn,
     options: Options,
+    attached: Vec<Value>,
 ) -> Result<()> {
     let mission = turn.mission.as_str();
     let members = dev.roster()?.members;
@@ -385,6 +417,9 @@ async fn answer(
     ensure!(selected.len() <= 16, "select at most 16 devices");
     let (devices, mut choices) = catalog::collect(dev, mission, labels, &options).await?;
     let mut context = db.context(labels)?;
+    if !attached.is_empty() {
+        context["attachments"] = Value::Array(attached);
+    }
     let group = if options.mode == Mode::Team {
         let group = team::Group::select(
             &dev.id().to_string(),

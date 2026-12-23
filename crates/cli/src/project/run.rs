@@ -126,8 +126,13 @@ impl Command {
         machine: bool,
     ) -> Result<Selection> {
         let config = Config::load(&self.project)?;
-        let (source, capture) =
-            ci::capture_incremental(dev, &self.project, &config.files, &config.test)?;
+        let (source, capture) = ci::capture_project(
+            dev,
+            &self.project,
+            &config.files,
+            &config.test,
+            config.dependencies.as_ref(),
+        )?;
         let mut new = Record::prepare(dev, h, config, &source, &self.on)?;
         let prior = previous.as_ref();
         let same = prior.filter(|p| p.revision == new.revision);

@@ -476,7 +476,7 @@ impl Live {
         self.setup.scan(self.dev.home());
         self.sheet = Some(Sheet::Setup);
         self.scroll = 0;
-        self.review_end_visible = false;
+        self.review_ready = false;
     }
 
     pub(super) fn choose_setup(&mut self) -> Result<()> {

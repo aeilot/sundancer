@@ -33,6 +33,12 @@ pub enum Command {
         /// Permit read-only inspection of this directory for up to three model calls.
         #[arg(long)]
         workspace: Option<std::path::PathBuf>,
+        /// Include one verified output name from this run. Append :TASK to narrow it.
+        #[arg(long, value_name = "RUN:NAME[:TASK]")]
+        attach_run: Vec<String>,
+        /// Include one copied text file from an explicit snapshot share.
+        #[arg(long, value_name = "DEVICE:SHARE:PATH")]
+        attach_share: Vec<String>,
         /// Include granted analysts as proposal options. This never runs a plan.
         #[arg(long)]
         allow_agents: bool,
@@ -131,6 +137,8 @@ impl Command {
                 effort,
                 mode,
                 workspace,
+                attach_run,
+                attach_share,
                 allow_agents,
                 request,
             } => {
@@ -168,6 +176,20 @@ impl Command {
                         Ok(w)
                     })
                     .transpose()?;
+                let mut files = conversation::Attachments::default();
+                for entry in attach_run {
+                    let parts: Vec<_> = entry.split(':').collect();
+                    ensure!(
+                        (2..=3).contains(&parts.len()),
+                        "use --attach-run RUN:NAME[:TASK]"
+                    );
+                    files.run(dev, parts[0], parts[1], parts.get(2).copied())?;
+                }
+                for entry in attach_share {
+                    let parts: Vec<_> = entry.splitn(3, ':').collect();
+                    ensure!(parts.len() == 3, "use --attach-share DEVICE:SHARE:PATH");
+                    files.share(dev, &fleet.resolve(parts[0])?, parts[1], parts[2])?;
+                }
                 let options = conversation::Options {
                     mode,
                     effort: crate::models::effort(dev.home(), &agent, effort.as_deref())?,
@@ -178,8 +200,16 @@ impl Command {
                     workspace,
                 };
                 json!(
-                    conversation::submit(dev, &mission, &fleet.members, question, &agent, options)
-                        .await?
+                    conversation::submit_attached(
+                        dev,
+                        &mission,
+                        &fleet.members,
+                        question,
+                        &agent,
+                        options,
+                        &files
+                    )
+                    .await?
                 )
             }
             Self::History { mission, limit } => {

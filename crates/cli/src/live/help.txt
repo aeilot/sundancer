@@ -5,6 +5,7 @@ Space after a command   Show arguments   ·   ↑↓ Select   Tab Complete   Esc
 /theme   ↑↓ Preview   Enter Use   S Save   Esc Back   ·   /theme reset
 
 Chat to refine a goal. Switch to Plan to request a proposal.
+Y Remember this scope   O Send once   ·   R Include results   L Include stderr once
 /new   New conversation   ·   sundancer resume --last
 /chat MISSION   One conversation across devices   ·   /chats   ·   /chat off
 /team @codex @claude GOAL   Parallel questions and local synthesis. Review with /plan.
@@ -15,6 +16,7 @@ Chat to refine a goal. Switch to Plan to request a proposal.
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all includes this device and paired peers. Check the list before sharing.
 /open PATH   Open a directory   ·   /trust [off|session|always]
+/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear
 Trust lets the master read selected text and share it with its provider.
 /setup   Check local agents. Review install and sign-in separately.
 /agents   Select a master   ·   S Setup   ·   /usage Tokens and limits
@@ -45,6 +47,10 @@ Native scripts use the worker account with no OS sandbox. Read all source with �
 F2   /dashboard [devices|activity|approvals|system]   Devices, work, approvals and settings
 /project [remember|on @local @arch|config]   Remember this project and its targets
 /ci [@device…|status|resume|renew]   ·   /ci pending
+/approvals @arch [ID]   ·   /approvals approve ID --worker @arch
+/approvals auto @worker [@claude|@codex] [ID]
+/approvals allow --reviewer @mac --controller @mac --mission NAME
+/approvals auto --worker @arch --controller @local --mission NAME --agent codex
 /ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   Review CI requests, source and permissions
 /storage [30d]   Preview finished caches without deleting files
 /recovery [on|off]   ·   /notifications [on|off]

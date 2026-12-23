@@ -56,6 +56,9 @@ pub enum Network {
     /// Read or decide an incoming script request on this device.
     #[command(subcommand)]
     Review(crate::reviews::Command),
+    /// Delegate a bounded inbox or review pending native scripts and CI on a named worker.
+    #[command(subcommand)]
+    Approvals(crate::approvals::Command),
     /// Check workers and interpreters without launching a script or model.
     Doctor {
         /// Limit the check to this full device ID. By default check the whole fleet.
@@ -161,6 +164,9 @@ pub enum Network {
         /// Expose discovery, status and reading only. Reject starts and cancellation.
         #[arg(long)]
         read_only: bool,
+        /// Allow remote grant requests and decisions within worker-issued delegations.
+        #[arg(long, conflicts_with = "read_only")]
+        allow_approvals: bool,
         /// Permit explicitly granted, potentially paid pipeline analyses.
         #[arg(long, conflicts_with = "read_only")]
         allow_agents: bool,
@@ -896,6 +902,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             info
         }
         Network::Review(cmd) => cmd.execute(&dev)?,
+        Network::Approvals(cmd) => cmd.execute(&dev).await?,
         Network::Doctor { device, no_mdns } => {
             crate::reviews::doctor(&dev, device, no_mdns).await?
         }
@@ -915,7 +922,8 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         Network::Mcp {
             read_only,
             allow_agents,
-        } => return crate::mcp::serve(&dev, read_only, allow_agents).await,
+            allow_approvals,
+        } => return crate::mcp::serve(&dev, read_only, allow_agents, allow_approvals).await,
         Network::Agent(cmd) => {
             use sundancer_runtime::delegation;
             match cmd {

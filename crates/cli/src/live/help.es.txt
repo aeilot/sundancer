@@ -5,6 +5,7 @@ Espacio tras un comando   Ver argumentos   ·   ↑↓ Elegir   Tab Completar   
 /theme   ↑↓ Vista previa   Enter Usar   S Guardar   Esc Volver   ·   /theme reset
 
 Concreta el objetivo en el chat. Cambia al modo Plan para pedir una propuesta.
+Y Recordar ámbito   O Una vez   ·   R Adjuntar resultados   L Adjuntar stderr una vez
 /new   Nueva conversación   ·   sundancer resume --last
 /chat MISSION   Una conversación entre equipos   ·   /chats Cambiar   ·   /chat off Salir
 /team @codex @claude GOAL   Análisis paralelo y síntesis local. Revisa con /plan.
@@ -15,6 +16,7 @@ Concreta el objetivo en el chat. Cambia al modo Plan para pedir una propuesta.
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all incluye este equipo y los emparejados. Revisa la lista antes de compartir.
 /open PATH   Abrir directorio   ·   /trust [off|session|always]
+/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear
 La confianza permite al agente principal leer texto y enviarlo a su proveedor.
 /setup   Comprobar agentes locales. Revisa la instalación y el inicio de sesión por separado.
 /agents   Elegir agente principal   ·   S Configurar   ·   /usage Uso y cuotas
@@ -45,6 +47,10 @@ Los scripts nativos usan la cuenta del nodo sin aislamiento del SO. Lee todo el 
 F2   /dashboard [devices|activity|approvals|system]   Dispositivos, tareas, aprobaciones y ajustes
 /project [remember|on @local @arch|config]   Recordar proyecto y destinos
 /ci [@device…|status|resume|renew]   ·   /ci pending
+/approvals @arch [ID]   ·   /approvals approve ID --worker @arch
+/approvals auto @worker [@claude|@codex] [ID]
+/approvals allow --reviewer @mac --controller @mac --mission NAME
+/approvals auto --worker @arch --controller @local --mission NAME --agent codex
 /ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   Revisar solicitudes de CI, código y permisos
 /storage [30d]   Ver cachés de trabajos finalizados sin borrar archivos
 /recovery [on|off]   ·   /notifications [on|off]

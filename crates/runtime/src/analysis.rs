@@ -69,11 +69,77 @@ pub async fn analyze(home: &Path, device: &str, req: Request) -> Result<Value> {
     analyze_with(home, device, req, None).await
 }
 
+/// A bounded, operator-previewed excerpt. Never look up a job chosen by a model.
+pub struct FailureLog {
+    run: String,
+    attempt: String,
+    text: String,
+}
+
+impl FailureLog {
+    pub fn preview(dev: &sundancer_beacon::Device, run: &str) -> Result<Option<Self>> {
+        let summary = Runs::open(dev.home())?.summary(run)?;
+        let id = dev.id().to_string();
+        let Some(attempt) = summary
+            .problems
+            .iter()
+            .find(|p| p["device"] == id && p["state"] == "failed")
+            .and_then(|p| p["attempt"].as_str())
+        else {
+            return Ok(None);
+        };
+        let job = crate::Ledger::job_id(&id, &summary.mission, attempt);
+        let mut bytes = Vec::new();
+        sundancer_ignition::Store::open(dev.home())?.log_tail(
+            &job,
+            true,
+            Some(2048),
+            &mut bytes,
+        )?;
+        let text: String = String::from_utf8_lossy(&bytes)
+            .chars()
+            .map(|c| {
+                if crate::review::printable(c) || c == '\n' {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        if text.trim().is_empty() || text.contains("sd1.") {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            run: run.to_string(),
+            attempt: attempt.to_string(),
+            text,
+        }))
+    }
+
+    pub fn excerpt(&self) -> String {
+        format!("{}   ·   stderr\n{}", self.attempt, self.text)
+    }
+
+    pub fn attempt(&self) -> &str {
+        &self.attempt
+    }
+}
+
 pub async fn analyze_with(
     home: &Path,
     device: &str,
     req: Request,
     previous: Option<crate::history::Excerpt>,
+) -> Result<Value> {
+    analyze_with_log(home, device, req, previous, None).await
+}
+
+pub async fn analyze_with_log(
+    home: &Path,
+    device: &str,
+    req: Request,
+    previous: Option<crate::history::Excerpt>,
+    log: Option<FailureLog>,
 ) -> Result<Value> {
     let (context, attempts_before) = {
         let runs = Runs::open(home)?;
@@ -88,6 +154,17 @@ pub async fn analyze_with(
             "expect": spec.expect,
             "summary": summary,
         });
+        if let Some(log) = log {
+            ensure!(
+                log.run == req.run
+                    && req.agents.iter().all(|a| !a.contains('@'))
+                    && summary.problems.iter().any(|p| p["device"] == device
+                        && p["attempt"] == log.attempt
+                        && p["state"] == "failed"),
+                "log preview is stale or refers to a different worker"
+            );
+            context["local_failure"] = json!({"attempt":log.attempt,"stderr_tail":log.text});
+        }
         if let Some(prior) = previous {
             anyhow::ensure!(prior.run == req.run, "context belongs to another run");
             context["previous_decision"] = json!(prior);

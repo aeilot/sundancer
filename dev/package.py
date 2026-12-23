@@ -26,6 +26,7 @@ FILES = {
     "README.md": "docs/quick-start.md",
     "examples/agent.py": "examples/agent.py",
     "examples/ci.sh": "examples/ci.sh",
+    "examples/ci-python.sh": "examples/ci-python.sh",
     "examples/ci-tests.sh": "examples/ci-tests.sh",
     "examples/daily.py": "examples/daily.py",
     "examples/retrieval.py": "examples/retrieval.py",

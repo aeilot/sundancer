@@ -1,6 +1,7 @@
-//! Real terminal. Only an explicit planner/analysis action may invoke Pilot.
+//! Real terminal. Pilot calls require an explicit operator action.
 mod actions;
 mod alerts;
+mod approvals;
 mod availability;
 mod clipboard;
 mod containers;
@@ -92,6 +93,7 @@ enum Work {
     Diagnostics,
     Storage(u32),
     Ci(Box<projects::Operation>),
+    Approvals(Box<approvals::Operation>),
     Maintenance(maintenance::Action),
     Docker(String),
     Microvm(String),
@@ -111,6 +113,7 @@ enum Work {
         String,
         Vec<String>,
         Option<sundancer_runtime::history::Excerpt>,
+        Option<sundancer_runtime::analysis::FailureLog>,
     ),
     Serve,
     Restart(Option<crate::node::Status>),
@@ -202,9 +205,12 @@ enum Sheet {
 
 impl Sheet {
     fn requires_full_review(&self) -> bool {
+        if let Self::Confirm(_, _, Work::Chat(conversation::Action::Approve(..))) = self {
+            return false;
+        }
         matches!(
             self,
-            Self::Confirm(..) | Self::Plan(..) | Self::PairRequest(_) | Self::SetupReview(_)
+            Self::Confirm(..) | Self::PairRequest(_) | Self::SetupReview(_)
         ) || matches!(self, Self::Nearby(browser) if browser.reviewing())
     }
 }
@@ -228,6 +234,8 @@ struct Live {
     workspace: sundancer_runtime::conversation::Workspace,
     execution: Option<sundancer_runtime::execution::Target>,
     consent: Option<conversation::Consent>,
+    attachments: sundancer_runtime::conversation::Attachments,
+    suggested_run: Option<String>,
     dev: Device,
     fleet: Fleet,
     editor: Editor,
@@ -252,7 +260,7 @@ struct Live {
     deferred: VecDeque<Sheet>,
     scroll: usize,
     too_small: bool,
-    review_end_visible: bool,
+    review_ready: bool,
     note: String,
     approving: Option<String>,
     new_peer: Option<String>,
@@ -370,6 +378,8 @@ impl Live {
             workspace,
             execution: None,
             consent: None,
+            attachments: Default::default(),
+            suggested_run: None,
             dev,
             fleet: Fleet::default(),
             editor: Editor::default(),
@@ -394,7 +404,7 @@ impl Live {
             deferred: VecDeque::new(),
             scroll: 0,
             too_small: false,
-            review_end_visible: false,
+            review_ready: false,
             note: String::new(),
             approving: None,
             new_peer: None,
@@ -615,6 +625,7 @@ impl Live {
         Runs::open(self.dev.home())?.select_run(&run)?;
         self.thread = None;
         self.consent = None;
+        self.attachments = Default::default();
         self.current = Some(run);
         self.compose = Compose::Plan;
         Ok(())
@@ -744,6 +755,7 @@ impl Live {
             Work::Maintenance(maintenance::Action::Update(true)) => {
                 ui_text!("Checking GitHub releases…")
             }
+            Work::Approvals(_) => ui_text!("Checking approvals…"),
             Work::Ci(_) => ui_text!("Reading the pinned CI request…"),
             Work::Maintenance(_) => ui_text!("Reading settings…"),
             Work::Diagnostics | Work::Storage(_) => {
@@ -763,6 +775,7 @@ impl Live {
         self.starting = matches!(&work, Work::Direct(req) if req.committing())
             || matches!(&work, Work::Pipeline(action) if action.commits())
             || matches!(&work, Work::Ci(action) if action.commits())
+            || matches!(&work, Work::Approvals(action) if action.confirmed)
             || matches!(
                 work,
                 Work::Start(_)
@@ -777,6 +790,7 @@ impl Live {
                     | Work::Share(
                         share::Action::Approve(_)
                             | share::Action::Deliver(_)
+                            | share::Action::RunLocal(_)
                             | share::Action::Decline(_)
                     )
             );
@@ -827,7 +841,7 @@ impl Live {
                 menu.acknowledge(&mut self.availability);
             }
             self.scroll = 0;
-            self.review_end_visible = false;
+            self.review_ready = false;
             self.sheet = Some(sheet);
             self.tick_nearby();
             return true;
@@ -1154,7 +1168,7 @@ impl Live {
             return Ok(false);
         }
         // Slash commands always retain their original meaning. Changing the
-        // composer selects an existing review path, never an automatic send.
+        // composer selects a message scope. Only Enter submits a message.
         let explicit = cmd.starts_with('/') || (cmd.starts_with("@mission-") && args.is_empty());
         // Enter consumes the editor line. A streamed answer can look complete
         // before its turn is recorded. Keep the next prompt in the composer
@@ -1179,6 +1193,7 @@ impl Live {
             "/dashboard" => self.dashboard(args)?,
             "/service" => self.maintenance(cmd,args)?,
             "/ci" => self.ci(args)?,
+            "/approvals" => self.approvals(args)?,
             "/project"=>self.projects(args)?,
             "/new" => {
                 ensure!(args.is_empty(), "/new");
@@ -1410,6 +1425,7 @@ impl Live {
             }
             "/microvm" => self.dispatch(Work::Microvm(args.into()))?,
             "/docker" => self.dispatch(Work::Docker(args.into()))?,
+            "/attach" => self.attach(args)?,
             "/open" => self.open_workspace(args)?,
             "/trust" => match args {
                 "" => self.workspace_menu()?,
@@ -1460,7 +1476,15 @@ impl Live {
             "/analyze" | "/followup" => {
                 ensure!(!args.is_empty(), ui_text!("use /analyze QUESTION"));
                 let id = self.run_id("")?;
-                let (agents, question) = self.agents(args)?;
+                let (mut agents, question) = self.agents(args)?;
+                // Freeze local defaults before showing or reusing consent.
+                // A second terminal can change the saved model at any time.
+                for selector in &mut agents {
+                    if !selector.contains('@') {
+                        let adapter = Adapter::selected(self.dev.home(), selector)?;
+                        *selector = format!("{}:{}", adapter.name, adapter.model.as_deref().unwrap_or("default"));
+                    }
+                }
                 let labels = self.agent_labels(&agents);
                 let mut lines = vec![
                     question.clone(),
@@ -1485,11 +1509,26 @@ impl Live {
                 } else {
                     None
                 };
-                self.sheet = Some(Sheet::Confirm(
-                    ui_text!("Ask Pilot about this run?").into(),
-                    lines,
-                    Work::Analyze(id, question, agents, prior),
-                ));
+                let log=if agents.iter().all(|a|!a.contains('@')) {
+                    sundancer_runtime::analysis::FailureLog::preview(&self.dev,&id).ok().flatten()
+                }else{None};
+                if let Some(failure)=&log {
+                    lines.push(ui_text!("L shares the following local stderr excerpt once. Check for secrets. Y excludes it.").into());
+                    lines.extend(failure.excerpt().lines().map(String::from));
+                }
+                let mut work = Work::Analyze(id, question, agents, prior, log);
+                if let Some(scope) = work.send_scope() {
+                    if self.consent.as_ref() == Some(&scope) {
+                        if let Work::Analyze(_, _, _, _, log) = &mut work {
+                            *log = None;
+                        }
+                        self.dispatch(work)?;
+                        self.refresh()?;
+                        return Ok(false);
+                    }
+                    lines.push(ui_text!("Next questions for this run and these models send on Enter without stderr. O sends once.").into());
+                }
+                self.sheet = Some(Sheet::Confirm(ui_text!("Ask Pilot about this run?").into(),lines,work));
             }
             "/matrix" => {
                 let (agents, goal) = self.agents(args)?;
@@ -1626,7 +1665,7 @@ impl Live {
         if let Some(sheet) = self.sheet.take() {
             let pressed = k.kind == KeyEventKind::Press
                 && k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
-            let reviewed = std::mem::take(&mut self.review_end_visible);
+            let reviewed = std::mem::take(&mut self.review_ready);
             if let Sheet::Dashboard = sheet {
                 self.board_key(k.code, pressed)?;
                 return Ok(false);
@@ -1809,20 +1848,47 @@ impl Live {
                     self.dispatch(Work::CopyInvitation(pair.text.clone()))?;
                     self.sheet = Some(sheet);
                 }
-                (
-                    Sheet::Confirm(_, _, Work::Chat(conversation::Action::Ask(_))),
-                    Char('a' | 'A'),
-                ) if pressed && reviewed => {
-                    let Sheet::Confirm(_, _, Work::Chat(conversation::Action::Ask(ask))) = sheet
-                    else {
+                (Sheet::Confirm(_, _, Work::Share(share::Action::Deliver(d))), Char('s' | 'S'))
+                    if pressed && reviewed && share::local_draft(d) =>
+                {
+                    let Sheet::Confirm(_, _, Work::Share(share::Action::Deliver(d))) = sheet else {
                         unreachable!()
                     };
-                    self.consent = Some(ask.consent());
-                    self.dispatch(Work::Chat(conversation::Action::Ask(ask)))?;
+                    self.dispatch(Work::Share(share::Action::RunLocal(d)))?;
+                }
+                (Sheet::Confirm(_, _, work), Char(key))
+                    if pressed && reviewed && work.send_key(key) =>
+                {
+                    let Sheet::Confirm(_, _, mut work) = sheet else {
+                        unreachable!()
+                    };
+                    let scope = work.send_scope();
+                    match &mut work {
+                        Work::Chat(conversation::Action::Ask(ask))
+                            if key.eq_ignore_ascii_case(&'r') =>
+                        {
+                            ask.files = ask.suggestion.take().unwrap();
+                        }
+                        Work::Analyze(_, _, _, _, log) if !key.eq_ignore_ascii_case(&'l') => {
+                            *log = None
+                        }
+                        _ => {}
+                    }
+                    self.dispatch(work)?;
+                    if !key.eq_ignore_ascii_case(&'o') {
+                        self.consent = scope;
+                    }
+                }
+                (Sheet::Plan(..) | Sheet::Confirm(..), Char('G' | 'g')) if pressed => {
+                    self.scroll = if k.code == Char('G') { usize::MAX } else { 0 };
+                    self.sheet = Some(sheet);
                 }
                 (Sheet::Plan(..) | Sheet::Confirm(..), Char('y' | 'Y')) if pressed && reviewed => {
                     let work = match sheet {
                         Sheet::Plan(plan, _) => Work::Start(plan),
+                        Sheet::Confirm(_, _, Work::Analyze(id, q, agents, prior, _)) => {
+                            Work::Analyze(id, q, agents, prior, None)
+                        }
                         Sheet::Confirm(_, _, w) => w,
                         _ => unreachable!(),
                     };

@@ -202,9 +202,15 @@ def solo(env):
         ctl.expect("Review plan")
         assert len(approvals(env)) == 1
         assert not json.loads(checked(env, "review", "list"))
-        ctl.send("\x1b[F")
-        ctl.settle(0.05)
-        ctl.send("y")
+        ctl.resize(40, 14)
+        ctl.expect("G End")
+        ctl.send("G")
+        ctl.settle(0.1)
+        assert "6 samples" not in ctl.screen()
+        ctl.send("g")
+        ctl.expect("6 samples")
+        ctl.send("y")  # Start from the first page, with more below.
+        ctl.resize(120, 34)
         ctl.expect("matrix-" + trial)
         ctl.expect("Complete", 35)
         command(ctl, "/report", "6 / 6 verified")

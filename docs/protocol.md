@@ -1,6 +1,6 @@
 # Node protocol for Sundancer 1.5
 
-The Beacon protocol major version remains 1. Use the same release on both devices when possible. The [MCP server](mcp.md) and the [local JSON Lines worker](components/ignition.md#local-worker) expose different interfaces to trusted local callers. A remote request can reference only a registered grant. See the [network guide](network.md) and [stored records](data-model.md).
+The Beacon protocol major version remains 1. Use the same release on both devices when possible. The [MCP server](mcp.md) and the [local JSON Lines worker](components/ignition.md#local-worker) expose different interfaces to trusted local callers. A remote execution request must reference a registered grant. See the [network guide](network.md) and [stored records](data-model.md).
 
 ## Establish a connection
 
@@ -44,9 +44,10 @@ An optional `queue` such as `{"run":"first","slots":1}` binds the offline queue 
 | `worker.status` | Empty object | Private loopback ticket only. Local endpoint, PID, version and nearby capability. Restart remains a local operation. |
 | `node.capabilities` | Empty object | Member-visible platform, version, parallelism, pools, interpreters, capability flags and resource hints. Unknown resource values remain absent. No test job or provider call. |
 | `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | Save an inert proposal. Return `id, state, digest`. Same ID with different contents fails. |
-| `ci.offer` | [Project offer](../crates/runtime/src/project/inbox.rs) | Authenticate both membership revisions and persist a bounded request. Only worker-local review can pull the snapshot or issue a grant. |
+| `ci.offer` | [Project offer](../crates/runtime/src/project/inbox.rs) | Authenticate both membership revisions and persist a bounded request. The owner or an authorized reviewer can request a snapshot review and grant. |
 | `ci.status` | `id` | Only the original controller can query the decision. Recheck revocation, expiry, remaining uses and the exact program. |
-| `review.status` | `id` | Original sender and membership revision only. Recheck an approved grant. No remote approval method. |
+| `approvals.review` | `action` and action-specific ID, file, confirmation or agent | [Delegated review](approvals.md) of eligible pending requests. Membership revisions, mission, timeout, expiry and remaining budget are checked on the worker. Delegations are issued locally. |
+| `review.status` | `id` | Original sender and membership revision only. Recheck an approved grant. |
 | `grant.list`, `grant.describe` | Empty object or `mission_id, grant_id` | Only the caller's valid programs, argument rules, digests, outputs, capacity and expiry. Host paths are private. |
 | `task.submit`, `task.enqueue` | See above | Direct assignment to an existing grant. The same admission, replay and accounting rules apply. |
 | `task.with-inputs` | `task, inputs` | Bind a direct task to verified [stage inputs](pipeline-inputs.md). Require the caller's exact import rights before downloading. The consumer checks the entire request again at admission. |

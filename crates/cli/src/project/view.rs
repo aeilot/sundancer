@@ -3,10 +3,17 @@ use super::*;
 pub(super) fn scope(policy: &Policy, snapshot: &Snapshot) -> Result<Value> {
     let manifest = snapshot.manifest()?;
     policy.check_manifest(&manifest)?;
-    Ok(
-        json!({"policy":policy,"files":manifest.entries,"argv":policy.test.args(),
-        "runner":"/bin/sh ci.sh","warning":"Native execution has full worker account permissions. No OS sandbox. Review all source and build hooks."}),
-    )
+    let mut value = json!({"policy":policy,"files":manifest.entries,"argv":policy.args(),
+        "runner":"/bin/sh ci.sh","warning":"Native execution has full worker account permissions. No OS sandbox. Review all source and build hooks."});
+    if let Some(deps) = &policy.dependencies {
+        value["dependency_lock_sha256"] = json!(ci::lock_digest(snapshot)?);
+        if !deps.offline {
+            value["warning"] = json!(
+                "Native execution with full worker account permissions. uv may download locked packages. Review source, lockfile and build hooks."
+            );
+        }
+    }
+    Ok(value)
 }
 
 pub(super) fn print(machine: bool, value: &Value) -> Result<()> {
@@ -59,6 +66,15 @@ pub(super) fn print(machine: bool, value: &Value) -> Result<()> {
             )?;
             if let Some(n) = w["tests_passed"].as_u64() {
                 write!(out, "  {n} passed")?;
+            }
+            if let Some(version) = w["dependencies"]["python"].as_str() {
+                write!(
+                    out,
+                    "  Python {version}  ·  {} packages",
+                    w["dependencies"]["packages"]
+                        .as_object()
+                        .map_or(0, |p| p.len())
+                )?;
             }
             if let Some(code) = w["exit_code"].as_i64() {
                 write!(out, "  exit {code}")?;
@@ -137,6 +153,13 @@ fn review(v: &Value) -> Result<()> {
         "Per worker  up to {} runs  ·  {}s each  ·  grant for {}s",
         policy["max_runs"], policy["timeout_secs"], policy["ttl_secs"]
     )?;
+    if let Some(lock) = v["dependency_lock_sha256"].as_str() {
+        writeln!(
+            out,
+            "Python      {}   ·   uv.lock {lock}",
+            policy["dependencies"]
+        )?;
+    }
     writeln!(out, "Returns     {}", policy["outputs"])?;
     if !v["min_passed"].is_null() {
         writeln!(

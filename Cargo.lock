@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-cli"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3472,6 +3472,7 @@ dependencies = [
  "sundancer-runtime",
  "tempfile",
  "tokio",
+ "toml_edit",
  "unicode-segmentation",
  "unicode-width",
  "uuid",
@@ -3510,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "sundancer-runtime"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -1,6 +1,7 @@
 #[macro_use]
 mod i18n;
 mod agents;
+mod approvals;
 mod chat;
 mod containers;
 mod controller;

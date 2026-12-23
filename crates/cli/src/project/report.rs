@@ -3,13 +3,14 @@ use history::Run;
 use sundancer_runtime::pipeline::Attempt;
 
 fn verify(
+    dev: &Device,
     db: &Pipelines,
     rec: &Record,
     run: &Run,
     index: usize,
     stage: &Stage,
     attempt: &Attempt,
-) -> Result<Value> {
+) -> Result<(Value, Value)> {
     let r = attempt.receipt.as_ref().context("missing receipt")?;
     ensure!(
         r["verified"] == true
@@ -26,12 +27,14 @@ fn verify(
             && r["program_snapshot"] == rec.policy.snapshot,
         "receipt does not match the approved worker, inputs or command"
     );
+    let mut dependencies = Value::Null;
     let mut counts = Value::Null;
     for name in &stage.expect {
         db.verify_output(&run.id, &stage.id, name)
             .with_context(|| format!("cannot verify {name}"))?;
         let rules = rec.config.checks.get(name);
-        if name != "ci.json" && rules.is_none() {
+        let environment = name == ci::DEPENDENCY_REPORT && rec.policy.dependencies.is_some();
+        if name != "ci.json" && rules.is_none() && !environment {
             continue;
         }
         let data = db.artifact(&run.id, &stage.id, name)?;
@@ -57,13 +60,17 @@ fn verify(
                 counts = value["tests_passed"].clone();
             }
         }
+        if environment {
+            validate_environment(dev, &rec.policy, &value)?;
+            dependencies = value.clone();
+        }
         if let Some(rules) = rules {
             rules
                 .check(&value)
                 .with_context(|| format!("check {name}"))?;
         }
     }
-    Ok(counts)
+    Ok((counts, dependencies))
 }
 
 pub(super) fn read(dev: &Device, rec: &Record, run: &Run) -> Result<Value> {
@@ -85,6 +92,7 @@ pub(super) fn read(dev: &Device, rec: &Record, run: &Run) -> Result<Value> {
             "exit_code":receipt.map(|r|&r["exit_code"]),"verified":false});
         if progress.state == Phase::Succeeded {
             match verify(
+                dev,
                 &db,
                 rec,
                 run,
@@ -92,7 +100,10 @@ pub(super) fn read(dev: &Device, rec: &Record, run: &Run) -> Result<Value> {
                 stage,
                 last.context("no successful attempt")?,
             ) {
-                Ok(n) => {
+                Ok((n, environment)) => {
+                    if !environment.is_null() {
+                        row["dependencies"] = environment;
+                    }
                     row["tests_passed"] = n;
                     row["verified"] = json!(true);
                     row["artifacts"] = receipt.context("missing receipt")?["artifacts"].clone();
@@ -153,4 +164,105 @@ pub(super) async fn show(dev: &Device, rec: &Record, machine: bool, wait: bool) 
         "controller stopped, run sundancer ci resume"
     );
     Ok(())
+}
+
+// Validate against the controller's captured lock, even if the checkout has
+// moved on. Markers can select different packages on different workers.
+fn validate_environment(dev: &Device, policy: &Policy, report: &Value) -> Result<()> {
+    use std::io::Read;
+    use sundancer_runtime::strata::Strata;
+    let store = Strata::open(dev.home())?;
+    let snapshot = store.get(&policy.snapshot)?;
+    let digest = ci::lock_digest(&snapshot)?;
+    let mut bytes = Vec::new();
+    store
+        .open_object(digest)?
+        .take(ci::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        ci::digest(&bytes) == digest && report["lock_sha256"] == digest,
+        "worker uv.lock digest does not match the approved snapshot"
+    );
+    let deps = policy
+        .dependencies
+        .as_ref()
+        .context("missing dependency policy")?;
+    ensure!(
+        report["python"]
+            .as_str()
+            .is_some_and(|s| deps.matches_python(s)),
+        "unexpected worker Python version"
+    );
+    check_packages(std::str::from_utf8(&bytes)?, &report["packages"])
+}
+
+fn check_packages(text: &str, packages: &Value) -> Result<()> {
+    let doc = toml_edit::Document::parse(text).context("invalid uv.lock")?;
+    let locked = doc
+        .get("package")
+        .and_then(|v| v.as_array_of_tables())
+        .context("missing packages in uv.lock")?;
+    let allowed = locked
+        .iter()
+        .filter_map(|p| Some((p.get("name")?.as_str()?, p.get("version")?.as_str()?)))
+        .collect::<std::collections::BTreeSet<_>>();
+    let packages = packages
+        .as_object()
+        .context("expected Python package receipt")?;
+    // Marker-selected transitive dependencies can legitimately differ. A
+    // direct, unconditional library of the root package must be present.
+    for package in locked.iter() {
+        let Some(source) = package.get("source").and_then(|s| s.as_inline_table()) else {
+            continue;
+        };
+        if !["virtual", "editable"]
+            .iter()
+            .any(|k| source.get(k).and_then(|s| s.as_str()) == Some("."))
+        {
+            continue;
+        }
+        if let Some(deps) = package.get("dependencies").and_then(|s| s.as_array()) {
+            for d in deps.iter().filter_map(|d| d.as_inline_table()) {
+                if d.contains_key("marker") {
+                    continue;
+                }
+                let name = d
+                    .get("name")
+                    .and_then(|s| s.as_str())
+                    .context("invalid locked dependency")?;
+                ensure!(
+                    packages.contains_key(name),
+                    "missing required Python dependency {name}"
+                );
+            }
+        }
+    }
+    for (name, version) in packages {
+        ensure!(
+            version
+                .as_str()
+                .is_some_and(|v| allowed.contains(&(name.as_str(), v))),
+            "unlocked Python dependency {name} {version}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependencies_must_match_locked_versions() {
+        let lock = "[[package]]\nname = 'sample'\nversion = '1.2'\n";
+        assert!(check_packages(lock, &json!({"sample":"1.2"})).is_ok());
+        assert!(check_packages(lock, &json!({"sample":"1.3"})).is_err());
+        assert!(check_packages(lock, &json!({"unexpected":"1.2"})).is_err());
+        assert!(check_packages(lock, &json!(null)).is_err());
+        let application = format!(
+            "{lock}[[package]]\nname='app'\nversion='0.1'\nsource={{virtual='.'}}\ndependencies=[{{name='sample'}},{{name='other',marker='os_name == \"nt\"'}}]\n"
+        );
+        assert!(check_packages(&application, &json!({})).is_err());
+        assert!(check_packages(&application, &json!({"sample":"1.2"})).is_ok());
+    }
 }

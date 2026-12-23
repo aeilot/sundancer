@@ -1,6 +1,7 @@
-//! A paired device may ask for a review. It cannot pick the interpreter,
-//! install an executable, approve the request, or cause a model call.
+//! Pairing permits asking for a review. A decision requires local authority
+//! or a separate worker-issued delegation. No request triggers a model call.
 //! The sender's delivery and the recipient's decision survive terminal exits.
+mod command;
 mod hardware;
 mod script;
 use crate::{
@@ -59,7 +60,8 @@ pub fn capabilities(dev: &Device, options: &Options) -> Value {
     json!({
         "endpoint":dev.id().to_string(), "backend":"native","sandbox":false,
         "slots":options.slots, "offline_queue":true, "script_review":true, "guest_review":true, "task_list":true,
-        "nearby_pairing":true, "single_script":true,
+        "nearby_pairing":true, "fixed_command":true, "single_script":true, "delegated_reviews":true, "locked_python": true,
+        "uv": installed(Path::new("uv")),
         "version":env!("CARGO_PKG_VERSION"), "os":env::consts::OS, "arch":env::consts::ARCH,
         "resources":hardware::sample(dev),
         "parallelism":std::thread::available_parallelism().ok().map(usize::from),
@@ -101,6 +103,10 @@ impl Recipe {
 
     /// Validate the *same* finite value sets used in the grant and matrix.
     pub fn samples(&self) -> Result<usize> {
+        if self.language == "command" {
+            self.command_args()?;
+            return Ok(1);
+        }
         ensure!(
             Script::named(&self.language).is_some(),
             "use sh, python, bash, javascript or ruby"
@@ -204,7 +210,14 @@ impl Offer {
     ) -> Result<GrantPreview> {
         self.validate()?;
         // Resolve the interpreter inside the pinned image, never on the host.
-        let program = if execution.is_some() {
+        let command = self.recipe.language == "command";
+        let program = if command {
+            ensure!(
+                path.is_none() && execution.is_none(),
+                "fixed commands run natively without an interpreter override"
+            );
+            None
+        } else if execution.is_some() {
             path
         } else {
             Some(
@@ -232,6 +245,9 @@ impl Offer {
             ttl_secs: 86400,
         };
         let grant = Ledger::open(dev.home())?.preview_grant(dev, new)?;
+        if command {
+            return grant.fixed_command(&self.recipe.command_path()?);
+        }
         match execution {
             Some(target) => grant.with_interpreter_for(
                 target,
@@ -368,7 +384,7 @@ impl Review {
             dev.id().to_string(),
             &grant.peer,
             grant.member_rev,
-            &grant.interpreter,
+            grant.executable(),
             &grant.pool,
             &grant.execution,
             &self.offer,
@@ -414,6 +430,15 @@ pub fn review_in(
 }
 
 pub fn approve(dev: &Device, review: Review) -> Result<Grant> {
+    approve_checked(dev, review, |_| Ok(()))
+}
+
+/// Charge any delegated authority in the same transaction as the grant.
+pub(crate) fn approve_checked(
+    dev: &Device,
+    review: Review,
+    check: impl FnOnce(&Ledger) -> Result<()>,
+) -> Result<Grant> {
     let ledger = Ledger::open(dev.home())?;
     let tx = ledger.db.unchecked_transaction()?;
     let g = review.grant.details();
@@ -431,6 +456,7 @@ pub fn approve(dev: &Device, review: Review) -> Result<Grant> {
         )? == 1,
         "request expired, changed or already handled"
     );
+    check(&ledger)?;
     let result = ledger.approve_grant(dev, review.grant)?;
     tx.commit()?;
     Ok(result)
@@ -613,7 +639,7 @@ impl Dispatch {
                 let old = ledger.authorize(dev, &grant.peer, &grant.mission, &grant.id)?;
                 ensure!(
                     old.execution == grant.execution
-                        && old.interpreter == grant.interpreter
+                        && old.executable() == grant.executable()
                         && old.pool == grant.pool
                         && old.args == grant.args
                         && old.outputs == grant.outputs

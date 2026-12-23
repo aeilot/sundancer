@@ -7,15 +7,19 @@ A Sundancer installation is intended for devices whose administrators trust one 
 | Operation | Who authorizes it | Scope and expiry |
 | --- | --- | --- |
 | Pair a device | Both operators | Authenticated membership. No implicit scripts, shared files or model access |
-| Run [project CI](projects.md) | Controller and each worker owner | A temporary share of the reviewed files, then a separate exact snapshot, runner, arguments, output policy, attempt count and expiry on each worker |
+| Run [project CI](projects.md) | Controller and each worker owner or delegate | A temporary share of the reviewed files, then a separate exact snapshot, runner, arguments, output policy, attempt count and expiry on each worker |
 | Pass [stage inputs](pipeline-inputs.md) | Producer and receiver owners | A named export to the receiving identity and a byte-limited import from the named source grant |
 | Read a trusted project | Controller operator | The chosen directory, session or saved identity. The selected local agent provider can receive excerpts |
-| Execute a program | Worker owner | Caller identity and membership revision, mission, grant ID, script digest, optional snapshot and execution target, argument rules, pool, timeout, expiry, outputs and remaining uses |
+| Execute a program | Worker owner or delegate | Caller identity and membership revision, mission, grant ID, script digest, optional snapshot and execution target, argument rules, pool, timeout, expiry, outputs and remaining uses |
 | Read a task or fetch its results | Original authorized caller | The same worker and mission. The worker checks current membership and grant access |
 | Copy snapshot inputs | Snapshot owner | A separate share bound to one peer and expiration. External files and their host paths are excluded |
 | Ask a provider | Local operator, plus agent owner for delegated work | Model/provider permissions and call limits are separate from execution grants |
 | Dispatch a replicated mission | A majority of that mission's voters, then the worker | A committed assignment still needs the worker's current authorization |
 | Access MCP tools | Owner of the local client process | The connected process acts as the local device within the exposed tool set |
+
+## Delegated approval
+
+The worker owner may [authorize a paired reviewer](approvals.md) for a specific controller and mission. The reviewer can inspect source and authorize native code within an attempt budget, a timeout and an expiry. A designated controller can approve its own submissions. Automatic review discloses evidence to the selected provider. The optional `mcp --allow-approvals` tools can use existing remote delegations. Revoking a delegation leaves previously issued grants in force.
 
 ## Automatic behavior in 1.7
 
@@ -31,7 +35,7 @@ When possible, authorize one caller, an immutable input, one expected output and
 
 1. Verify the caller's **full** endpoint ID, the mission and the operation. Device aliases are local conveniences and can change.
 2. Review source, interpreter, execution environment, arguments, timeout, output names, expiry and maximum uses. The source preview treats submitted text as untrusted. An agent's description is advisory.
-3. Authorize the program on the worker. A review request is inert until accepted. The review flow then requires a separate decision to start the plan on the controller. An existing grant permits matching future requests, including from an authorized MCP client.
+3. Authorize the program on the worker. A review request is inert until accepted. The controller normally starts the plan separately. For a local-only master draft, **S** combines both decisions after the source review. An existing grant permits matching future requests, including from an authorized MCP client.
 4. Check `/grants here` or `sundancer grant list` on the owner. Inspect an accepted attempt before deciding whether to allow more work. Keep the grant ledger intact during recovery.
 
 A CLI grant accepts up to 32 positional rules. Commas separate exact choices, with at most 64 choices per rule. `1..5` permits an inclusive integer range. A grant can declare up to 64 distinct portable output names. An omitted native output list permits all eligible top-level files. Guest grants require explicit names. Set `--max-runs` for a finite ceiling. If omitted, attempts can continue until expiry or revocation. The default grant lifetime is 86,400 seconds. The maximum is 30 days.
@@ -50,7 +54,7 @@ The master starts with restricted project access unless a matching directory was
 
 The read broker accepts bounded relative requests. It walks filesystem components without following links, restricts regular files and rejects common hidden, generated and credential paths. It caps a file at 1 MiB and a returned text segment at 8 KiB. In a trusted turn there can be two follow-up read rounds of up to four requests each. The provider can therefore receive selected excerpts without prompting for each path. Filters cannot recognize every secret. Do not trust a project whose contents should stay off the selected provider.
 
-A message send and a plan launch are separate operations. Session consent remembers a matching mission, agent, model, requested effort, mode, workspace scope and roster. It does not authorize another device to execute scripts. Treat model output, repository instructions, logs and imported results as untrusted data. Removing trust cannot recall material already disclosed.
+A message send and a plan launch are separate operations. In the terminal **Y** remembers a matching mission, agent, model, requested effort, workspace scope and roster across Chat, Plan and Design. Team planning is a separate scope. **O** sends once. Local analysis has its own scope bound to the run, models and inclusion of prior context. Explicit file and stderr attachments are single-use. It does not authorize another device to execute scripts. Treat model output, repository instructions, logs and imported results as untrusted data. Removing trust cannot recall material already disclosed.
 
 ## Client and file access
 

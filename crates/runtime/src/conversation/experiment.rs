@@ -24,7 +24,21 @@ pub(super) struct Experiment {
     requested_count: usize,
     devices: Vec<String>,
     distribution: Distribution,
-    script: design::Proposal,
+    script: Program,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Program {
+    Script(design::Proposal),
+    Command(Command),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Command {
+    summary: String,
+    argv: Vec<String>,
 }
 
 pub(super) fn schema() -> Value {
@@ -34,7 +48,9 @@ pub(super) fn schema() -> Value {
         "requested_count":{"type":"integer"},
         "devices":{"type":"array","items":{"type":"string"}},
         "distribution":{"type":"string","enum":["each","split"]},
-        "script":design::schema()
+        "script":{"anyOf":[design::schema(), {"type":"object","additionalProperties":false,
+        "required":["summary","argv"], "properties":{"summary":{"type":"string"},
+        "argv":{"type":"array","items":{"type":"string"}}}}]}
     }})
 }
 
@@ -56,7 +72,17 @@ impl Experiment {
         devices: &[Value],
         selected: &[String],
     ) -> Result<Draft> {
-        let (recipe, summary) = self.script.unpack()?;
+        let (recipe, summary) = match self.script {
+            Program::Script(s) => s.unpack()?,
+            Program::Command(cmd) => {
+                ensure!(
+                    (1..=1024).contains(&cmd.summary.len())
+                        && cmd.summary.chars().all(crate::review::printable),
+                    "invalid command summary"
+                );
+                (Recipe::command(cmd.argv)?, cmd.summary)
+            }
+        };
         let n = self.devices.len();
         ensure!(
             (1..=16).contains(&n) && self.requested_count == n,
@@ -74,7 +100,8 @@ impl Experiment {
             ensure!(
                 devices.iter().any(|d| d["name"] == name
                     && d["online"] == true
-                    && d["script_review"] == true),
+                    && d["script_review"] == true
+                    && (recipe.language != "command" || d["fixed_command"] == true)),
                 "@{name} cannot review scripts right now"
             );
             targets.push((id.clone(), dev.member(id)?));
@@ -131,7 +158,14 @@ impl Draft {
             );
             devices.push(id.clone());
         }
-        let mut limits = Limits::new(86400, 1);
+        let mut limits = Limits::new(
+            if self.recipe.language == "command" {
+                60
+            } else {
+                86400
+            },
+            1,
+        );
         limits.id = self.id.clone();
         limits.local_execution = target;
         let prepare = match self.distribution {

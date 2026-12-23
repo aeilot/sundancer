@@ -4,6 +4,14 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 ## Unreleased
 
+## [1.7.1](https://github.com/aeilot/sundancer/releases/tag/v1.7.1)
+
+- In the [terminal](docs/tui.md#start-a-conversation), confirm a message scope once with **Y** or send just one message with **O**. Move between Chat and Plan without repeating the same decision. Start an authorized plan from its first page, or grant and launch an eligible local draft with **S** after reviewing the source.
+- [Delegate script and CI decisions](docs/approvals.md) to a paired reviewer with a mission, caller, deadline and attempt budget. A bounded local AI reviewer can approve matching requests. Owners can audit and revoke delegations.
+- Use a [locked Python environment](docs/projects.md#locked-python-libraries) on each worker with a shared uv.lock, a requested Python version and a per-run package report. Offline installation is the default.
+- [Attach verified results or shared snapshot files](docs/tui.md#open-a-project) to a single turn. Optionally include a local error excerpt when analyzing a failed run.
+- Propose a fixed command in Plan mode. Give a trusted MCP client [four optional approval tools](docs/approvals.md#agent-tools-and-fixed-commands) with `--allow-approvals`. Native execution uses the worker account's privileges.
+
 ## [1.7.0](https://github.com/aeilot/sundancer/releases/tag/v1.7.0)
 
 - Start a [new conversation](docs/tui.md#start-a-conversation) at launch or with `/new`. Use `sundancer resume --last` in the original directory or choose an existing chat with `sundancer resume`. Earlier turns and running work stay on their original controller.

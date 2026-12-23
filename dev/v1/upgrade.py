@@ -1,4 +1,4 @@
-"""Test upgrades from 0.1.0 and 1.0.0 through 1.6.0 using local archives in disposable homes."""
+"""Test upgrades from 0.1.0 and 1.0.0 through 1.7.0 using local archives in disposable homes."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -74,13 +74,13 @@ def test(root, legacy, current):
     install(legacy)
     old_version = raw("--version")
     assert old_version in ("sundancer 0.1.0", "sundancer 1.0.0", "sundancer 1.1.0",
-                           "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0"), old_version
+                           "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0", "sundancer 1.7.0"), old_version
     previous_history = None
     recover = old_version == "sundancer 1.4.0"
     original_schema = (8, 4) if old_version.endswith("0.1.0") else (10, 6)
     if old_version.startswith("sundancer 1.5."):
         original_schema = (11, 7)
-    if old_version.startswith("sundancer 1.6."):
+    if old_version.startswith(("sundancer 1.6.", "sundancer 1.7.")):
         original_schema = (12, 7)
     assert not home.exists()
     identity = raw("node", "id")
@@ -105,7 +105,7 @@ def test(root, legacy, current):
             assert conflict.read_text() == "preserve\n"
         assert run("workflow", "save", "squares", "--from", "old")["version"] == 1
         assert run("matrix", "report", "old")["verified"] == 3
-        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0"):
+        if old_version in ("sundancer 1.1.0", "sundancer 1.2.0", "sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0", "sundancer 1.7.0"):
             # Store one real analysis with an offline reply. Disable the
             # fixture before upgrading so a replay cannot hide a missing answer.
             fixture = root / "reply"
@@ -126,7 +126,7 @@ def test(root, legacy, current):
     install(current, "--replace", "--sha256", "0" * 64, fails="SHA-256 mismatch")
     assert hashlib.sha256(exe.read_bytes()).digest() == previous
     print("Preserved old installation after a refused overwrite and a corrupted checksum.")
-    live = old_version in ("sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0")
+    live = old_version in ("sundancer 1.3.0", "sundancer 1.4.0", "sundancer 1.5.0", "sundancer 1.5.1", "sundancer 1.6.0", "sundancer 1.7.0")
     try:
         if live:
             # Simulate a normal upgrade, where atomically replacing the

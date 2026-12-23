@@ -65,7 +65,9 @@ Use **Shift+Tab** to cycle through the modes available in the current context. T
 | Analyze results | Ask about checked results for the selected run. |
 | Follow up | Include the previous question and answer summary with the new question. |
 
-**Y** sends a reviewed message once. Where offered, **A** remembers the send decision for this session under the same mission, provider, model, requested effort, mode, workspace scope and roster. It cannot approve a grant or start a proposed program. Streaming text is provisional. You can type the next message while the answer arrives. If you press **Enter** early, the draft stays in the composer. Wait for the recorded answer and press **Enter** again to send it. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
+**Y** sends and remembers the current message scope in this terminal. **O** sends once. After **Y**, press **Enter** to keep talking or switch between Chat, Plan and `/design`. A different mission, master, model, requested effort, workspace access, device roster or team mode requires a new decision. **A** remains a shortcut for remembering a plain message. Local analysis remembers the run, the exact models and whether the previous summary is included. Remote analysis still asks on every send. Use `/chat NAME` or `/watch ID` to reopen the context and clear remembered sends.
+
+Sending a message cannot approve a grant or start a proposed program. Streaming text is provisional. You can type the next message while the answer arrives. If you press **Enter** early, the draft stays in the composer. Wait for the recorded answer and press **Enter** again to send it. `/plan [ID]` reopens a proposal, `/dismiss [ID]` declines it. A shell caller can explicitly select `chat ask --mode chat`. See [agent roles](pilot.md#conversation-lifecycle).
 
 ## Choose a model and devices
 
@@ -102,6 +104,11 @@ Start in the desired directory or enter `/open PATH`. This changes the project c
 
 The provider can receive selected excerpts without a prompt for every file. Review [project trust](permissions.md#project-trust-and-models) for bounds and exclusions. Do not trust a directory containing data you cannot send to that provider. A native script has separate permissions.
 
+A one-turn attachment works independently of directory trust. Use `/attach run RUN NAME [TASK]` for a verified result or `/attach share @arch SHARE PATH` for text in an active read-only snapshot share. Use `/attach clear` to clear the selection. Check the paths before sending. The limit is eight files and 96 KiB in total. The shell equivalents are `chat ask --attach-run RUN:NAME[:TASK]` and `--attach-share DEVICE:SHARE:PATH`.
+
+- On the first question after eligible results arrive in that mission, **R** includes the suggested verified files once. **Y** sends without them.
+- When analyzing a failed run with local models, **L** includes the displayed excerpt of local stderr once. Check it for sensitive data first. **Y** excludes stderr. Later questions omit it. Reopen the run with `/watch ID` to review again.
+
 ## Pair devices
 
 Open `/pair` on both computers. On the joining computer select the owner, press **Enter**, compare both full IDs and press **Y** to request membership. On the owner press **R**, compare IDs and choose **Y** or **N**. The nearby window expires. Discovery hides the current host's own addresses.
@@ -116,7 +123,9 @@ Run `/restart` on the worker's own terminal and review its state. Outside the TU
 
 ## Review and launch
 
-Plan review stays inline where possible. Longer source and permission reviews can use a scrollable panel. When the hint says **Read to end**, use **Down**, **Page Down** or **End** to inspect the last lines and both identities. Check the action named beside **Y**. **Esc** backs out. A paste alone cannot submit work.
+For a local-only draft from the master, press **G** or **End** to jump to the end of the source. **S** grants access and starts that plan in one step when offered. **Y** grants access and lets you review the launch separately. No remote grant is implied. For a paired worker with a [delegation](approvals.md), use `/approvals @arch` or `/approvals auto @arch @claude` to review a pending request.
+
+Once **Review plan** appears, press **Y** to start from any scroll position. **G** or **End** jumps to the bottom and **g** or **Home** returns to the top. Longer source and permission reviews can use a scrollable panel. When the hint says **Read to end**, use **Down**, **Page Down** or **End** to inspect the last lines and both identities. Check the action named beside **Y**. **Esc** backs out. A paste alone cannot submit work.
 
 | Goal | Entry point | What to check |
 | --- | --- | --- |

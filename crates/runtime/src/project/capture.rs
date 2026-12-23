@@ -203,7 +203,20 @@ pub fn capture_incremental(
     files: &[String],
     test: &Suite,
 ) -> Result<(Snapshot, CaptureStats)> {
+    capture_project(dev, project, files, test, None)
+}
+
+pub fn capture_project(
+    dev: &Device,
+    project: &Path,
+    files: &[String],
+    test: &Suite,
+    deps: Option<&Dependencies>,
+) -> Result<(Snapshot, CaptureStats)> {
     test.validate()?;
+    if let Some(deps) = deps {
+        deps.validate(test)?;
+    }
     ensure!(
         (1..MAX_FILES).contains(&files.len()),
         "choose 1 to 1023 project paths"
@@ -220,10 +233,11 @@ pub fn capture_incremental(
         seen: BTreeSet::new(),
         stats: CaptureStats::default(),
     };
+    let script = dependencies::runner(deps);
     pending.store(
         "ci.sh".into(),
-        std::io::Cursor::new(RUNNER.as_bytes()),
-        RUNNER.len() as u64,
+        std::io::Cursor::new(script.as_bytes()),
+        script.len() as u64,
         false,
     )?;
     for name in files {
@@ -245,7 +259,7 @@ pub fn capture_incremental(
     );
     pending.entries.sort_by(|a, b| a.path().cmp(b.path()));
     let snap = store.import(pending.entries, None)?;
-    check_files(&snap.manifest()?, test)?;
+    check_files(&snap.manifest()?, test, deps)?;
     Ok((snap, pending.stats))
 }
 

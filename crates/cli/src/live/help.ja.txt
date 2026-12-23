@@ -5,6 +5,7 @@ Tab 管理パネルの切り替え   ·   Shift+Tab メッセージモードを�
 /theme   ↑↓ プレビュー   Enter 使用   S 保存   Esc 戻る   ·   /theme reset
 
 チャットで目標を絞り、プランモードで提案を依頼します。
+Y 送信範囲を記憶   O 今回のみ   ·   R 結果を添付   L 今回だけエラーを添付
 /new   新しい会話   ·   sundancer resume --last
 /chat MISSION   デバイス間の会話   ·   /chats 切り替え   ·   /chat off 終了
 /team @codex @claude GOAL   並列分析とローカルでの統合。/plan で確認。
@@ -15,6 +16,7 @@ Tab 管理パネルの切り替え   ·   Shift+Tab メッセージモードを�
 @claude:opus @local @arch   ·   @opencode:provider/model   ·   @all
 @all はこの端末とペアリング済みの端末です。共有前に一覧を確認してください。
 /open PATH   ディレクトリを開く   ·   /trust [off|session|always]
+/attach run RUN NAME [TASK]   ·   /attach share @device SHARE PATH   ·   /attach clear
 信頼するとマスターはテキストを選んで読み、プロバイダーに送れます。
 /setup   ローカルエージェントを確認。インストールとログインは別々に確認。
 /agents   マスターを選択   ·   S 設定   ·   /usage 使用量と上限
@@ -45,6 +47,10 @@ C 非公開の招待をコピー   ·   M 手動   ·   V 表示   ·   /join �
 F2   /dashboard [devices|activity|approvals|system]   デバイス、タスク、承認、設定
 /project [remember|on @local @arch|config]   プロジェクトと対象デバイスを記憶
 /ci [@device…|status|resume|renew]   ·   /ci pending
+/approvals @arch [ID]   ·   /approvals approve ID --worker @arch
+/approvals auto @worker [@claude|@codex] [ID]
+/approvals allow --reviewer @mac --controller @mac --mission NAME
+/approvals auto --worker @arch --controller @local --mission NAME --agent codex
 /ci review ID [FILE]   ·   /ci approve ID   ·   /ci decline ID   CI 要求、ソース、権限を確認
 /storage [30d]   完了済みキャッシュの削除候補を表示するだけ
 /recovery [on|off]   ·   /notifications [on|off]

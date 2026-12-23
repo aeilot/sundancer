@@ -11,14 +11,22 @@ use sundancer_runtime::{
 };
 
 #[derive(PartialEq)]
-pub(super) struct Consent {
-    mission: String,
-    agent: String,
-    model: Option<String>,
-    effort: Option<sundancer_runtime::pilot::Effort>,
-    workspace: Option<String>,
-    mode: Mode,
-    roster: Vec<(String, String)>,
+pub(super) enum Consent {
+    Master {
+        mission: String,
+        agent: String,
+        model: Option<String>,
+        effort: Option<sundancer_runtime::pilot::Effort>,
+        workspace: Option<String>,
+        team: bool,
+        roster: Vec<(String, String)>,
+    },
+    Analysis {
+        run: String,
+        agents: Vec<String>,
+        previous: bool,
+        failure: Option<String>,
+    },
 }
 
 pub(super) struct Ask {
@@ -26,19 +34,54 @@ pub(super) struct Ask {
     agent: String,
     question: String,
     options: Options,
+    pub(super) files: conversation::Attachments,
+    pub(super) suggestion: Option<conversation::Attachments>,
     roster: Vec<(String, String)>,
 }
 
 impl Ask {
-    pub(super) fn consent(&self) -> Consent {
-        Consent {
+    fn consent(&self) -> Consent {
+        Consent::Master {
             mission: self.mission.clone(),
             agent: self.agent.clone(),
             model: self.options.model.clone(),
             effort: self.options.effort,
             workspace: self.options.workspace.as_ref().map(|w| w.mission()),
-            mode: self.options.mode,
+            // Chat, Plan and Design send the same context to the same
+            // master. Only a separate action can execute a proposal.
+            team: self.options.mode == Mode::Team,
             roster: self.roster.clone(),
+        }
+    }
+}
+
+impl Work {
+    pub(super) fn send_key(&self, key: char) -> bool {
+        match (self, key.to_ascii_lowercase()) {
+            (Self::Chat(Action::Ask(ask)), 'r') => ask.suggestion.is_some(),
+            (Self::Chat(Action::Ask(ask)), 'a') => ask.files.is_empty() && ask.suggestion.is_none(),
+            (Self::Analyze(_, _, _, _, Some(_)), 'l') => true,
+            (_, 'y' | 'o') => self.send_scope().is_some(),
+            _ => false,
+        }
+    }
+
+    // File and log contents are always single-use. Pin only the regular
+    // message scope. A new failed attempt gets a fresh offer to share stderr.
+    pub(super) fn send_scope(&self) -> Option<Consent> {
+        match self {
+            Self::Chat(Action::Ask(ask)) if ask.files.is_empty() => Some(ask.consent()),
+            Self::Analyze(run, _, agents, prior, log)
+                if agents.iter().all(|a| !a.contains('@')) =>
+            {
+                Some(Consent::Analysis {
+                    run: run.clone(),
+                    agents: agents.clone(),
+                    previous: prior.is_some(),
+                    failure: log.as_ref().map(|l| l.attempt().to_owned()),
+                })
+            }
+            _ => None,
         }
     }
 }
@@ -61,7 +104,11 @@ impl Action {
     }
     pub(super) fn hint(&self) -> &'static str {
         match self {
-            Self::Ask(..) => ui_text!("Y Send   A This session   Esc Back"),
+            Self::Ask(ask) if ask.suggestion.is_some() => {
+                ui_text!("R Send + results   Y Text   Esc")
+            }
+            Self::Ask(ask) if !ask.files.is_empty() => ui_text!("Y Send with files once   Esc"),
+            Self::Ask(..) => ui_text!("Y This chat   O Once   Esc Back"),
             Self::Approve(..) => ui_text!("Y Start   Esc Keep for later"),
             Self::Decline(..) => ui_text!("Y Decline plan   Esc Back"),
             Self::Review(..) => ui_text!("Esc Back"),
@@ -80,15 +127,24 @@ impl Action {
                     agent,
                     question,
                     options,
+                    files,
+                    suggestion: _,
                     roster,
                 } = *ask;
                 ensure!(
                     fleet.members.iter().eq(roster.iter().map(|(k, v)| (k, v))),
                     ui_text!("The device list changed. Review your message again.")
                 );
-                let turn =
-                    conversation::submit(dev, &mission, &fleet.members, question, &agent, options)
-                        .await?;
+                let turn = conversation::submit_attached(
+                    dev,
+                    &mission,
+                    &fleet.members,
+                    question,
+                    &agent,
+                    options,
+                    &files,
+                )
+                .await?;
                 if turn.plan.is_some() || turn.experiment.is_some() {
                     Ok(Answer::Message(
                         ui_text!("Draft ready   ·   Keep talking, /plan to review or /dismiss")
@@ -214,6 +270,8 @@ impl Live {
 
     fn clear_chat_view(&mut self) {
         self.chat = None;
+        self.attachments = Default::default();
+        self.suggested_run = None;
         self.compose = Compose::Chat;
         self.consent = None;
         self.access_hint = None;
@@ -362,6 +420,11 @@ impl Live {
         let adapter = Adapter::selected(self.dev.home(), &agent)?;
         let agent = adapter.name.clone();
         let effort = crate::models::effort(self.dev.home(), &agent, None)?;
+        ensure!(
+            mode != Mode::Team || self.attachments.is_empty(),
+            "Team mode cannot send files. Use /attach clear first."
+        );
+        let files = std::mem::take(&mut self.attachments);
         if self.thread.as_ref() != Some(&mission) {
             self.open_thread(&format!("@mission-{mission}"))?;
         }
@@ -381,31 +444,43 @@ impl Live {
             selected,
             request: None,
         };
+        let mut suggestion = None;
+        if mode != Mode::Team
+            && files.is_empty()
+            && let Some((run, candidate)) = conversation::Attachments::suggest(&self.dev, &mission)
+            && self.suggested_run.as_ref() != Some(&run)
+        {
+            self.suggested_run = Some(run);
+            suggestion = Some(candidate);
+        }
         let ask = Box::new(Ask {
+            files,
+            suggestion,
             mission: mission.clone(),
             agent: agent.clone(),
             question: input.clone(),
             options,
             roster: self.fleet.members.clone().into_iter().collect(),
         });
-        if self.consent.as_ref() == Some(&ask.consent()) {
+        if ask.files.is_empty()
+            && ask.suggestion.is_none()
+            && self.consent.as_ref() == Some(&ask.consent())
+        {
             return self.dispatch(Work::Chat(Action::Ask(ask)));
         }
-        self.consent = None;
         let model = ask
             .options
             .model
             .as_deref()
             .unwrap_or(ui_text!("CLI default"));
         let mut lines=vec![
-            input, String::new(),
             format!("{}   ·   {mission}   ·   {agent} / {model}",if mode == Mode::Team {"/team"} else {self.compose.label()}),
             ui_text!("Send recent mission Q&A, device aliases, hardware, grant options and result summaries. May use paid quota.").into(),
         ];
         if !sundancer_runtime::pilot::Effort::levels(&agent).is_empty() {
             let level = effort.map_or(ui_text!("CLI default"), |e| e.as_str());
             lines.insert(
-                3,
+                1,
                 format!(
                     "{}   ·   {level}   ·   /effort {agent}",
                     ui_text!("Reasoning effort")
@@ -435,9 +510,22 @@ impl Live {
                 .into(),
             );
         }
-        lines.push(
-            ui_text!("A remembers consent for this chat, mode and model. No work starts.").into(),
-        );
+        if let Some(files) = &ask.suggestion {
+            lines.push(ui_text!("R includes these verified files once. Y omits them.").into());
+            lines.extend(self.file_labels(files));
+        } else if !ask.files.is_empty() {
+            lines.push(ui_text!("Send these files to the provider once").into());
+            lines.extend(self.file_labels(&ask.files));
+        }
+        if ask.files.is_empty() {
+            lines.push(
+                ui_text!(
+                    "Next messages in this scope send on Enter. O sends text once. No work starts."
+                )
+                .into(),
+            );
+        }
+        lines.extend([String::new(), input]);
         self.sheet = Some(Sheet::Confirm(
             ui_text!("Ask the master agent?").into(),
             lines,

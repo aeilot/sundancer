@@ -110,8 +110,7 @@ def test(root):
                 first, = history()
                 assert first["state"] == "answered" and not first.get("experiment") and not first.get("plan")
                 ui.send("/design @codex " + DRAFT + "\r")
-                ui.expect("Ask the master agent?")
-                ui.send("y")
+                # Same master and data scope as Chat. No second send review.
                 ui.expect("Draft ready", 25)
                 assert "Review experiment" not in ui.screen()
                 first, turn = history()
@@ -123,6 +122,11 @@ def test(root):
                 ui.expect("Split across 2 devices")
                 ui.expect('@local   partition = "0"')
                 ui.expect('@arch   partition = "1"')
+                ui.send("\x1b[F")
+                ui.expect("End of source")
+                ui.send("s")
+                ui.settle()
+                assert not get("grant", "list") and not json.loads(native(peer, "review", "list"))
                 accept(ui, "End of source")
                 ui.expect("Waiting for @arch", 20)
                 key = turn["experiment"]["id"]

@@ -28,7 +28,7 @@ On the controller, preview the changes for your installed agent. The default exp
 | Codex | `sundancer setup codex` | `sundancer setup codex --apply` | `$sundancer` |
 | Claude Code | `sundancer setup claude` | `sundancer setup claude --apply` | `/sundancer` |
 
-Alternatively, in Sundancer's `/setup` screen select an installed agent. Press **I** for all tools or **O** for read-only access. Check the executable, workspace and skill destination before pressing **Y**. Press **Esc** to cancel.
+Alternatively, in Sundancer's `/setup` screen select an installed agent. Press **I** for the default tools or **O** for read-only access. Check the executable, workspace and skill destination before pressing **Y**. Press **Esc** to cancel.
 
 On confirmation, Sundancer uses the agent's CLI to register a user-level stdio server named `sundancer`, with the current executable path and `SUNDANCER_HOME` fixed in its configuration. It installs the skill in `${CODEX_HOME:-$HOME/.codex}/skills/sundancer` or `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/sundancer`. Other projects using the same agent configuration can also see the integration. Workers still control execution grants.
 
@@ -43,6 +43,8 @@ Use `sundancer setup codex --status` or `sundancer setup claude --status` to che
 Sundancer checks the installation receipt, file hashes and MCP transport before removal. Modified files, unexpected files or a changed managed server stop removal. A matching registration that predates setup is retained. This leaves the CLI, login, grants and results in place. To change modes, remove the managed installation first and then preview and apply the new mode.
 
 To allow separately granted analysis stages, pass `--allow-agents` to both setup commands, or run `sundancer mcp --allow-agents` for manual configuration. This can spend model quota when a client starts or resumes an analysis graph. It is incompatible with `--read-only`. A worker's `agent allow --scope analysis` is still required.
+
+To enable [agent grant requests and decisions](approvals.md#agent-tools-and-fixed-commands) on a trusted client, configure `sundancer mcp --allow-approvals` manually. This adds four tools for full remote device IDs. A request saves an inert proposal. A decision requires prior delegation by the worker. It cannot be combined with `--read-only`.
 
 ## Connect a client
 
@@ -124,7 +126,7 @@ sundancer task --device @arch fetch --mission ci smoke --into ./smoke-results
 
 ## Tool reference
 
-Every direct tool except `list_devices` requires `device`. It accepts `@local`, a local nickname, an unambiguous ID prefix of at least eight characters or a full device ID. A remote request can include `via` with a private `HOST:PORT`. Only the paired identity can answer. Use `/route @arch HOST:PORT` to save a verified address.
+Every default direct tool except `list_devices` requires `device`. It accepts `@local`, a local nickname, an unambiguous ID prefix of at least eight characters or a full device ID. A remote request can include `via` with a private `HOST:PORT`. Only the paired identity can answer. Use `/route @arch HOST:PORT` to save a verified address.
 
 | Tool | Additional inputs | Result |
 | --- | --- | --- |

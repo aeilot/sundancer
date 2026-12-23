@@ -110,6 +110,11 @@ const COMMANDS: &[Command] = &[
         Required("MISSION @device…|@all [KEY=VALUES…] [xN] --script PATH|--draft ID"),
         || ui_text!("Share an existing script or draft for review"),
     ),
+    (
+        "approvals",
+        Optional("[@device [ID]|allow|list|show|approve|decline|auto|revoke|audit]"),
+        || ui_text!("Review scripts and CI on a trusted worker"),
+    ),
     ("inbox", Bare, || {
         ui_text!("Pending script requests for this device")
     }),
@@ -177,6 +182,11 @@ const COMMANDS: &[Command] = &[
     ("open", Required("PATH"), || {
         ui_text!("Open a working directory")
     }),
+    (
+        "attach",
+        Optional("[run RUN NAME [TASK]|share @device SHARE PATH|clear]"),
+        || ui_text!("Attach verified results or shared text once"),
+    ),
     ("trust", Optional("[off|session|always]"), || {
         ui_text!("Choose read access for this directory")
     }),
@@ -350,6 +360,7 @@ impl Editor {
                     self.text.split_whitespace().next(),
                     Some(
                         "/ci"
+                            | "/approvals"
                             | "/project"
                             | "/start"
                             | "/tasks"
@@ -823,6 +834,7 @@ fn allowed_reference(before: &str, row: &OptionRow) -> bool {
                 && words.all(|word| word.starts_with('@'))
         }
         "/project" => device && first_word == Some("on") && words.all(|word| word.starts_with('@')),
+        "/approvals" => device,
         "/send" => !first && device,
         "/route" => first && device && row.name != "local",
         "/request" | "/device" | "/name" | "/task" | "/tasks" | "/cancel" => first && device,

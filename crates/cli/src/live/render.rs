@@ -824,6 +824,10 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
             title.clone(),
             lines.clone(),
             match work {
+                Work::Analyze(_, _, _, _, Some(_)) => ui_text!("L With stderr   Y Without   Esc"),
+                Work::Analyze(..) if work.send_scope().is_some() => {
+                    ui_text!("Y Analyze   O Once   Esc Cancel")
+                }
                 Work::Analyze(..) => ui_text!("Y Analyze    Esc Cancel    ↑↓ Scroll"),
                 Work::Goal(..) => {
                     ui_text!("Y Request plan    Esc Cancel")
@@ -845,6 +849,9 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
                 Work::Share(share::Action::Decline(_)) => {
                     ui_text!("Y Decline   Esc Cancel")
                 }
+                Work::Share(share::Action::Deliver(d)) if share::local_draft(d) => {
+                    ui_text!("S Grant + run   Y Grant   Esc")
+                }
                 Work::Share(share::Action::Deliver(_)) => {
                     ui_text!("Y Share script   Esc Cancel")
                 }
@@ -859,7 +866,7 @@ fn sheet_lines(a: &Live, sheet: &Sheet, width: usize) -> (String, Vec<String>, &
             (
                 ui_text!("Review plan").into(),
                 lines,
-                ui_text!("Y Start    Esc Cancel    ↑↓ Scroll"),
+                ui_text!("Y Start   G End   g Top   Esc Cancel"),
             )
         }
     }
@@ -1152,7 +1159,8 @@ fn review_rows(a: &Live, sheet: &Sheet, lines: &[String], inner: usize) -> Vec<L
 }
 
 // Keep the discussion and the device rail visible while asking for consent.
-// The same scroll-to-end guard is used for inline and full-source reviews.
+// Launching an already authorized plan only needs a visible preview.
+// Permission and model confirmations still require the last line.
 fn inline_review(f: &mut Frame, a: &Live, sheet: &Sheet, body: &mut Rect) -> (usize, bool) {
     let inner = body.width.saturating_sub(2) as usize;
     let (title, lines, hint) = sheet_lines(a, sheet, inner);
@@ -1167,13 +1175,13 @@ fn inline_review(f: &mut Frame, a: &Live, sheet: &Sheet, body: &mut Rect) -> (us
     row(f, inside, 0, Line::from(clean(&title).fg(SUN).bold()));
     let size = height.saturating_sub(3) as usize;
     let skip = a.scroll.min(rows.len().saturating_sub(size));
-    let read = size > 0 && skip + size >= rows.len();
+    let ready = size > 0 && (!sheet.requires_full_review() || skip + size >= rows.len());
     for (i, line) in rows.into_iter().skip(skip).take(size).enumerate() {
         row(f, inside, i as u16 + 1, line);
     }
     let hint = if a.exit_at.is_some() {
         ui_text!("Press Ctrl+C again to exit")
-    } else if !read {
+    } else if !ready {
         ui_text!("Read to end   ↓/End   Esc Back")
     } else {
         hint
@@ -1184,7 +1192,7 @@ fn inline_review(f: &mut Frame, a: &Live, sheet: &Sheet, body: &mut Rect) -> (us
         height.saturating_sub(1),
         Line::from(hint.fg(BLUE).bold()),
     );
-    (skip, read)
+    (skip, ready)
 }
 
 fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
@@ -1267,7 +1275,7 @@ fn modal(f: &mut Frame, area: Rect, a: &Live, sheet: &Sheet) -> (usize, bool) {
 
 pub(super) fn draw(f: &mut Frame, a: &mut Live) {
     let area = f.area();
-    a.review_end_visible = false;
+    a.review_ready = false;
     a.too_small = area.width < 40 || area.height < 14;
     if !a.too_small
         && let Some(Sheet::Appearance(menu)) = &a.sheet
@@ -1475,7 +1483,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
         )
     });
     if let Some(sheet) = inline {
-        (a.scroll, a.review_end_visible) = inline_review(f, a, sheet, &mut body);
+        (a.scroll, a.review_ready) = inline_review(f, a, sheet, &mut body);
     } else if !note.is_empty() {
         let n = body.height.min(if note.width() <= main.width as usize {
             1
@@ -1656,7 +1664,7 @@ fn workspace(f: &mut Frame, a: &mut Live) {
     }
     if let Some(sheet) = &a.sheet {
         f.render_widget(Clear, area);
-        (a.scroll, a.review_end_visible) = modal(f, area, a, sheet);
+        (a.scroll, a.review_ready) = modal(f, area, a, sheet);
     } else {
         f.set_cursor_position((r.x + 2 + width as u16, footer + 1));
     }

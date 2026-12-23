@@ -827,18 +827,18 @@ fn hidden_grant_details_block_confirmation_after_resize() -> Result<()> {
     let preview = grants::preview(&app.dev, &app.fleet, &args)?;
     app.sheet = Some(grants::review(&app.fleet, Box::new(preview)));
     draw(&mut app, 120, 34);
-    assert!(app.review_end_visible);
+    assert!(app.review_ready);
     let small = draw(&mut app, 40, 14);
-    assert!(!app.review_end_visible);
+    assert!(!app.review_ready);
     assert!((0..14).any(|y| row(&small, y).contains("Read to end")));
     key(&mut app, Char('y'));
     assert!(app.task.is_none() && matches!(app.sheet, Some(Sheet::Confirm(..))));
     key(&mut app, End);
     draw(&mut app, 40, 14);
-    assert!(app.review_end_visible);
+    assert!(app.review_ready);
     key(&mut app, Home);
     draw(&mut app, 40, 14);
-    assert!(!app.review_end_visible);
+    assert!(!app.review_ready);
     key(&mut app, Esc);
     assert!(
         sundancer_runtime::Ledger::open(app.dev.home())?

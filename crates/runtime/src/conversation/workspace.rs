@@ -263,7 +263,7 @@ impl Workspace {
     }
 }
 
-fn permitted(name: &str) -> bool {
+pub(super) fn permitted(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     !name.is_empty()
         && name.len() <= 255

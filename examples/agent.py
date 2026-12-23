@@ -28,7 +28,7 @@ def worker(env):
 
 
 def approve(env, controller):
-    # The operator uses the local CLI. No MCP tool can issue a grant or a share.
+    # The operator uses the local CLI. The default tool set cannot issue a grant or share.
     run(env, "snapshot", "create", "--name", "source",
         "--file", f"check.sh={HERE / 'check.sh'}", "--file", f"candidate.sh={HERE / 'squares.sh'}")
     run(env, "grant", "add", "--id", "syntax", "--mission", "ci", "--peer", controller,
@@ -37,9 +37,11 @@ def approve(env, controller):
 
 
 @contextmanager
-def client(binary, env, read_only=False):
+def client(binary, env, read_only=False, *, allow_approvals=False):
     """Start a real stdio server. Each call returns its structured JSON result."""
     command = [binary, "mcp"] + (["--read-only"] if read_only else [])
+    if allow_approvals:
+        command.append("--allow-approvals")
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8", env=env) as server:
         ids = count(1)
@@ -68,6 +70,7 @@ def client(binary, env, read_only=False):
             send({"method": "notifications/initialized"})
             tools = {t["name"] for t in request("tools/list", {})["tools"]}
             assert ("start_task" in tools) != read_only
+            assert ("decide_approval" in tools) == allow_approvals
             yield call
         finally:
             server.stdin.close()

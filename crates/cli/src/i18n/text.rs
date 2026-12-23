@@ -1,5 +1,31 @@
 // English => Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish.
 text_catalog! {
+    "S Grant + run   Y Grant   Esc" => ["S 授权并运行   Y 仅授权   Esc","S 授權並執行   Y 僅授權   Esc","S 許可して実行   Y 許可   Esc","S 승인 후 실행   Y 승인   Esc","S Aprobar y ejecutar   Y Aprobar   Esc"],
+    "S grants and starts this local plan now. Y grants access only." => [
+        "按 S 授权并立即启动此本机计划。按 Y 仅授权。",
+        "按 S 授權並立即啟動這個本機計畫。按 Y 僅授權。",
+        "S でこのローカル計画を許可して実行します。Y は許可のみです。",
+        "S는 이 로컬 계획을 승인하고 바로 실행합니다. Y는 승인만 합니다.",
+        "S autoriza e inicia este plan local. Y solo concede acceso."
+    ],
+    "L With stderr   Y Without   Esc" => ["L 含错误日志   Y 不含   Esc","L 含錯誤記錄   Y 不含   Esc","L エラー付き   Y なし   Esc","L 오류 포함   Y 제외   Esc","L Con stderr   Y Sin él   Esc"],
+    "L shares the following local stderr excerpt once. Check for secrets. Y excludes it." => ["L 仅本次发送以下本机错误日志。请检查有无敏感信息。Y 不发送日志。","L 僅這次傳送以下本機錯誤記錄。請檢查是否有敏感資訊。Y 不傳送記錄。","L で次のエラーを今回のみ共有。機密情報に注意。Y で共有しません。","L로 이번에만 로컬 오류를 공유합니다. 민감한 정보를 확인하세요. Y는 제외합니다.","L comparte este extracto local una vez. Revisa si hay secretos. Y lo omite."],
+    "Attach verified results or shared text once" => ["单次附加已验证结果或共享文本","單次附上已驗證結果或共享文字","検証済みの結果や共有テキストを一度添付","검증된 결과 또는 공유 텍스트를 한 번 첨부","Adjuntar resultados o texto compartido una vez"],
+    "R Send + results   Y Text   Esc" => ["R 带结果发送   Y 不带结果   Esc","R 附上結果   Y 不附結果   Esc","R 結果付き   Y 結果なし   Esc","R 결과 포함   Y 결과 제외   Esc","R Con archivos  Y Sin ellos  Esc"],
+    "Y Send with files once   Esc" => ["Y 发送附件一次   Esc 取消","Y 傳送附件一次   Esc 取消","Y 添付して一度送信   Esc","Y 파일과 함께 한 번 전송   Esc","Y Enviar archivos una vez   Esc"],
+    "R includes these verified files once. Y omits them." => ["按 R 仅本次附带以下已验证文件，按 Y 不附带。","按 R 僅這次附上以下已驗證檔案，按 Y 不附上。","R で今回のみ検証済みファイルを添付。Y で添付なし。","R로 이번에만 검증된 파일을 첨부합니다. Y는 제외합니다.","R incluye estos archivos verificados una vez. Y los omite."],
+    "Send these files to the provider once" => ["仅本次向模型服务发送以下文件","僅這次向模型服務傳送以下檔案","今回のみプロバイダーに送信するファイル","이번에만 공급자에게 보낼 파일","Enviar estos archivos al proveedor una vez"],
+    "Review scripts and CI on a trusted worker" => ["跨设备审核脚本与 CI", "跨裝置審核腳本與 CI", "他の端末のスクリプトと CI を確認", "다른 장치의 스크립트 및 CI 검토", "Revisar scripts y CI en otro equipo"],
+    "Delegate approvals?" => ["委托审批权限？", "委託審批權限？", "承認を委任しますか？", "승인을 위임할까요?", "¿Delegar aprobaciones?"],
+    "Revoke this delegation?" => ["撤销这项委托？", "撤銷這項委託？", "この委任を取り消しますか？", "이 위임을 취소할까요?", "¿Revocar esta delegación?"],
+    "Start automatic review?" => ["启动自动审批？", "啟動自動審批？", "自動審査を開始しますか？", "자동 검토를 시작할까요?", "¿Iniciar revisión automática?"],
+    "Approve this request?" => ["批准这项请求？", "核准這項請求？", "この要求を承認しますか？", "이 요청을 승인할까요?", "¿Aprobar esta solicitud?"],
+    "Decline this request?" => ["拒绝这项请求？", "拒絕這項請求？", "この要求を拒否しますか？", "이 요청을 거절할까요?", "¿Rechazar esta solicitud?"],
+    "The reviewer can read source and grant native execution. A controller can approve its own requests if selected." => ["审核设备可查看源码并授权原生执行。若选择提交设备，它可批准自己的请求。", "審核裝置可讀取原始碼並授權原生執行。選擇提交裝置將允許其自行核准。", "審査端末はソースを読み、ネイティブ実行を許可できます。送信端末を選ぶと自己承認が可能です。", "검토 장치가 소스를 읽고 실행을 허용할 수 있습니다. 제출 장치를 선택하면 자체 승인도 가능합니다.", "El revisor puede leer código y autorizar la ejecución nativa. Si eliges al solicitante, podrá aprobar sus propias solicitudes."],
+    "Send source to this model and automatically approve positive decisions. This can use paid quota." => ["将源码发送给此模型，自动批准审核通过的请求。可能消耗付费额度。", "將原始碼傳給此模型並自動核准通過的請求。可能使用付費額度。", "ソースをモデルに送り、審査を通った要求を自動承認します。料金が発生する場合があります。", "모델에 소스를 보내고 통과한 요청을 자동 승인합니다. 유료 할당량을 사용할 수 있습니다.", "Se enviará el código al modelo y se aprobarán las solicitudes aceptadas. Puede consumir cuota de pago."],
+    "uv can download packages on this worker." => [
+        "uv 可以在此设备上下载依赖包。","uv 可以在這台裝置上下載相依套件。","uv はこの端末でパッケージをダウンロードできます。","이 장치에서 uv가 패키지를 다운로드할 수 있습니다.","uv puede descargar paquetes en este equipo."
+    ],
     "Sign-in failed. Check claude auth status and sign in with claude auth login." => [
         "认证失败。用 claude auth status 检查登录，必要时运行 claude auth login。",
         "驗證失敗。用 claude auth status 檢查登入，必要時執行 claude auth login。",
@@ -1342,12 +1368,20 @@ text_catalog! {
         "계획 닫는 중…",
         "Cerrando el plan…"
     ],
-    "Y Send   A This session   Esc Back" => [
-        "Y 发送   A 本次会话   Esc 返回",
-        "Y 傳送   A 本次工作階段   Esc 返回",
-        "Y 送信   A 今回のセッション   Esc 戻る",
-        "Y 전송   A 이번 세션   Esc 뒤로",
-        "Y Enviar   A Esta sesión   Esc Volver"
+    "Y This chat   O Once   Esc Back" => [
+        "Y 本次对话   O 仅这条   Esc 返回",
+        "Y 本次對話   O 僅這則   Esc 返回",
+        "Y この会話   O 今回のみ   Esc 戻る",
+        "Y 이 대화   O 한 번만   Esc 뒤로",
+        "Y Este chat   O Una vez   Esc Volver"
+    ],
+    "Y Analyze   O Once   Esc Cancel" => ["Y 分析   O 仅这条   Esc 取消","Y 分析   O 僅這則   Esc 取消","Y 分析   O 今回のみ   Esc","Y 분석   O 한 번만   Esc","Y Analizar   O Una vez   Esc"],
+    "Next questions for this run and these models send on Enter without stderr. O sends once." => [
+        "同一运行、同一组模型的后续提问按回车直接发送，不附加错误日志。按 O 仅发这条。",
+        "相同執行和模型的後續問題按 Enter 直接傳送，不附錯誤記錄。按 O 僅限這則。",
+        "同じ実行とモデルへの次の質問は Enter でエラー出力を除いて送信します。O は今回のみです。",
+        "같은 실행과 모델로 이어지는 질문은 Enter로 오류 로그 없이 보냅니다. O는 한 번만 보냅니다.",
+        "Para esta ejecución y estos modelos, Enter enviará las próximas preguntas sin stderr. O envía solo una vez."
     ],
     "Y Start   Esc Keep for later" => [
         "Y 启动   Esc 稍后处理",
@@ -1503,12 +1537,12 @@ text_catalog! {
         "메시지당 한 번 호출합니다. 작업 공간 파일은 비공개입니다. /trust로 읽기를 허용하세요.",
         "Una llamada por mensaje. Los archivos son privados. Usa /trust para permitir la lectura."
     ],
-    "A remembers consent for this chat, mode and model. No work starts." => [
-        "A 仅对本次会话、模式和模型记住同意。不会启动任务。",
-        "A 僅對本次工作階段、模式和模型記住同意。不會啟動任務。",
-        "A でこの会話、モード、モデルへの同意を記憶します。タスクは開始しません。",
-        "A로 이 대화, 모드 및 모델의 동의를 기억합니다. 작업은 시작되지 않습니다.",
-        "A recuerda el permiso para este chat, modo y modelo. No se inicia ninguna tarea."
+    "Next messages in this scope send on Enter. O sends text once. No work starts." => [
+        "同一范围内后续消息按回车直接发送。按 O 仅发送本条文本。不会启动任务。",
+        "相同範圍的後續訊息按 Enter 直接傳送。按 O 僅傳送本則文字。不會啟動任務。",
+        "同じ範囲の次のメッセージは Enter で送信します。O は今回のテキストのみ。タスクは開始しません。",
+        "같은 범위의 다음 메시지는 Enter로 보냅니다. O는 이번 텍스트만 보냅니다. 작업은 시작하지 않습니다.",
+        "Enter enviará los próximos mensajes en este ámbito. O envía texto una vez. No se inicia ninguna tarea."
     ],
     "Ask the master agent?" => [
         "要询问主 Agent 吗？",
@@ -5878,12 +5912,12 @@ text_catalog! {
         "계획 검토",
         "Revisar plan"
     ],
-    "Y Start    Esc Cancel    ↑↓ Scroll" => [
-        "Y 启动    Esc 取消    ↑↓ 滚动",
-        "Y 啟動    Esc 取消    ↑↓ 滾動",
-        "Y 開始    Esc キャンセル    ↑↓ スクロール",
-        "Y 시작    Esc 취소    ↑↓ 스크롤",
-        "Y Iniciar    Esc Cancelar    ↑↓ Desplazar"
+    "Y Start   G End   g Top   Esc Cancel" => [
+        "Y 启动   G 到底   g 到顶   Esc 取消",
+        "Y 啟動   G 到底   g 到頂   Esc 取消",
+        "Y 開始   G 末尾   g 先頭   Esc 取消",
+        "Y 시작   G 끝   g 처음   Esc 취소",
+        "Y Iniciar  G Fin  g Inicio  Esc Salir"
     ],
     "each device" => [
         "每台设备各自运行",

@@ -127,7 +127,7 @@ pub(super) async fn collect(
         let c = &data["capabilities"];
         let r = &c["resources"];
         devices.push(
-            json!({"name":alias,"online":true,"script_review":c["script_review"],"version":c["version"],"platform":[c["os"],c["arch"]],
+            json!({"name":alias,"online":true,"script_review":c["script_review"],"fixed_command":c["fixed_command"],"uv":c["uv"],"version":c["version"],"platform":[c["os"],c["arch"]],
             "cpus":c["parallelism"],"memory_mib":r["memory_mib"],"gpu_hint":r["gpu_vendor"],
             "load_1m":r["load_1m"],"runtimes":r["runtimes"], "cpu_model":r["cpu_model"],
             "running":r["running"],"queued":r["queued"], "recent_attempts":attempts}),

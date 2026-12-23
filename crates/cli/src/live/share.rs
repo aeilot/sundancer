@@ -18,6 +18,7 @@ pub(super) enum Action {
     Example(String),
     File(String),
     Deliver(Box<Dispatch>),
+    RunLocal(Box<Dispatch>),
     Check(String),
     Approve(Box<Review>),
     Decline(String),
@@ -26,6 +27,7 @@ pub(super) enum Action {
 impl Action {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::RunLocal(_) => ui_text!("Starting the reviewed plan…"),
             Self::Request(_) => ui_text!("Checking script request…"),
             Self::Doctor(_) => ui_text!("Checking device connections…"),
             Self::Example(_) | Self::File(_) => {
@@ -38,6 +40,13 @@ impl Action {
             }
         }
     }
+}
+
+// One interactive choice can authorize and launch a fully specified local
+// draft. Never carry a start decision across a network wait or a retry.
+pub(super) fn local_draft(dispatch: &Dispatch) -> bool {
+    let d = &dispatch.delivery;
+    d.origin.is_some() && !d.mission_chat && d.targets.len() == 1 && dispatch.local.is_some()
 }
 
 #[derive(Parser)]
@@ -233,7 +242,9 @@ pub(super) fn dispatch_page(
         1 => ui_text!("1 attempt per device").into(),
         n => ui_format!("Up to {n} attempts per device", n = n,),
     };
-    let approval = if d.targets.len() == 1 && dispatch.local.is_some() {
+    let approval = if local_draft(&dispatch) {
+        ui_text!("S grants and starts this local plan now. Y grants access only.")
+    } else if d.targets.len() == 1 && dispatch.local.is_some() {
         ui_text!(
             "Confirm to grant local permission. Starting the job requires a separate decision."
         )
@@ -270,7 +281,7 @@ pub(super) fn dispatch_page(
         }
         lines.push(ui_format!(
             "Local approval   {}   ·   pool {}",
-            local.details().interpreter.as_deref().unwrap_or_default(),
+            local.details().executable().unwrap_or_default(),
             local.details().pool
         ));
     }
@@ -530,6 +541,7 @@ pub(super) async fn perform(
     root: &std::path::Path,
     execution: Option<sundancer_runtime::execution::Target>,
 ) -> Result<Answer> {
+    let start = matches!(action, Action::RunLocal(_));
     match action {
         Action::Request(request) => super::request::preview(dev, fleet, *request).await,
         Action::Doctor(devices) => doctor(dev, fleet, devices).await,
@@ -585,14 +597,18 @@ pub(super) async fn perform(
             let info = observe(dev, fleet, &devices).await?;
             dispatch_page(fleet, dispatch, info.iter().map(device_line).collect())
         }
-        Action::Deliver(dispatch) => {
-            check(
-                dev,
-                fleet,
-                sundancer_runtime::conversation::Conversation::share_draft(dev, *dispatch)?,
-                true,
-            )
-            .await
+        Action::Deliver(dispatch) | Action::RunLocal(dispatch) => {
+            ensure!(!start || local_draft(&dispatch), "expected a local draft");
+            let delivery =
+                sundancer_runtime::conversation::Conversation::share_draft(dev, *dispatch)?;
+            let answer = check(dev, fleet, delivery, true).await?;
+            if start && let Answer::Plan(plan, _) = answer {
+                if !plan.replicated && plan.model_calls == 0 {
+                    return super::actions::start_plan(dev, &plan);
+                }
+                return Ok(Answer::Plan(plan, vec![]));
+            }
+            Ok(answer)
         }
         Action::Check(id) => check(dev, fleet, Delivery::load(dev, &id)?, true).await,
         Action::Approve(request) => {
