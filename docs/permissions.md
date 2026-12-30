@@ -7,6 +7,7 @@ A Sundancer installation is intended for devices whose administrators trust one 
 | Operation | Who authorizes it | Scope and expiry |
 | --- | --- | --- |
 | Pair a device | Both operators | Authenticated membership. No implicit scripts, shared files or model access |
+| [Trust a personal controller](personal.md#connect-once) | Worker owner | Arbitrary native commands as this account, plus access to the caller's direct task logs. Tied to both membership revisions until revoked |
 | Run [project CI](projects.md) | Controller and each worker owner or delegate | A temporary share of the reviewed files, then a separate exact snapshot, runner, arguments, output policy, attempt count and expiry on each worker |
 | Pass [stage inputs](pipeline-inputs.md) | Producer and receiver owners | A named export to the receiving identity and a byte-limited import from the named source grant |
 | Read a trusted project | Controller operator | The chosen directory, session or saved identity. The selected local agent provider can receive excerpts |
@@ -16,6 +17,12 @@ A Sundancer installation is intended for devices whose administrators trust one 
 | Ask a provider | Local operator, plus agent owner for delegated work | Model/provider permissions and call limits are separate from execution grants |
 | Dispatch a replicated mission | A majority of that mission's voters, then the worker | A committed assignment still needs the worker's current authorization |
 | Access MCP tools | Owner of the local client process | The connected process acts as the local device within the exposed tool set |
+
+## Cluster jobs and readers
+
+In the [2.0 queue](cluster.md), the submitter authorizes a fixed program, samples, worker set, readers and attempt limits. The full request is private to the submitting workspace and provisioned workers. Those workers can see all batch arguments. Restrict `workers` explicitly for private workloads. The optional Personal command trust relationship cannot be used to schedule arbitrary commands through this queue.
+
+Trust each voter with job IDs, submitting identity, candidate IDs, reader IDs, request fingerprint, counts, timing, exit evidence and artifact metadata. Voting alone gives no right to fetch files. For a second voter to inspect a job, it must be named in `readers`. Each producing worker separately controls file access through `cluster allow-read` and `cluster revoke-read`. The original grant must still be valid and the membership generations must match. Revocation cannot recall previous downloads. Only the original submitter may cancel the batch.
 
 ## Delegated approval
 
@@ -69,6 +76,7 @@ Use `snapshot share` only for reviewed copied inputs. Inspect the full list befo
 | Stop following updates | `/tracking off`. The worker continues |
 | Stop a direct task | Request cancellation on its original worker with `/cancel @arch MISSION ID`. Confirm its final state |
 | Revoke a script grant | Run `sundancer grant revoke GRANT` on the worker |
+| Revoke a personal controller | Run `sundancer personal revoke CONTROLLER_ID` on the worker. This also withdraws the controller's personal one-use grants |
 | Close a snapshot share | Run `sundancer snapshot revoke SHARE` on the owner |
 | Remove local analysis permission | Use `/agents list` and `/agents revoke AGENT` |
 | Remove a peer | Review the membership change in [network operations](network.md). Allow for disconnected peers |

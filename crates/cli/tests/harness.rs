@@ -100,6 +100,8 @@ fn catalog_and_call_enforce_the_same_read_only_boundary() {
     let writes = [
         "start_task",
         "cancel_task",
+        "submit_cluster_job",
+        "cancel_cluster_job",
         "start_workflow",
         "start_matrix",
         "start_pipeline",
@@ -122,7 +124,7 @@ fn catalog_and_call_enforce_the_same_read_only_boundary() {
                 );
             }
         }
-        assert_eq!(names.len(), if read_only { 14 } else { 21 });
+        assert_eq!(names.len(), if read_only { 18 } else { 27 });
         for name in writes {
             assert_eq!(names.contains(name), !read_only);
         }
@@ -332,6 +334,33 @@ printf 'private log\n'
     denied(&ctl, "read_result", read, "DENIED");
     denied(&ctl, "task_status", key, "DENIED");
     assert_eq!(call(&ctl, "list_tasks", target)["tasks"], json!([]));
+}
+
+#[tokio::test]
+async fn evicted_transports_free_worker_sessions_while_the_pool_is_live() {
+    let root = tempdir().unwrap();
+    let mut ctl = Device::new(root.path(), "ctl");
+    ctl.serve();
+    let mut workers = [Device::new(root.path(), "a"), Device::new(root.path(), "b")];
+    for worker in &mut workers {
+        worker.join(&ctl);
+        worker.serve();
+    }
+    let dev = sundancer_beacon::Device::open(&ctl.home).unwrap();
+    // Force an eviction on every read. Both nodes accept at most 64 active
+    // sessions, so relying on their idle timeout stalls a long-lived reader.
+    let pool = sundancer_runtime::harness::Connections::new(&dev, 1);
+    for round in 1..=70 {
+        for worker in &workers {
+            let h = pool
+                .open(&worker.id, Some(worker.addr.clone()))
+                .await
+                .unwrap_or_else(|e| panic!("round {round}: {e:#}"));
+            assert_eq!(h.capabilities().await.unwrap()["endpoint"], worker.id);
+            h.release();
+        }
+    }
+    pool.close().await;
 }
 
 #[tokio::test]
@@ -665,4 +694,285 @@ exit 7
     );
     assert_eq!(fs::read(into.join("raw.bin")).unwrap(), [0, 255, 1]);
     assert_eq!(fs::metadata(into.join("large")).unwrap().len(), 129 * 1024);
+}
+
+#[test]
+fn pool_inventory_and_read_only_checks_agree_across_mcp_and_cli() {
+    let root = tempdir().unwrap();
+    let mut owner = Device::new(root.path(), "owner");
+    let mut worker = Device::new(root.path(), "worker");
+    owner.serve();
+    worker.join(&owner);
+    worker.serve_with(&["--slots", "gpu=2"]);
+    let file = root.path().join("private-script.sh");
+    fs::write(&file, "exit 0\n").unwrap();
+    ok(
+        &worker.home,
+        &[
+            "grant",
+            "add",
+            "--mission",
+            "lab",
+            "--id",
+            "test",
+            "--peer",
+            &owner.id,
+            "--script",
+            file.to_str().unwrap(),
+            "--interpreter",
+            "/bin/sh",
+            "--pool",
+            "gpu",
+            "--max-runs",
+            "1",
+        ],
+    );
+    let programs = call(
+        &owner,
+        "list_programs",
+        json!({"device":worker.id,"via":worker.addr}),
+    );
+    let check = json!({"mission":"lab","grant":"test","digest":programs["programs"][0]["digest"]});
+    let plan = root.path().join("check.json");
+    fs::write(&plan, check.to_string()).unwrap();
+    let cli = json(
+        &owner.home,
+        &["pool", "check", "--file", plan.to_str().unwrap()],
+    );
+    assert_eq!(cli["summary"]["online"], 2, "{cli}");
+    assert_eq!(cli["preferred"], worker.id, "{cli}");
+    let row = cli["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["device"] == worker.id)
+        .unwrap();
+    assert_eq!(row["candidate"]["free"], 2);
+    assert_eq!(row["candidate"]["code"], "available");
+    assert!(!cli.to_string().contains("private-script"));
+    let mcp = rpc(
+        &owner,
+        true,
+        "tools/call",
+        json!({"name":"inspect_pool","arguments":{"check":check,"limit":1}}),
+    );
+    let page = &mcp["structuredContent"];
+    assert_eq!(page["preferred"], worker.id, "{mcp}");
+    assert_eq!(page["next_offset"], 1);
+    assert_eq!(page["devices"].as_array().unwrap().len(), 1);
+    invalid(&owner, true, "inspect_pool", json!({"limit":0}), "invalid");
+    invalid(
+        &owner,
+        true,
+        "inspect_pool",
+        json!({"command":"oops"}),
+        "unknown field",
+    );
+    let fresh = call(&owner, "list_programs", json!({"device":worker.id}));
+    assert_eq!(fresh["programs"][0]["remaining_runs"], 1);
+    ok(&worker.home, &["grant", "revoke", "test"]);
+    let after = call(&owner, "inspect_pool", json!({"check":check}));
+    assert!(after["preferred"].is_null());
+    denied(
+        &owner,
+        "start_task",
+        json!({"device":worker.id,"mission":"lab","task":"after-preview","grant":"test"}),
+        "DENIED",
+    );
+    worker.stop();
+    let partial = json(&owner.home, &["pool", "--json"]);
+    assert_eq!(partial["summary"]["online"], 1);
+    assert_eq!(partial["summary"]["registered"], 2);
+}
+
+#[test]
+fn real_slot_pressure_and_same_named_tasks_stay_scoped_to_the_worker() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let mut owner = Device::new(dir, "controller");
+    let mut a = Device::new(dir, "a");
+    let mut b = Device::new(dir, "b");
+    owner.serve();
+    let script = dir.join("gate.sh");
+    fs::write(
+        &script,
+        format!(
+            "set -eu\nwhile [ ! -e '{0}/go' ]; do [ -d '{0}' ] || exit 1; sleep 0.1; done\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let mut check = Value::Null;
+    for d in [&mut a, &mut b] {
+        d.join(&owner);
+        d.serve_with(&["--slots", "gpu=1"]);
+        ok(
+            &d.home,
+            &[
+                "grant",
+                "add",
+                "--mission",
+                "lab",
+                "--id",
+                "same",
+                "--peer",
+                &owner.id,
+                "--script",
+                script.to_str().unwrap(),
+                "--interpreter",
+                "/bin/sh",
+                "--pool",
+                "gpu",
+                "--timeout",
+                "30",
+                "--max-runs",
+                "3",
+            ],
+        );
+        let p = call(&owner, "list_programs", json!({"device":d.id,"via":d.addr}));
+        check = json!({"mission":"lab","grant":"same","digest":p["programs"][0]["digest"]});
+    }
+    // Two stale local nicknames must never merge actual worker identities.
+    fs::write(
+        owner.home.join("runtime/names.json"),
+        json!({
+            (a.id.clone()):"same-host",(b.id.clone()):"same-host"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let key = |d: &Device| json!({"device":d.id,"mission":"lab","task":"identical"});
+    let start = |d: &Device| {
+        let mut req = key(d);
+        req["grant"] = json!("same");
+        let receipt = call(&owner, "start_task", req);
+        let mut reference = key(d);
+        reference["kind"] = json!("task");
+        assert_eq!(receipt["ref"], reference);
+        reference
+    };
+    let first = start(&a);
+    let wait_for = |state: &str| {
+        let until = Instant::now() + Duration::from_secs(12);
+        loop {
+            let snapshot = call(&owner, "inspect_pool", json!({"check":check}));
+            let rows = snapshot["devices"].as_array().unwrap();
+            let row = rows.iter().find(|row| row["device"] == a.id).unwrap();
+            if row["candidate"]["code"] == state {
+                return snapshot;
+            }
+            assert!(Instant::now() < until, "{snapshot}");
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    };
+    let full = wait_for("busy");
+    assert_eq!(full["preferred"], b.id);
+    assert_eq!(full["summary"]["eligible"], 2);
+    let named = full["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["alias"] == "@same-host")
+        .map(|d| d["device"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(named, BTreeSet::from([a.id.as_str(), b.id.as_str()]));
+    let second = start(&b);
+    fs::write(dir.join("go"), "").unwrap();
+    assert_eq!(done(&owner, key(&a))["ref"], first);
+    assert_eq!(done(&owner, key(&b))["ref"], second);
+    wait_for("available");
+    let recent = || call(&owner, "list_activity", json!({"mission":"lab"}));
+    let page = recent();
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{page}");
+    for reference in [&first, &second] {
+        assert!(items.iter().any(|row| row["ref"] == *reference));
+        let p = call(
+            &owner,
+            "list_programs",
+            json!({"device":reference["device"]}),
+        );
+        assert_eq!(p["programs"][0]["remaining_runs"], 2);
+    }
+    ok(&a.home, &["grant", "revoke", "same"]);
+    let revoked = recent();
+    assert_eq!(revoked["items"].as_array().unwrap().len(), 1);
+    assert_eq!(revoked["items"][0]["ref"], second);
+    b.stop();
+    let offline = recent();
+    assert_eq!(offline["items"], json!([]));
+    assert!(
+        offline["unavailable"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(b.id))
+    );
+}
+
+#[test]
+fn a_slow_endpoint_does_not_hide_the_rest_of_an_eight_or_nine_device_pool() {
+    let root = tempdir().unwrap();
+    let mut owner = Device::new(root.path(), "controller");
+    owner.serve();
+    let mut workers = Vec::new();
+    for i in 1..=7 {
+        let mut d = Device::new(root.path(), &format!("worker-{i}"));
+        d.join(&owner);
+        d.serve_with(&["--slots", "cpu=1"]);
+        workers.push(d);
+    }
+    let remember = |d: &Device| {
+        sundancer_beacon::Device::open(&owner.home)
+            .unwrap()
+            .remember(&d.id, &[d.addr.parse().unwrap()])
+            .unwrap();
+    };
+    for d in &workers {
+        remember(d);
+    }
+    let started = Instant::now();
+    let full = json(&owner.home, &["pool", "--json"]);
+    assert_eq!(full["summary"]["online"], 8, "{full}");
+    assert_eq!(full["summary"]["cluster_capable"], 8);
+    eprintln!(
+        "first eight-device probe {:.3}s",
+        started.elapsed().as_secs_f64()
+    );
+    workers[1].stop();
+    let started = Instant::now();
+    let partial = json(&owner.home, &["pool", "--json"]);
+    eprintln!(
+        "seven online and one offline {:.3}s",
+        started.elapsed().as_secs_f64()
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(partial["summary"]["registered"], 8);
+    assert_eq!(partial["summary"]["online"], 7);
+    let row = partial["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["device"] == workers[1].id)
+        .unwrap();
+    assert!(row["resources"].is_null());
+    let mut extra = Device::new(root.path(), "extra");
+    extra.join(&owner);
+    extra.serve();
+    remember(&extra);
+    workers[1].serve();
+    let all = call(&owner, "inspect_pool", json!({}));
+    assert_eq!(all["summary"]["online"], 9);
+    let nine = json(&owner.home, &["pool", "--json"]);
+    assert_eq!(nine["summary"]["registered"], 9);
+    assert_eq!(nine["summary"]["online"], 9);
+    let ids = all["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["device"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(ids.contains(&extra.id.as_str()));
+    assert_eq!(all["summary"]["running"]["total"], 0);
+    assert_eq!(all["summary"]["queued"]["total"], 0);
 }

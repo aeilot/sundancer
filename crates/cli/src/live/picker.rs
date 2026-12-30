@@ -35,6 +35,7 @@ pub(super) enum Action {
     Run(String),
     Chat(String),
     Pipeline(String),
+    Cluster(serde_json::Value),
     Program(Box<Choice>),
     Tasks(String),
     Task(direct::Request),
@@ -483,6 +484,12 @@ impl Picker {
             Rect::new(x, area.bottom() - 2, width, 1),
         );
         let description = match &current.action {
+            Action::Cluster(reference) => format!(
+                "{}   ·   {}   ·   {}",
+                reference["id"].as_str().unwrap_or_default(),
+                reference["mission"].as_str().unwrap_or_default(),
+                reference["by"].as_str().unwrap_or_default()
+            ),
             Action::Run(id) => format!("/watch {id}"),
             Action::Chat(mission) => format!("/chat {mission}"),
             Action::Compose(_) => ui_text!("Edit your message before sending").into(),
@@ -547,6 +554,9 @@ impl Picker {
                 app.refresh()?;
             }
             Action::Pipeline(id) => app.open_pipeline(&id)?,
+            Action::Cluster(reference) => {
+                app.dispatch(Work::Pipeline(super::pipelines::Action::Cluster(reference)))?
+            }
             Action::Project(saved) => app.open_saved(saved)?,
             Action::CiReview(id) => app.ci(&format!("review {id}"))?,
             Action::Tasks(id) => app.dispatch(Work::Direct(direct::Request::list(id, None)))?,

@@ -1,14 +1,29 @@
-# Sundancer 1.7 quick start
+# Sundancer 2.0 quick start
 
 Use an existing MCP client, the terminal or the shell to run approved programs across macOS and Linux. Each worker keeps its own grants and task history. Start with a disposable demo, a direct task or a repeatable experiment.
 
-**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v1.7.4#try-two-workers-on-one-machine) also needs the example scripts from the repository.
+## Try Personal Cluster with 2.0
 
-For a project with existing tests, run `sundancer init`, inspect `sundancer.json` and run `sundancer ci --preview`. The [project guide](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/projects.md) covers worker approvals and reusing a revision.
+In an extracted release archive, use the included executable and Python 3.9 or later. In a source checkout, build with `cargo build --locked -p sundancer-cli` and replace `./sundancer` with `./target/debug/sundancer`.
 
-To edit private copies, use `sundancer cow run --help` or enter `/cow` in the terminal. The [coding workspace guide](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/coding-workspaces.md) covers exact commands, per-device agents, private Git worktrees and tested write-back.
+```sh
+./sundancer --version
+python3 -B examples/cluster.py ./sundancer
+```
 
-## Everyday controls in 1.7
+The example creates two temporary workers on loopback. It grants a script, checks capacity, submits eight samples and closes the first client. A second, read-only client should report `8 verified results`, `8 attempts` and `0 model calls`. The demo leaves your current workspace alone.
+
+On your own paired 2.0 workers, review `examples/cluster.sh` and its grant first. Use `./sundancer pool` for live resources and `./sundancer pool check --file examples/cluster-check.json` to check the first sample without consuming a grant. The submitting node must keep running for a local queue. To tolerate losing that device, set up a replicated mission **before submitting**. Keep a majority of compatible voters and eligible workers with the inputs online.
+
+Back up stopped workspaces before upgrading. A voter that has stored a 2.0 cluster entry or snapshot cannot reopen that mission with 1.7.4. For rollback, restore all corresponding backups offline and reconcile later executions, revocations and spent grants before restarting. Read the [upgrade procedure](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/distribution.md#upgrade-from-174) first.
+
+**Installed with a package manager?** Run `sundancer`, then enter `/setup` to configure a local agent or `/node` and `/start @local` to try a CPU experiment without a model account. Use `sundancer` wherever this guide shows `./sundancer`. The [two-worker demo](https://github.com/aeilot/sundancer/tree/v2.0.0#try-two-workers-on-one-machine) also needs the example scripts from the repository.
+
+For a project with existing tests, run `sundancer init`, inspect `sundancer.json` and run `sundancer ci --preview`. The [project guide](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/projects.md) covers worker approvals and reusing a revision.
+
+To edit private copies, use `sundancer cow run --help` or enter `/cow` in the terminal. The [coding workspace guide](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/coding-workspaces.md) covers exact commands, per-device agents, private Git worktrees and tested write-back.
+
+## Everyday controls
 
 `sundancer` starts a fresh conversation. Run `sundancer resume --last` from the original directory to continue, or `sundancer resume` to choose an older one. In the terminal use `/new`, `/chats` and `/effort` to start another conversation, choose a thread or adjust the local master's reasoning effort. Reading saved conversations makes no model calls.
 
@@ -38,7 +53,7 @@ The client reads a shared snapshot and asks each worker to check a script. It re
 | One conversation for many devices | `/chat bench` | Reviewed tasks and results in a single mission |
 | Inspect background work | `/activity` | Recent tasks, matrices and pipelines |
 
-Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. To try 1.5 in a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
+Each device keeps a separate identity and results directory. Before upgrading, stop old workers and controllers and back up the complete home, including SQLite companion files. For a separate workspace, set `export SUNDANCER_HOME="$HOME/.sundancer-quickstart"` before starting on each device.
 
 ## Start on each device
 
@@ -46,7 +61,7 @@ Each device keeps a separate identity and results directory. Before upgrading, s
 
 **From an archive**, check `uname -sm`. Use `macos-arm64` for Apple Silicon, `linux-x86_64` for Intel or AMD Linux and `linux-arm64` for 64-bit Arm Linux. Verify the archive against a trusted copy of `SHA256SUMS` before extraction. Local Mac builds are unnotarized unless the distributor explicitly signed and notarized them. Open a terminal in the extracted directory.
 
-Use 1.5.0 on the controller and workers. Run these commands in a shell, then enter the slash commands in the Sundancer interface.
+Use matching builds on the controller and workers. Run these commands in a shell, then enter the slash commands in the Sundancer interface.
 
 ```sh
 ./sundancer --version
@@ -69,7 +84,7 @@ Codex and Claude Code are optional. You can pair machines, run approved programs
 3. Press **Y** to approve the displayed action or **Esc** to go back. Sign-in requires a separate review. Enter credentials only in the agent's own login flow.
 4. Press **R** to rescan. On a signed-in row, press **Enter** to save the default agent. Select **Auto** in `/agents` to undo that choice.
 
-To use Sundancer from your agent, select an installed CLI in `/setup`. Press **I** to preview all MCP tools or **O** for read-only access. Review the executable, workspace and skill destination. Press **Y** to register the user-level MCP server and install the bundled skill, or **Esc** to cancel. In a new session invoke `$sundancer` in Codex or `/sundancer` in Claude Code. Use **U** to review disconnection. See [setup and removal](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/mcp.md#codex-and-claude-code) for commands and paths.
+To use Sundancer from your agent, select an installed CLI in `/setup`. Press **I** to preview all MCP tools or **O** for read-only access. Review the executable, workspace and skill destination. Press **Y** to register the user-level MCP server and install the bundled skill, or **Esc** to cancel. In a new session invoke `$sundancer` in Codex or `/sundancer` in Claude Code. Use **U** to review disconnection. See [setup and removal](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/mcp.md#codex-and-claude-code) for commands and paths.
 
 Custom commands set with `SUNDANCER_CODEX_BIN` or `SUNDANCER_CLAUDE_BIN` are left for you to manage. A signed-in CLI may still show `no quota data`. Check `/usage` for limits the CLI has reported.
 
@@ -82,15 +97,15 @@ Choose a language with `/language`. The saved values are `auto`, `en`, `zh`, `zh
 3. Inspect a proposed plan with `/plan`. A script draft requires a separate source review and approval from each owner. Wait for approvals or reopen the request with `/sent` and `/launch ID`. Starting execution requires its own confirmation. Use `/dismiss ID` to decline a proposal.
 4. Inspect current work with `/activity` or `/pipeline ID`. Use `/alerts` to see decisions and completed work across missions. Open `/chats` to switch threads. Use `/chat off` to leave a named thread.
 
-Select a provider with `/model`. **Enter** accepts the current model. **Right** opens model choices. In a message, `@claude:opus` or `@opencode:provider/model` applies to that turn only. Availability depends on the installed CLI and account. The [agent guide](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/pilot.md) explains model selection, setup and quotas.
+Select a provider with `/model`. **Enter** accepts the current model. **Right** opens model choices. In a message, `@claude:opus` or `@opencode:provider/model` applies to that turn only. Availability depends on the installed CLI and account. The [agent guide](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/pilot.md) explains model selection, setup and quotas.
 
 The current directory starts with restricted access unless already trusted. Use `/open PATH` to choose a project. Review `/trust session` for temporary read access or `/trust always` to remember a directory. The master may send selected names and text to its provider without asking about each file. Choose `/trust off` to prevent new reads. Trusting a folder never grants script execution.
 
 ## Read a conversation
 
-A conversation can contain discussion, a proposed graph, decisions, attempts and checked outputs. For a model-free graph, prepare the CPU grants in the [two-worker guide](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/pipelines.md) and enter `/pipeline start examples/pipeline.json`.
+A conversation can contain discussion, a proposed graph, decisions, attempts and checked outputs. For a model-free graph, prepare the CPU grants in the [two-worker guide](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/pipelines.md) and enter `/pipeline start examples/pipeline.json`.
 
-The [daily examples](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/daily.md) use `examples/daily.py` to prepare cross-platform CI or query an existing GPU embedding index. The helper prints a plan and never initiates execution.
+The [daily examples](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/daily.md) use `examples/daily.py` to prepare cross-platform CI or query an existing GPU embedding index. The helper prints a plan and never initiates execution.
 
 Open `/theme` and press **↑↓** to preview colors on a sample conversation, a grant warning and task status. **Enter** applies the highlighted theme for this session, **S** saves it for this workspace and **Esc** cancels. Previewing a theme starts no work.
 
@@ -140,7 +155,7 @@ In the UI, enter each command and confirm the grant and task separately.
 
 Wait for `succeeded`. Run `./sundancer task read-result --mission ci smoke check.txt` from a shell in the same workspace. Repeating the same task recovers the receipt. To make a new attempt, choose another task ID.
 
-If you have already connected your agent, ask it to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. For manual setup, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/mcp.md) for remote grants and snapshot shares.
+If you have already connected your agent, ask it to call `list_devices`, `list_programs` and `list_tasks`, then read the result of `smoke`. For manual setup, open `/mcp` and configure a trusted client with the displayed executable, argument `mcp` and the same workspace. Add `--read-only` to prevent task starts and cancellation. Both modes can read shared content. See the [MCP tool reference](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/mcp.md) for remote grants and snapshot shares.
 
 ## Run on one computer
 
@@ -163,7 +178,7 @@ Discovery finds candidate addresses. Reopen the terminal with `./sundancer` and 
 
 ## Pair once
 
-1. Run matching 1.5 workers on both devices. Open `/pair` on both and keep the windows open. On Linux select the Mac with **↑↓** and press **Enter**. Discovery skips the local identity and addresses assigned to this machine.
+1. Run matching workers on both devices. Open `/pair` on both and keep the windows open. On Linux select the Mac with **↑↓** and press **Enter**. Discovery skips the local identity and addresses assigned to this machine.
 2. Check both full IDs and press **Y** on Linux. On the Mac press **R**, check both IDs and press **Y** to approve or **N** to reject. Wait for both devices to show the pairing.
 3. If discovery is unavailable or a peer says `Invitation only`, press **M** on the Mac to open a five-minute invitation or **C** to create and copy one. Send it privately. On Linux paste it at an empty prompt, press **Enter**, check the owner ID and press **Y**. On the Mac review with **R** or `/fleet` and approve only the expected identity.
 4. On the Mac, type `/name @PREFIX arch` with the Linux ID prefix. On Linux, type `/name @PREFIX mac` with the Mac ID prefix.
@@ -282,7 +297,7 @@ Try `/design @codex @local @arch @mission-math Split the range 1 through 100 int
 
 ## Recovery and execution choices
 
-`/docker image NAME` requests a fresh offline container from a local Linux image. `/docker container NAME` requests execution inside a trusted running Linux container, including its existing file and network access. `/microvm PATH` is experimental and needs BoxLite, virtualization support and a local Linux OCI image directory. Check the target on the device issuing the grant. A missing target stops execution. These choices apply to new local script grants. Review [execution modes](https://github.com/aeilot/sundancer/blob/v1.7.4/docs/execution.md) before using them.
+`/docker image NAME` requests a fresh offline container from a local Linux image. `/docker container NAME` requests execution inside a trusted running Linux container, including its existing file and network access. `/microvm PATH` is experimental and needs BoxLite, virtualization support and a local Linux OCI image directory. Check the target on the device issuing the grant. A missing target stops execution. These choices apply to new local script grants. Review [execution modes](https://github.com/aeilot/sundancer/blob/v2.0.0/docs/execution.md) before using them.
 
 If a successful matrix task cannot save an output, check `/history ID` and the destination. Preserve the conflicting file before moving it. Use `/resume ID` to collect from the original attempt. The same command can also restart scheduling of other pending tasks in this run. An unknown outcome requires checking the original worker.
 
@@ -290,4 +305,4 @@ If a successful matrix task cannot save an output, check `/history ID` and the d
 
 ## More information
 
-See the [project documentation](https://github.com/aeilot/sundancer/tree/v1.7.4/docs) for operating guides and the [security page](https://github.com/aeilot/sundancer/security) for private reports. The project is distributed under the MIT license. The full notice is in `LICENSE` at the root of the source tree and in each v1 archive.
+See the [project documentation](https://github.com/aeilot/sundancer/tree/v2.0.0/docs) for operating guides and the [security page](https://github.com/aeilot/sundancer/security) for private reports. The project is distributed under the MIT license. The full notice is in `LICENSE` at the root of the source tree and in each v1 archive.

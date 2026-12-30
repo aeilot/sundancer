@@ -55,15 +55,18 @@ fn ioe(e: impl std::fmt::Display) -> io::Error {
 #[derive(Clone)]
 pub struct Store {
     db: Arc<Mutex<Connection>>,
+    mission: String,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Image {
     assignments: Vec<Assignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cluster_jobs: Vec<crate::cluster::Job>,
 }
 
 impl Store {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path, mission: &str) -> Result<Self> {
         if !path.try_exists()? {
             OpenOptions::new()
                 .write(true)
@@ -84,7 +87,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         ensure!(
-            (0..=1).contains(&version),
+            (0..=2).contains(&version),
             "unsupported mission database version {version}"
         );
         // Raft assumes a completed write survives power loss.
@@ -100,16 +103,27 @@ impl Store {
                  PRAGMA user_version=1;",
                 )?;
             }
-            1 => {}
+            1 | 2 => {}
             version => anyhow::bail!("unsupported mission database version {version}"),
         }
+        tx.execute_batch(crate::cluster::store::SCHEMA)?;
+        let unrelated: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cluster_jobs WHERE mission<>?1)",
+            [mission],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            !unrelated,
+            "mission database contains unrelated cluster jobs"
+        );
         tx.commit()?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            mission: mission.to_owned(),
         })
     }
 
-    fn db(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -196,7 +210,12 @@ impl Store {
             .map_err(ioe)?
             .collect::<rusqlite::Result<_>>()
             .map_err(ioe)?;
-        serde_json::to_vec(&Image { assignments }).map_err(ioe)
+        let cluster_jobs = crate::cluster::store::jobs(db, false, None).map_err(ioe)?;
+        serde_json::to_vec(&Image {
+            assignments,
+            cluster_jobs,
+        })
+        .map_err(ioe)
     }
 }
 
@@ -330,6 +349,14 @@ impl RaftLogStorage<Cfg> for Store {
             let mut db = self.db();
             let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
             for entry in entries {
+                // Fence older binaries before they can misread even an
+                // uncommitted queue entry. Legacy-only groups stay at v1.
+                if let EntryPayload::Normal(Command::Cluster(change)) = &entry.payload {
+                    if change.key().mission != self.mission {
+                        return Err(ioe("cluster entry belongs to a different mission"));
+                    }
+                    tx.pragma_update(None, "user_version", 2).map_err(ioe)?;
+                }
                 tx.execute(
                     "INSERT OR REPLACE INTO log VALUES(?1,?2)",
                     params![
@@ -432,6 +459,11 @@ impl RaftStateMachine<Cfg> for Machine {
                     EntryPayload::Normal(Command::Assign(a)) => Applied {
                         fresh: a.insert(&tx, entry.log_id.index)?,
                     },
+                    EntryPayload::Normal(Command::Cluster(change)) => Applied {
+                        fresh: change.key().mission == self.0.mission
+                            && crate::cluster::store::apply(&tx, change, entry.log_id.index)
+                                .map_err(ioe)?,
+                    },
                     EntryPayload::Membership(m) => {
                         let stored =
                             StoredMembershipOf::<Cfg>::new(Some(entry.log_id.clone()), m.clone());
@@ -465,12 +497,23 @@ impl RaftStateMachine<Cfg> for Machine {
         snapshot: Vec<u8>,
     ) -> Result<(), io::Error> {
         let image: Image = serde_json::from_slice(&snapshot).map_err(ioe)?;
+        if image
+            .cluster_jobs
+            .iter()
+            .any(|job| job.manifest.key.mission != self.0.mission || job.manifest.voters.is_empty())
+        {
+            return Err(ioe("snapshot contains a job outside this voting group"));
+        }
         let mut db = self.0.db();
         let tx = db.transaction_with_behavior(Immediate).map_err(ioe)?;
         tx.execute("DELETE FROM assignments", []).map_err(ioe)?;
         for (i, a) in image.assignments.iter().enumerate() {
             a.insert(&tx, i as u64)?;
         }
+        if !image.cluster_jobs.is_empty() {
+            tx.pragma_update(None, "user_version", 2).map_err(ioe)?;
+        }
+        crate::cluster::store::restore(&tx, &image.cluster_jobs).map_err(ioe)?;
         Store::put(&tx, "applied", &meta.last_log_id)?;
         Store::put(&tx, "membership", &meta.last_membership)?;
         Store::put(
@@ -510,7 +553,7 @@ mod tests {
     impl StoreBuilder<Cfg, Store, Machine, TempDir> for Builder {
         async fn build(&self) -> Result<(TempDir, Store, Machine), StorageError<Cfg>> {
             let dir = TempDir::new().unwrap();
-            let store = Store::open(&dir.path().canonicalize().unwrap().join("m.db")).unwrap();
+            let store = Store::open(&dir.path().canonicalize().unwrap().join("m.db"), "m").unwrap();
             Ok((dir, store.clone(), Machine(store, Arc::default())))
         }
     }
@@ -528,7 +571,7 @@ mod tests {
         )?;
         drop(db);
         for _ in 0..2 {
-            let store = Store::open(&path)?;
+            let store = Store::open(&path, "m")?;
             let tasks = store.undispatched("device")?;
             assert_eq!(tasks.len(), 1);
             assert_eq!(tasks[0].attempt, "b");
@@ -537,7 +580,7 @@ mod tests {
         let path = dir.path().canonicalize()?.join("future.db");
         let db = Connection::open(&path)?;
         db.pragma_update(None, "user_version", 42)?;
-        assert!(Store::open(&path).is_err());
+        assert!(Store::open(&path, "m").is_err());
         assert_eq!(
             db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r
                 .get::<_, usize>(0))?,
@@ -554,7 +597,7 @@ mod tests {
             storage::IOFlushed,
         };
         let dir = TempDir::new().unwrap();
-        let mut store = Store::open(&dir.path().canonicalize().unwrap().join("m.db")).unwrap();
+        let mut store = Store::open(&dir.path().canonicalize().unwrap().join("m.db"), "m").unwrap();
         let a = Assignment {
             task: "t".into(),
             attempt: "a1".into(),

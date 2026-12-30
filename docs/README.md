@@ -7,6 +7,8 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | I want to… | Guide | Evidence of success |
 | --- | --- | --- |
 | Install and run a local task | [Quick start](quick-start.md) | Open the original receipt and verify its output. |
+| Submit a batch without choosing workers | [Personal Cluster 2.0](cluster.md), [中文版](cluster.zh-CN.md), [validation](cluster-validation.md) | Check eligible devices, review a durable job ID and verify results from a second session. |
+| Run a task from the native Mac app | [Sundancer for Mac 1.0](personal.md), [中文指南](personal.zh-CN.md) | Use Codex, Claude Code or a direct command. Review the result, explore terminal activity or continue in a session. |
 | Test the same revision on macOS and Linux | [Project CI](projects.md), [manual CI](daily.md#run-the-same-tests-on-two-machines) | Two independent workers report the same pinned input. |
 | Query a local embedding index on a GPU | [Retrieval](daily.md#query-an-existing-embedding-index) | The expected accelerator and top matches appear in a verified result. |
 | Discuss a project or review an agent proposal | [Terminal reference](tui.md), [agents and models](pilot.md) | A proposal remains pending until reviewed. |
@@ -14,6 +16,12 @@ Sundancer runs approved work on one computer or across a fleet. A conversation, 
 | Chain tasks or split work | [Pipelines](pipelines.md), [stage inputs](pipeline-inputs.md), [matrix workflows](workflow.md) | Check placement, dependencies, budgets and attempts before interpreting results. |
 | Compare parameters and retest the best | [End-to-end experiment](experiments.md) | Verify both stages and independent measurement groups. |
 | Recover work after an interruption | [Troubleshooting](troubleshooting.md), [collection recovery](workflow.md#collection-recovery) | The original attempt supplies the result or a specific decision remains unresolved. |
+
+## New in 2.0.0
+
+[Personal Cluster](cluster.md) checks worker capacity, shares slots across batches and lets another session collect verified results. Configure a voting group before submitting for majority failover. See [the two-host tests](cluster-validation.md#two-host-fleet-acceptance) for the limits of that setup. Follow the [upgrade and rollback procedure](distribution.md#upgrade-from-174) before opening a replicated queue.
+
+[Sundancer for Mac 1.0](personal.md) bundles the 2.0 CLI. Existing pairings keep their permissions. Enable [personal access](personal.md) only on machines you control.
 
 ## New in 1.7.4
 

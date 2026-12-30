@@ -13,6 +13,7 @@ use sundancer_runtime::{
 
 pub(super) enum Action {
     Activity(Option<String>),
+    Cluster(Value),
     Preview(PathBuf),
     Start(Spec),
     Control(String, bool),
@@ -24,7 +25,7 @@ impl Action {
     }
     pub(super) fn label(&self) -> &'static str {
         match self {
-            Self::Activity(_) => ui_text!("Reading recent work…"),
+            Self::Activity(_) | Self::Cluster(_) => ui_text!("Reading recent work…"),
             Self::Preview(_) => ui_text!("Checking stage permissions and resources…"),
             Self::Start(_) => ui_text!("Starting pipeline…"),
             Self::Control(_, true) => ui_text!("Requesting cancellation…"),
@@ -43,6 +44,7 @@ impl Action {
     pub(super) async fn perform(self, dev: &Device, fleet: &Fleet) -> Result<Answer> {
         match self {
             Self::Activity(mission) => history(dev, fleet, mission.as_deref()).await,
+            Self::Cluster(reference) => inspect_cluster(dev, fleet, &reference).await,
             Self::Preview(path) => {
                 ensure!(
                     path.is_file(),
@@ -131,43 +133,134 @@ impl Live {
     }
 }
 
+/// Dashboard and Activity open the same typed reference. Give cluster IDs
+/// the full title column so a shared prefix cannot hide short job names.
+pub(super) fn activity_row(
+    item: &Value,
+    fleet: &Fleet,
+    separator: &str,
+) -> Option<(String, String, picker::Action)> {
+    let id = item["id"].as_str()?;
+    let mission = item["mission"].as_str()?;
+    let (label, detail, action) = match item["kind"].as_str()? {
+        "cluster" => {
+            let owner = fleet.label(item["by"].as_str()?);
+            let progress = ui_format!("{} / {} valid", item["succeeded"], item["total"]);
+            return Some((
+                id.to_owned(),
+                format!(
+                    "{} · {mission} · @{owner} · {progress}",
+                    ui_text!("Cluster job")
+                ),
+                picker::Action::Cluster(item["ref"].clone()),
+            ));
+        }
+        "matrix" => (
+            ui_text!("Matrix"),
+            ui_format!("{} / {} valid", item["completed"], item["tasks"]),
+            picker::Action::Run(id.into()),
+        ),
+        "pipeline" => (
+            ui_text!("Pipeline"),
+            ui_format!("{} / {} stages", item["completed"], item["stages"]),
+            picker::Action::Pipeline(id.into()),
+        ),
+        "task" => {
+            let worker = item["device"].as_str()?;
+            if !fleet.members.contains_key(worker) {
+                return None;
+            }
+            (
+                ui_text!("Task"),
+                format!("@{}", fleet.label(worker)),
+                picker::Action::Task(direct::Request::status(worker, mission, id)),
+            )
+        }
+        _ => return None,
+    };
+    Some((
+        format!("{label}{separator}{id}"),
+        format!("{mission}   ·   {detail}"),
+        action,
+    ))
+}
+
+async fn inspect_cluster(dev: &Device, fleet: &Fleet, reference: &Value) -> Result<Answer> {
+    let text = |key: &str| reference[key].as_str().context("missing job reference");
+    let (mission, by, id) = (text("mission")?, text("by")?, text("id")?);
+    let job = sundancer_runtime::control::local(
+        dev.home(),
+        "cluster.inspect",
+        json!({"mission":mission,"by":by,"id":id,"limit":25}),
+    )
+    .await?;
+    let mut lines = vec![
+        format!("{mission}   ·   @{0}   ·   {id}", fleet.label(by)),
+        ui_format!(
+            "{}   ·   {} / {} valid   ·   {} pending",
+            super::language::state(job["state"].as_str().unwrap_or_default()),
+            job["succeeded"],
+            job["total"],
+            job["queued"]
+        ),
+        ui_format!("{} attempts", job["attempts"]),
+    ];
+    if let Some(reason) = job["waiting"].as_str() {
+        let reason = match reason {
+            "capacity" => ui_text!("worker capacity"),
+            "quorum" => ui_text!("a voting majority"),
+            "unsupported" => ui_text!("compatible worker"),
+            "no_match" => ui_text!("matching worker"),
+            "permission" => ui_text!("valid worker grant"),
+            "inputs" => ui_text!("required inputs"),
+            other => super::language::state(other),
+        };
+        lines.push(format!(
+            "{}   ·   {reason}",
+            super::language::state("waiting")
+        ));
+    }
+    if job["artifact_count"].as_u64().is_some_and(|n| n > 0) {
+        lines.push(ui_format!(
+            "{} / {} files saved here   ·   {} pending collection",
+            job["collected_count"],
+            job["artifact_count"],
+            job["pending_collection_count"]
+        ));
+    }
+    for row in job["samples"].as_array().into_iter().flatten() {
+        let device = row["attempts"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(|a| a["device"].as_str());
+        let target = device.map_or_else(String::new, |d| format!("   ·   @{}", fleet.label(d)));
+        let state = super::language::state(row["state"].as_str().unwrap_or_default());
+        lines.push(format!("#{}   {state}{target}", row["index"]));
+    }
+    let offset = job["next_offset"]
+        .as_u64()
+        .map_or_else(String::new, |n| format!(" --offset {n}"));
+    let owner = if by == fleet.local {
+        String::new()
+    } else {
+        format!(" --by {by}")
+    };
+    lines.push(format!(
+        "sundancer cluster inspect {id} --mission {mission}{owner}{offset}"
+    ));
+    Ok(Answer::Page(ui_text!("Cluster job").into(), lines))
+}
+
 async fn history(dev: &Device, fleet: &Fleet, mission: Option<&str>) -> Result<Answer> {
     let feed = activity::recent(dev, mission, 50).await?;
     let mut menu = picker::Picker::new(ui_text!("Activity   /   newest first"));
     let mut count = 0;
     for item in feed["items"].as_array().into_iter().flatten() {
-        let field = |k: &str| item[k].as_str().unwrap_or_default();
-        let id = field("id");
-        let mission = field("mission");
-        let state = super::language::state(field("state"));
-        let (kind, detail, action) = match field("kind") {
-            "matrix" => (
-                ui_text!("Matrix"),
-                ui_format!("{} / {} valid", item["completed"], item["tasks"]),
-                picker::Action::Run(id.into()),
-            ),
-            "pipeline" => (
-                ui_text!("Pipeline"),
-                ui_format!("{} / {} stages", item["completed"], item["stages"]),
-                picker::Action::Pipeline(id.into()),
-            ),
-            "task" => {
-                let worker = field("device");
-                let request = direct::Request::status(worker, mission, id);
-                (
-                    ui_text!("Task"),
-                    format!("@{}", fleet.label(worker)),
-                    picker::Action::Task(request),
-                )
-            }
-            _ => continue,
+        let state = super::language::state(item["state"].as_str().unwrap_or_default());
+        let Some((title, detail, action)) = activity_row(item, fleet, "   ·   ") else {
+            continue;
         };
-        menu.add(
-            format!("{kind}   ·   {id}"),
-            format!("{mission}   ·   {detail}"),
-            state,
-            action,
-        );
+        menu.add(title, detail, state, action);
         count += 1;
     }
     for id in feed["unavailable"]

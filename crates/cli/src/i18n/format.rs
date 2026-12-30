@@ -1329,6 +1329,13 @@ format_catalog! {
         "{}   ·   {deps}   ·   최대 {}",
         "{}   ·   {deps}   ·   máximo {}"
     ],
+    "{} / {} files saved here   ·   {} pending collection" => [
+        "本机已保存 {} / {} 个文件   ·   {} 个待收取",
+        "本機已儲存 {} / {} 個檔案   ·   {} 個待收取",
+        "保存済み {} / {} ファイル   ·   未取得 {} 件",
+        "이 기기에 저장한 파일 {} / {}개   ·   수집 대기 {}개",
+        "{} / {} archivos guardados aquí   ·   {} por recoger"
+    ],
     "{} attempts" => [
         "{} 次尝试",
         "{} 次嘗試",

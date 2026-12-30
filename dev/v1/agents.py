@@ -84,6 +84,6 @@ if __name__ == "__main__":
         if not shutil.which(name):
             raise SystemExit(f"Install {name} to run this optional integration test")
         with tempfile.TemporaryDirectory(prefix="sundancer agents ") as directory:
-            for args, access, count in (([], "full", 21), (["--read-only"], "read-only", 14),
-                                        (["--allow-agents"], "full with agent stages", 21)):
+            for args, access, count in (([], "full", 27), (["--read-only"], "read-only", 18),
+                                        (["--allow-agents"], "full with agent stages", 27)):
                 exercise(Path(directory), name, args, access, count)

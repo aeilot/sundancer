@@ -57,6 +57,10 @@ pub enum Command {
 }
 
 pub(crate) fn read(path: &Path) -> Result<Spec> {
+    read_json(path, "pipeline")
+}
+
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path, kind: &str) -> Result<T> {
     let source: Box<dyn Read> = if path == Path::new("-") {
         Box::new(io::stdin())
     } else {
@@ -66,11 +70,8 @@ pub(crate) fn read(path: &Path) -> Result<Spec> {
     source
         .take(wire::MAX_FRAME as u64 + 1)
         .read_to_end(&mut data)?;
-    ensure!(
-        data.len() <= wire::MAX_FRAME,
-        "pipeline file exceeds 256 KiB"
-    );
-    wire::decode(&data).context("invalid pipeline file")
+    ensure!(data.len() <= wire::MAX_FRAME, "{kind} file exceeds 256 KiB");
+    wire::decode(&data).with_context(|| format!("invalid {kind} file"))
 }
 
 pub(crate) fn resolve(dev: &Device, mut spec: Spec) -> Result<Spec> {
@@ -194,12 +195,15 @@ pub(crate) fn launch(
         }
         job = Some(launched.id);
     }
-    Ok(json!({"id":id,"state":p.state,"job":job,"cancel_requested":db.cancelling(id)?}))
+    Ok(
+        json!({"ref":{"kind":"pipeline","id":id},"id":id,"state":p.state,"job":job,"cancel_requested":db.cancelling(id)?}),
+    )
 }
 
 pub(crate) fn status(dev: &Device, id: &str) -> Result<Value> {
     let db = Pipelines::open(dev.home())?;
     let mut record = json!(db.get(id)?);
+    record["ref"] = json!({"kind":"pipeline","id":id});
     record["job"] = json!(db.job(id)?);
     record["controller_active"] = json!(db.running(id)?);
     record["cancel_requested"] = json!(db.cancelling(id)?);

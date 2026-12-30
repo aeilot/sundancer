@@ -81,14 +81,20 @@ fn legacy_npm_paths(binary: &std::path::Path) -> Vec<std::path::PathBuf> {
     {
         paths.push(prefix.join("bin/../lib/node_modules/sundancer/native/macos-arm64"));
     }
-    // Darwin's temporary directories are commonly invoked via /var or
-    // /tmp. proc_pidpath resolves the leading /private symlink too.
-    if binary.starts_with("/private/var") || binary.starts_with("/private/tmp") {
-        for index in 0..paths.len() {
-            if let Ok(relative) = paths[index].strip_prefix("/private") {
-                paths.push(std::path::Path::new("/").join(relative));
-            }
-        }
+    paths
+}
+
+// Darwin reports the physical path via proc_pidpath. The stored command
+// fingerprint can use the /var or /tmp spelling even for a standalone CLI.
+// Reconstruct only these system aliases, never an arbitrary user symlink.
+fn darwin_aliases(binary: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths = legacy_npm_paths(binary);
+    if let Ok(relative) = binary.strip_prefix("/private")
+        && (relative.starts_with("var") || relative.starts_with("tmp"))
+    {
+        let alias = std::path::Path::new("/").join(relative);
+        paths.extend(legacy_npm_paths(&alias));
+        paths.push(alias);
     }
     paths
 }
@@ -117,7 +123,8 @@ fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool>
     let physical = job.executable();
     let aliases = physical
         .as_deref()
-        .map(legacy_npm_paths)
+        .filter(|_| cfg!(target_os = "macos"))
+        .map(darwin_aliases)
         .unwrap_or_default();
     for binary in std::iter::once(std::env::current_exe()?)
         .chain(physical)
@@ -301,6 +308,31 @@ pub(crate) async fn release(dev: &Device, owned: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darwin_aliases_cover_native_and_npm_workers_only_under_system_prefixes() {
+        use std::path::Path;
+        for alias in ["/var/folders/a b/bin/sundancer", "/tmp/bin/sundancer"] {
+            let physical = format!("/private{alias}");
+            assert_eq!(darwin_aliases(Path::new(&physical)), [Path::new(alias)]);
+        }
+        for path in [
+            "/private/variant/bin/sundancer",
+            "/private/tmp2/sundancer",
+            "/users/private/var/sundancer",
+            "/opt/bin/sundancer",
+        ] {
+            assert!(darwin_aliases(Path::new(path)).is_empty());
+        }
+        let npm = Path::new("/private/tmp/lib/node_modules/sundancer/native/macos-arm64");
+        let aliases = darwin_aliases(npm);
+        assert!(
+            aliases.contains(&"/tmp/bin/../lib/node_modules/sundancer/native/macos-arm64".into())
+        );
+        assert!(aliases.contains(
+            &"/private/tmp/lib/node_modules/.bin/../sundancer/native/macos-arm64".into()
+        ));
+    }
 
     #[test]
     fn npm_compatibility_only_reconstructs_known_launcher_spellings() {

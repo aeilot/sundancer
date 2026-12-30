@@ -61,7 +61,13 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
     let rev = dev.member(peer).map_err(|_| Refusal("DENIED"))?;
     let ledger = Ledger::open(dev.home())?;
     let store = Store::open(dev.home())?;
-    let mut stmt = ledger.db.prepare(
+    let visibility =
+        if ledger.has_personal()? && crate::personal::epoch(dev, &ledger, peer)?.is_none() {
+            "AND NOT EXISTS (SELECT 1 FROM personal_commands WHERE grant_id=a.grant_id)"
+        } else {
+            ""
+        };
+    let mut stmt = ledger.db.prepare(&format!(
         "SELECT a.mission, a.task, a.grant_id, a.created_ms, a.phase, a.job,
                 (SELECT count(*) FROM artifacts WHERE job=a.job)
          FROM attempts a JOIN grants g ON g.id=a.grant_id
@@ -69,8 +75,9 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
            AND g.peer=a.peer AND g.mission=a.mission AND g.member_rev=?2
            AND g.revoked_ms IS NULL AND g.expires_ms>?3
            AND (?4 IS NULL OR a.mission=?4)
+           {visibility}
          ORDER BY a.rowid DESC LIMIT ?5 OFFSET ?6",
-    )?;
+    ))?;
     let mut rows = stmt.query(params![
         peer,
         rev,
@@ -103,7 +110,7 @@ pub(crate) fn list(dev: &Device, peer: &str, value: Value) -> Result<Value> {
 /// A connection to a single authenticated worker. Local tasks use the node's
 /// private control socket and pass through the same grant checks.
 pub struct Harness<'a> {
-    controller: &'a Device,
+    pub(crate) controller: &'a Device,
     device: String,
     pub(crate) worker: Arc<Worker>,
     reuse: Option<connections::Return<'a>>,
@@ -131,13 +138,18 @@ impl<'a> Harness<'a> {
         self.worker.close().await;
     }
 
+    /// Only request capabilities. Pool inventory never needs the grant catalog.
+    pub async fn capabilities(&self) -> Result<Value> {
+        let node = self.worker.call("node.capabilities", json!({})).await?;
+        if node["endpoint"] != self.device {
+            return Err(Refusal("WRONG_DEVICE").into());
+        }
+        Ok(node)
+    }
+
     /// Grant descriptors omit host paths, interpreters and source code.
     pub async fn programs(&self) -> Result<Value> {
-        let node = self.worker.call("node.capabilities", json!({})).await?;
-        ensure!(
-            node["endpoint"] == self.device,
-            "unexpected worker identity"
-        );
+        let node = self.capabilities().await?;
         let programs: Vec<ProgramInfo> =
             serde_json::from_value(self.worker.call("grant.list", json!({})).await?)?;
         Ok(json!({"device":self.device, "capabilities":node, "programs":programs}))
@@ -323,6 +335,7 @@ impl<'a> Harness<'a> {
             Vec::new()
         };
         let mut receipt = json!({
+            "ref":{"kind":"task","device":self.device,"mission":mission,"task":task},
             "device":self.device, "mission":mission, "task":task,
             "attempt_id":status["attempt_id"], "grant":status["grant_id"],
             "args":status["args"], "state":state, "terminal":terminal(state),

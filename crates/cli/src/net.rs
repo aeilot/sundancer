@@ -19,6 +19,11 @@ use sundancer_runtime::{
 
 #[derive(Subcommand)]
 pub enum Network {
+    /// Inspect live resources and eligible workers across your paired devices.
+    Pool(crate::pool::Pool),
+    /// Submit, inspect and collect durable multi-machine jobs.
+    #[command(subcommand)]
+    Cluster(crate::cluster::Command),
     /// Create sundancer.json with a reviewable source list and test suite.
     Init(crate::project::Init),
     /// Remember a physical worktree, its chat and private device preferences.
@@ -71,6 +76,9 @@ pub enum Network {
     },
     /// Run or inspect a single granted task without a matrix or model.
     Task(crate::tasks::Command),
+    /// Connect a personal device, plan with Codex or Claude, or run a command.
+    #[command(subcommand)]
+    Personal(crate::personal::Command),
     /// One private master conversation per mission, with reviewed plans and live results.
     #[command(subcommand)]
     Chat(crate::chat::Command),
@@ -91,12 +99,23 @@ pub enum Network {
     /// Schedule a dependency graph on explicitly authorized workers.
     #[command(subcommand)]
     Pipeline(crate::pipeline::Command),
-    /// Recent pipelines, matrices and live-grant direct tasks, newest first.
+    /// Recent cluster jobs, pipelines, matrices and granted direct tasks.
     Activity {
         #[arg(long)]
         mission: Option<String>,
         #[arg(long, default_value_t = 25)]
         limit: usize,
+        /// Page local Matrix and Pipeline runs by creation time.
+        #[arg(long)]
+        history: bool,
+        /// Include runs created at or after this Unix timestamp in milliseconds.
+        #[arg(long, requires = "history")]
+        since_ms: Option<u64>,
+        /// Exclude runs created at or after this Unix timestamp in milliseconds.
+        #[arg(long, requires = "history")]
+        until_ms: Option<u64>,
+        #[arg(long, requires = "history")]
+        cursor: Option<String>,
     },
     /// Contact a paired device using its full EndpointId.
     Remote(Remote),
@@ -413,7 +432,12 @@ pub enum MatrixCmd {
     /// Run, or resume, a matrix until every sample is valid or needs a decision.
     Run(Box<MatrixArgs>),
     /// Show the progress and current device observations without network calls.
-    Status { id: String },
+    Status {
+        id: String,
+        /// Include the controller state and each task in the MCP run_status format.
+        #[arg(long)]
+        details: bool,
+    },
     /// Hold new admissions. Already started work and transfers continue.
     Pause { id: String },
     /// Continue a run or retry collecting existing outputs after a local conflict.
@@ -822,6 +846,8 @@ pub fn execute(home: &Path, action: Network) -> Result<()> {
 
 async fn run(dev: Device, action: Network) -> Result<()> {
     let value = match action {
+        Network::Pool(cmd) => return cmd.execute(&dev).await,
+        Network::Cluster(cmd) => cmd.execute(&dev).await?,
         Network::Init(cmd) => cmd.execute(&dev)?,
         Network::Project(cmd) => cmd.execute(&dev)?,
         Network::Recovery(cmd) => cmd.execute(&dev)?,
@@ -915,6 +941,7 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         }
         Network::Mission(cmd) => mission(&dev, cmd).await?,
         Network::Task(cmd) => cmd.execute(&dev).await?,
+        Network::Personal(cmd) => cmd.execute(&dev).await?,
         Network::Model { agent, id } => {
             crate::models::settings(dev.home(), agent.as_deref(), id.as_deref())?
         }
@@ -923,8 +950,26 @@ async fn run(dev: Device, action: Network) -> Result<()> {
         }
         Network::Chat(cmd) => cmd.execute(&dev).await?,
         Network::Pipeline(cmd) => cmd.execute(&dev).await?,
-        Network::Activity { mission, limit } => {
-            sundancer_runtime::activity::recent(&dev, mission.as_deref(), limit).await?
+        Network::Activity {
+            mission,
+            limit,
+            history,
+            since_ms,
+            until_ms,
+            cursor,
+        } => {
+            if history {
+                sundancer_runtime::activity::history(
+                    &dev,
+                    mission.as_deref(),
+                    limit,
+                    since_ms,
+                    until_ms,
+                    cursor.as_deref(),
+                )?
+            } else {
+                sundancer_runtime::activity::recent(&dev, mission.as_deref(), limit).await?
+            }
         }
         Network::Mcp {
             read_only,
@@ -1129,7 +1174,10 @@ async fn run(dev: Device, action: Network) -> Result<()> {
             }
         }
         Network::Snapshot(cmd) => snapshot(&dev, cmd).await?,
-        Network::Matrix(MatrixCmd::Status { id }) => {
+        Network::Matrix(MatrixCmd::Status { id, details: true }) => {
+            crate::controller::details(&dev, &id)?
+        }
+        Network::Matrix(MatrixCmd::Status { id, details: false }) => {
             let runs = Runs::open(dev.home())?;
             let mut summary = json!(runs.summary(&id)?);
             summary["paused"] = json!(runs.paused(&id)?);

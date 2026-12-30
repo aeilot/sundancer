@@ -1,0 +1,14 @@
+{
+  "mission": "lab",
+  "grant": "bench",
+  "digest": "3f182dd284b33eb828df4fc533a43eee6912cd6a5b5f16991a18bbbe0ed97b52",
+  "expect": [
+    "report.txt"
+  ],
+  "requires": {
+    "runtime": "sh"
+  },
+  "args": [
+    "1"
+  ]
+}

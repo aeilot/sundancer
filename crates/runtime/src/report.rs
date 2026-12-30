@@ -18,6 +18,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Local verification and a bounded page of receipt-backed files.
+#[derive(Debug, Serialize)]
+pub struct FilePage {
+    pub summary: Summary,
+    pub checked_ms: i64,
+    pub verified: usize,
+    pub missing: usize,
+    pub issues: Vec<Value>,
+    pub issues_truncated: bool,
+    pub files: Vec<Value>,
+    pub next_offset: Option<usize>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Receipt {
     pub device: String,
@@ -533,21 +546,40 @@ impl Runs {
         client::export_verified(&source, &item, into)
     }
 
-    pub fn files(&self, run: &str, path: &Path, mut budget: u64) -> Result<Vec<Value>> {
+    pub fn files(&self, run: &str, path: &Path, budget: u64) -> Result<Vec<Value>> {
+        Ok(self.file_page(run, path, budget, 0)?.files)
+    }
+
+    /// Count samples independently of files. A valid sample can have
+    /// several outputs. Only inline bytes checked against this run's receipt.
+    pub fn file_page(
+        &self,
+        run: &str,
+        path: &Path,
+        mut budget: u64,
+        offset: usize,
+    ) -> Result<FilePage> {
         ensure!(
             self.run_at(path)? == run,
             "results belong to a different run"
         );
         let root = self.settings(run)?.into;
-        let mut out = Vec::new();
-        for s in self.report(run)?.samples {
-            if s.issue.is_some() {
+        let report = self.report(run)?;
+        let mut files = Vec::new();
+        let mut issues = Vec::new();
+        let mut total = 0;
+        for s in report.samples {
+            if let Some(issue) = s.issue {
+                if issues.len() < 50 {
+                    issues.push(json!({"task":s.task,"attempt":s.attempt,"issue":issue}));
+                }
                 continue;
             }
             let Some(receipt) = s.receipt else { continue };
             for a in receipt.artifacts {
-                if out.len() >= 512 {
-                    return Ok(out);
+                total += 1;
+                if total <= offset || files.len() >= 512 {
+                    continue;
                 }
                 let mut v = json!({"task":s.task,"name":a.name,"bytes":a.size,"digest":a.digest});
                 if a.size <= budget {
@@ -558,10 +590,20 @@ impl Runs {
                         v["content"] = json!(text);
                     }
                 }
-                out.push(v);
+                files.push(v);
             }
         }
-        Ok(out)
+        let end = offset.saturating_add(files.len());
+        Ok(FilePage {
+            summary: report.summary,
+            checked_ms: report.checked_ms,
+            verified: report.verified,
+            missing: report.missing,
+            issues_truncated: report.missing > issues.len(),
+            issues,
+            files,
+            next_offset: (end < total).then_some(end),
+        })
     }
 
     pub fn publish(&self, run: &str) -> Result<Report> {

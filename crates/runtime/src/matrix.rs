@@ -190,6 +190,17 @@ pub struct QueueProgress {
     pub ready: bool,
 }
 
+/// Local, point-in-time evidence for a client taking over a Matrix session.
+#[derive(Debug, Serialize)]
+pub struct Details {
+    pub summary: Summary,
+    pub paused: bool,
+    pub controller_job: Option<String>,
+    /// Latest recorded attempt transition or observation change, not a heartbeat.
+    pub last_update_ms: Option<i64>,
+    pub tasks: Value,
+}
+
 impl Summary {
     pub fn complete(&self) -> bool {
         self.valid == self.tasks
@@ -831,6 +842,27 @@ impl Runs {
             params![run, task, state, reason],
         )?;
         Ok(())
+    }
+
+    /// Read the counts and attempts on one revision while the controller continues.
+    pub fn details(&self, run: &str) -> Result<Details> {
+        let _snapshot = self.db.unchecked_transaction()?;
+        let last_update_ms = self.db.query_row(
+            "SELECT max(stamp) FROM (
+                SELECT max(updated_ms) AS stamp FROM run_attempts WHERE run=?1
+                UNION ALL
+                SELECT max(updated_ms) FROM run_observations WHERE run=?1
+            )",
+            [run],
+            |row| row.get(0),
+        )?;
+        Ok(Details {
+            summary: self.summary(run)?,
+            paused: self.paused(run)?,
+            controller_job: self.supervisor(run)?,
+            last_update_ms,
+            tasks: self.table(run)?,
+        })
     }
 
     pub fn summary(&self, run: &str) -> Result<Summary> {

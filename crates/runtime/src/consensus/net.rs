@@ -206,10 +206,32 @@ impl RaftNetworkV2<Cfg> for Link {
         &mut self,
         vote: VoteOf<Cfg>,
         snapshot: SnapshotOf<Cfg, Vec<u8>>,
-        _cancel: impl Future<Output = ReplicationClosed> + Send + 'static,
+        cancel: impl Future<Output = ReplicationClosed> + Send + 'static,
         option: RPCOption,
     ) -> Result<SnapshotResponse<Cfg>, StreamingError<Cfg>> {
         let data = String::from_utf8(snapshot.snapshot).map_err(unreachable)?;
+        // Legacy groups may still have 1.x voters. Keep the original RPC
+        // for assignment-only images that fit with JSON escaping.
+        let legacy = !data.contains("\"cluster_jobs\":")
+            && data.len() < sundancer_beacon::wire::MAX_FRAME
+            && serde_json::to_vec(&data).map_err(unreachable)?.len() + 8192
+                < sundancer_beacon::wire::MAX_FRAME;
+        if data.len() > super::snapshot::CHUNK && !legacy {
+            tokio::pin!(cancel);
+            let mut response = None;
+            for part in super::snapshot::Part::split(data.as_bytes()) {
+                let params = json!({"vote":vote,"meta":snapshot.meta,"part":part});
+                response = tokio::select! {
+                    stopped = &mut cancel => return Err(stopped.into()),
+                    reply = self.rpc::<Option<SnapshotResponse<Cfg>>>(
+                        "raft.snapshot.part",
+                        params,
+                        option.soft_ttl().max(Duration::from_secs(10)),
+                    ) => reply?,
+                };
+            }
+            return Ok(response.ok_or_else(|| unreachable("incomplete mission snapshot"))?);
+        }
         let params = json!({"vote": vote, "meta": snapshot.meta, "data": data});
         Ok(self
             .rpc(

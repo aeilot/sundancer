@@ -5,7 +5,7 @@
 mod bindings;
 mod drive;
 mod execute;
-mod schedule;
+pub(crate) mod schedule;
 mod store;
 
 pub use drive::drive;
@@ -109,6 +109,58 @@ pub struct Requirements {
     pub max_load_per_cpu: Option<f64>,
 }
 
+impl Requirements {
+    pub(crate) fn validate(&self, stage_id: &str) -> Result<()> {
+        let r = self;
+        ensure!(
+            r.snapshot.as_deref().is_none_or(crate::strata::valid_id)
+                && r.os.as_deref().is_none_or(valid_id)
+                && r.arch.as_deref().is_none_or(valid_id)
+                && r.min_cpus != Some(0)
+                && r.min_memory_mib != Some(0)
+                && r.max_load_per_cpu.is_none_or(|n| n.is_finite() && n >= 0.)
+                && matches!(
+                    r.gpu.as_deref(),
+                    None | Some("any" | "apple" | "nvidia" | "amd" | "intel")
+                )
+                && matches!(
+                    r.runtime.as_deref(),
+                    None | Some("python" | "sh" | "node" | "ruby" | "bash" | "cargo" | "rustc")
+                ),
+            "invalid resource requirement in {}",
+            stage_id
+        );
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_script(
+    args: &[String],
+    expect: &[String],
+    digest: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        args.len() <= 32
+            && args
+                .iter()
+                .all(|a| a.len() <= crate::MAX_ARG && a.chars().all(printable)),
+        "invalid task arguments"
+    );
+    let mut names = BTreeSet::new();
+    ensure!(
+        expect.len() <= 16
+            && expect
+                .iter()
+                .all(|n| valid_name(n) && names.insert(n.to_ascii_lowercase())),
+        "invalid or duplicate output"
+    );
+    ensure!(
+        digest.is_none_or(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())),
+        "invalid script digest"
+    );
+    Ok(())
+}
+
 impl Spec {
     pub fn has_agents(&self) -> bool {
         self.stages.iter().any(|s| s.analysis.is_some())
@@ -173,25 +225,7 @@ impl Spec {
                     "analysis targets need an agent, script targets cannot specify one"
                 );
             }
-            let r = &stage.requires;
-            ensure!(
-                r.snapshot.as_deref().is_none_or(crate::strata::valid_id)
-                    && r.os.as_deref().is_none_or(valid_id)
-                    && r.arch.as_deref().is_none_or(valid_id)
-                    && r.min_cpus != Some(0)
-                    && r.min_memory_mib != Some(0)
-                    && r.max_load_per_cpu.is_none_or(|n| n.is_finite() && n >= 0.)
-                    && matches!(
-                        r.gpu.as_deref(),
-                        None | Some("any" | "apple" | "nvidia" | "amd" | "intel")
-                    )
-                    && matches!(
-                        r.runtime.as_deref(),
-                        None | Some("python" | "sh" | "node" | "ruby" | "bash" | "cargo" | "rustc")
-                    ),
-                "invalid resource requirement in {}",
-                stage.id
-            );
+            stage.requires.validate(&stage.id)?;
             if let Some(analysis) = &stage.analysis {
                 ensure!(
                     stage.args.is_empty()
@@ -213,30 +247,7 @@ impl Spec {
                     "invalid analysis question or timeout"
                 );
             } else {
-                ensure!(
-                    stage.args.len() <= 32
-                        && stage
-                            .args
-                            .iter()
-                            .all(|a| a.len() <= crate::MAX_ARG && a.chars().all(printable)),
-                    "invalid task arguments"
-                );
-                let mut names = BTreeSet::new();
-                ensure!(
-                    stage.expect.len() <= 16
-                        && stage
-                            .expect
-                            .iter()
-                            .all(|n| valid_name(n) && names.insert(n.to_ascii_lowercase())),
-                    "invalid or duplicate output"
-                );
-                ensure!(
-                    stage
-                        .digest
-                        .as_ref()
-                        .is_none_or(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())),
-                    "invalid script digest"
-                );
+                validate_script(&stage.args, &stage.expect, stage.digest.as_deref())?;
             }
         }
         ensure!(

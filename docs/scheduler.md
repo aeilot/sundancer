@@ -2,6 +2,12 @@
 
 Runtime makes two decisions. A controller chooses a target under the mission's constraints. Each worker admits work from all missions under its own resource and permission limits. A planner can propose work. Scheduling, deterministic retries, transport and verification consume no model calls.
 
+## Personal Cluster queue
+
+The [2.0 scheduler](../crates/runtime/src/cluster/driver.rs) owns a queue per mission. It first reconciles committed attempts. It visits pending jobs in descending priority, then least recently served order. A pass may assign one sample per job. A nonmatching sample can be skipped so another argument vector can make progress. A busy slot alone does not reorder the samples. Continual higher-priority arrivals can delay lower-priority jobs.
+
+Each probe uses the same resource and script checks as [pool](cluster.md). The scheduler accounts for slots already assigned in this pass. Short transport backoff avoids paying for the same offline device on every job. Workers remain responsible for actual concurrency, queued launches, grants and process state across missions. Reconciliation continues during client absence. A replicated mission requires a majority for each new change and validates the job revision before applying it. See [partition tests](cluster-validation.md) for failure cases.
+
 ## Pipeline budgets and placement
 
 A [pipeline](pipelines.md) runs in its own controller process for a mission without a replicated dispatch group. The [budget matcher](../crates/runtime/src/pipeline/schedule/budget.rs) and [driver](../crates/runtime/src/pipeline/drive.rs) share the following rules.
@@ -34,7 +40,7 @@ Each choice must leave enough capacity to start later tasks by their latest feas
 
 For retries prefer an unused eligible target. An analysis stage considers known quota availability and reported usage, excluding exhausted candidates. Script placement does not consult model quota. The load estimate is `(max(one-minute load, running) + queued + tentative reservations) / parallelism`. Lower known pressure wins among comparable candidates. The original order resolves remaining ties. Inspect the recorded candidate reasons and actual target after dispatch.
 
-A pipeline can cache up to eight idle remote connections. Direct MCP work can reuse one. Require the same device, membership revision and route, a live connection and less than ten seconds since return. Authorization is checked per operation. A notification wakes the controller to verify a receipt. A lost acknowledgement never permits changing the attempt ID or repeating an unresolved provider call.
+A pipeline or a single MCP session can cache up to eight idle remote connections. This lets a reader alternate between workers when collecting a batch. Reuse requires the same device, membership revision and route, a live connection and less than ten seconds since return. Evicted transports close in the background to release the worker's session slots. Authorization is checked per operation. A notification wakes the controller to verify a receipt. A lost acknowledgement never permits changing the attempt ID or repeating an unresolved provider call.
 
 ## Matrix placement
 

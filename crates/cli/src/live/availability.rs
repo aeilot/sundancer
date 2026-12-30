@@ -24,6 +24,7 @@ struct Grant {
 struct Peer {
     reachable: bool,
     observed: bool,
+    received: Option<Instant>,
     find_route: bool,
     last_change: Option<Instant>,
     capabilities: Option<Value>,
@@ -54,6 +55,7 @@ impl Availability {
         if known && peer.reachable != programs.is_some() {
             peer.last_change = Some(Instant::now());
         }
+        peer.received = Some(Instant::now());
         peer.reachable = programs.is_some();
         peer.find_route &= !peer.reachable;
         // Keep the previous identities across an outage. A grant issued while
@@ -82,8 +84,14 @@ impl Availability {
         peer.observed = true;
     }
 
+    fn fresh(&self, peer: &Peer) -> bool {
+        let cycles = self.peers.len().max(1).div_ceil(BATCH) as u32;
+        let max_age = INTERVAL * (2 * cycles) + Duration::from_secs(12);
+        peer.received.is_some_and(|t| t.elapsed() <= max_age)
+    }
+
     pub(super) fn status(&self, id: &str) -> Option<(bool, usize)> {
-        let peer = self.peers.get(id)?;
+        let peer = self.peers.get(id).filter(|p| self.fresh(p))?;
         let at = now_ms();
         Some((
             peer.reachable,
@@ -93,7 +101,9 @@ impl Availability {
 
     pub(super) fn capabilities(&self, id: &str) -> Option<&Value> {
         let peer = self.peers.get(id)?;
-        peer.capabilities.as_ref().filter(|_| peer.reachable)
+        peer.capabilities
+            .as_ref()
+            .filter(|_| peer.reachable && self.fresh(peer))
     }
 
     /// Reuse the passive observations. Typing must not contact a worker,
@@ -102,7 +112,7 @@ impl Availability {
         let at = now_ms();
         self.peers
             .get(id)
-            .filter(|p| p.reachable)
+            .filter(|p| p.reachable && self.fresh(p))
             .into_iter()
             .flat_map(|p| p.grants.iter())
             .filter(move |(_, g)| g.expires > at && g.remaining != Some(0))
@@ -133,7 +143,7 @@ impl Availability {
         let mut unread = self
             .peers
             .iter()
-            .filter(|(_, p)| p.reachable)
+            .filter(|(_, p)| p.reachable && self.fresh(p))
             .flat_map(|(id, p)| p.grants.iter().map(move |(key, grant)| (id, key, grant)))
             .filter(|(_, _, g)| g.unread && g.expires > at);
         let (id, (mission, name), grant) = unread.next()?;
@@ -264,6 +274,26 @@ impl Availability {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn live_samples_expire_by_local_rotation_and_drop_on_failed_probe() {
+        let mut feed = Availability::default();
+        for n in 0..9 {
+            feed.observe(n.to_string(), Some(vec![]), now_ms());
+        }
+        let peer = feed.peers.get_mut("0").unwrap();
+        peer.capabilities = Some(json!({"sampled_ms":1,"parallelism":4}));
+        peer.received = Some(Instant::now() - Duration::from_secs(75));
+        assert_eq!(feed.capabilities("0").unwrap()["parallelism"], 4);
+        feed.peers.get_mut("0").unwrap().received = Some(Instant::now() - Duration::from_secs(85));
+        assert_eq!(feed.status("0"), None);
+        assert!(feed.capabilities("0").is_none());
+        feed.observe("0".into(), Some(vec![]), now_ms());
+        assert_eq!(feed.status("0"), Some((true, 0)));
+        feed.observe("0".into(), None, now_ms());
+        assert_eq!(feed.status("0"), Some((false, 0)));
+        assert!(feed.capabilities("0").is_none());
+    }
 
     #[test]
     fn grant_notices_survive_offline_periods_without_replaying_old_grants() {

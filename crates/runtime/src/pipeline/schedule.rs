@@ -64,7 +64,7 @@ impl Candidate {
     }
 }
 
-fn fit(r: &Requirements, node: &Value) -> std::result::Result<(), (&'static str, bool)> {
+pub(crate) fn fit(r: &Requirements, node: &Value) -> std::result::Result<(), (&'static str, bool)> {
     let res = &node["resources"];
     if r.os.as_ref().is_some_and(|s| node["os"] != *s)
         || r.arch.as_ref().is_some_and(|s| node["arch"] != *s)
@@ -107,7 +107,7 @@ fn fit(r: &Requirements, node: &Value) -> std::result::Result<(), (&'static str,
     Ok(())
 }
 
-fn pressure(node: &Value, reserved: usize) -> Option<f64> {
+pub(crate) fn pressure(node: &Value, reserved: usize) -> Option<f64> {
     let r = &node["resources"];
     let cpus = node["parallelism"].as_u64()?.max(1) as f64;
     let load = r["load_1m"].as_f64()?.clamp(0., 1e6);
@@ -282,6 +282,29 @@ pub(super) async fn observe<'a>(
     snapshot
 }
 
+pub(crate) fn script_fit(
+    grant: &ProgramInfo,
+    args: &[String],
+    expect: &[String],
+    digest: Option<&str>,
+    requires: &Requirements,
+) -> std::result::Result<(), &'static str> {
+    if !grant.admits(args)
+        || (!grant.outputs.is_empty() && !expect.iter().all(|n| grant.outputs.contains(n)))
+    {
+        return Err("arguments or outputs outside grant");
+    }
+    if digest.is_some_and(|d| d != grant.digest) {
+        return Err("script digest mismatch");
+    }
+    if let Some(expected) = &requires.snapshot
+        && grant.snapshot.as_ref() != Some(expected)
+    {
+        return Err("snapshot mismatch");
+    }
+    Ok(())
+}
+
 fn assess(
     dev: &Device,
     observation: &Node,
@@ -327,22 +350,8 @@ fn assess(
         if let Some(reason) = bindings::incompatible(dev, links, s, g) {
             return Ok(Candidate::blocked(t, reason, false));
         }
-        if !g.admits(&s.args)
-            || (!g.outputs.is_empty() && !s.expect.iter().all(|n| g.outputs.contains(n)))
-        {
-            return Ok(Candidate::blocked(
-                t,
-                "arguments or outputs outside grant",
-                false,
-            ));
-        }
-        if s.digest.as_ref().is_some_and(|d| d != &g.digest) {
-            return Ok(Candidate::blocked(t, "script digest mismatch", false));
-        }
-        if let Some(expected) = &s.requires.snapshot
-            && g.snapshot.as_ref() != Some(expected)
-        {
-            return Ok(Candidate::blocked(t, "snapshot mismatch", false));
+        if let Err(reason) = script_fit(g, &s.args, &s.expect, s.digest.as_deref(), &s.requires) {
+            return Ok(Candidate::blocked(t, reason, false));
         }
         c.program_digest = Some(g.digest.clone());
         c.backend = Some(g.backend.clone());

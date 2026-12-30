@@ -38,6 +38,10 @@ impl Pipelines {
         Ok(Self { root, db })
     }
 
+    pub(crate) fn db(&self) -> &Connection {
+        &self.db
+    }
+
     fn lock_file(&self, id: &str, kind: &str) -> Result<File> {
         ensure!(valid_id(id), "invalid pipeline ID");
         Ok(OpenOptions::new()

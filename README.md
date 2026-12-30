@@ -10,6 +10,8 @@
 <p align="center">
   <a href="https://studio.aeilot.top/sundancer">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/cluster.md">2.0 Personal Cluster</a> ·
+  <a href="docs/personal.md">Sundancer for Mac 1.0</a> ·
   <a href="docs/mcp.md">MCP tools</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
@@ -20,7 +22,9 @@ Start with one computer or pair your Mac with a Linux workstation. On each machi
 
 Launch a workflow in Mission chat, from the CLI, or through MCP. Sundancer schedules each step on a machine with the right resources and permissions, records each attempt, and verifies the output files. You can close the terminal and return to the same workspace later to collect the results.
 
-**[Sundancer 1.7.4](https://github.com/aeilot/sundancer/releases/tag/v1.7.4)** Press **F2** for [devices, jobs and approvals](docs/tui.md#dashboard). Run CI in a [saved project](docs/projects.md#remember-a-checkout) or ask a [team of agents](docs/pilot.md#review-a-team-plan) to compare approaches.
+**[Personal Cluster](docs/cluster.md)** Check worker capacity with `sundancer pool`, submit a batch with `sundancer cluster submit` and collect verified results from a later session. A replicated mission can continue after the submitting device goes offline if a majority of voters and eligible workers with the inputs stay available. Try the [two-worker demo](examples/cluster.py) or read the [upgrade guide](docs/distribution.md#upgrade-from-174).
+
+**[Sundancer 2.0.0](https://github.com/aeilot/sundancer/releases/tag/v2.0.0)** Press **F2** for [devices, jobs and approvals](docs/tui.md#dashboard). Run CI in a [saved project](docs/projects.md#remember-a-checkout) or ask a [team of agents](docs/pilot.md#review-a-team-plan) to compare approaches.
 
 Let a single agent run commands or let each worker use its own agent. [Private workspaces](docs/coding-workspaces.md) support Git worktrees, conflict assignment and a tested diff before write-back. Give Codex on one device and Claude Code on another [separate tasks](docs/coding-workspaces.md#direct-each-agent), add instructions while they work and pick up both conversations later.
 
@@ -51,10 +55,10 @@ If you prefer a package manager, choose one method per device.
 
 | Install with | Command | Requirements |
 | --- | --- | --- |
-| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.4/sundancer-1.7.4.tgz` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
+| [npm](https://www.npmjs.com/package/sundancer) | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v2.0.0/sundancer-2.0.0.tgz` | Prebuilt for Apple Silicon and Linux x86-64 or ARM64 |
 | [Cargo](https://crates.io/crates/sundancer-cli) | `cargo install --locked sundancer-cli` | Builds from source with stable Rust and a C toolchain on macOS or Linux |
 
-Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.4) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
+Prefer [Homebrew](https://github.com/aeilot/homebrew-tap) or [uv](https://pypi.org/project/sundancer/)? Use `brew install aeilot/tap/sundancer` or `uv tool install sundancer`. [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v2.0.0) also has standalone archives and [Linux packages](docs/distribution.md#linux-packages).
 
 Run `sundancer --version` to check the installation, then run `sundancer` to open the terminal. For a local CPU experiment, enter `/node` and then `/start @local`. To connect another device, enter `/pair`. Neither requires a model account.
 
@@ -65,7 +69,7 @@ Use [`/setup`](docs/quick-start.md#set-up-local-agents) to check Codex and Claud
 The [demo client](examples/agent.py) uses your installed binary and Python 3.9+ with no extra dependencies. The checkout supplies the example scripts.
 
 ```sh
-git clone --depth 1 --branch v1.7.4 https://github.com/aeilot/sundancer.git
+git clone --depth 1 --branch v2.0.0 https://github.com/aeilot/sundancer.git
 cd sundancer
 python3 -B examples/agent.py "$(command -v sundancer)"
 ```
@@ -121,7 +125,7 @@ The worker owner can choose [native execution, a fresh Docker container, a trust
 
 ## Project CI
 
-With [Sundancer 1.7](docs/distribution.md) on both machines and a paired worker named `@arch`, run these commands from a project directory. Inspect `sundancer.json` before sharing any files.
+With [Sundancer 2.0](docs/distribution.md) on both machines and a paired worker named `@arch`, run these commands from a project directory. Inspect `sundancer.json` before sharing any files.
 
 ```sh
 sundancer init --on @local,@arch

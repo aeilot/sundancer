@@ -1,4 +1,5 @@
 //! Per-Mission Raft groups. Only committed assignments reach a Worker.
+mod snapshot;
 mod store;
 
 use serde::{Deserialize, Serialize};
@@ -54,15 +55,17 @@ pub struct Assignment {
     pub queue: Option<crate::OfflineQueue>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Assign(Assignment),
+    Cluster(Box<crate::cluster::Change>),
 }
 
 impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Command::Cluster(c) => write!(f, "cluster job {}", c.key().id),
             Command::Assign(a) => write!(f, "assign {} to {}", a.attempt, a.device),
         }
     }
@@ -118,11 +121,39 @@ pub struct Group {
     pub mission: String,
     pub raft: Raft<Cfg, Machine>,
     pub store: Store,
+    incoming: Mutex<snapshot::Incoming>,
+}
+
+impl Group {
+    /// Diagnostics only. A recent acknowledgement is not a write permit.
+    pub(super) fn observation(&self) -> Value {
+        use openraft::Instant as _;
+        let metrics = self.raft.metrics();
+        let m = metrics.borrow_watched();
+        let age = m
+            .last_quorum_acked
+            .as_ref()
+            .map(|at| at.elapsed().as_millis() as u64);
+        let state = if m.state.is_leader() {
+            if self.raft.voter_ids().count() == 1 || age.is_some_and(|ms| ms < 1500) {
+                "leader"
+            } else {
+                "quorum_unconfirmed"
+            }
+        } else if m.current_leader.is_some() {
+            "replica"
+        } else {
+            "electing"
+        };
+        json!({"state":state,"leader":m.current_leader,"term":m.current_term,
+            "quorum_ack_age_ms":age,"applied":m.last_applied.as_ref().map(|l|l.index)})
+    }
 }
 
 /// Every Mission group this device holds, started with the node.
 pub struct Groups {
     dev: Device,
+    pub(crate) cluster: Arc<crate::cluster::Local>,
     dir: PathBuf,
     map: Mutex<HashMap<String, Arc<Group>>>,
     opening: tokio::sync::Mutex<()>,
@@ -133,6 +164,13 @@ fn config(mission: &str) -> Result<Arc<Config>> {
     Ok(Arc::new(
         Config {
             cluster_name: format!("sundancer-{mission}"),
+            // Four maximum-sized queue updates fit in one 256 KiB frame.
+            max_payload_entries: 4,
+            // Queue updates are larger than the old single assignments. A
+            // returning voter should not need thousands of small appends.
+            snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(512),
+            max_in_snapshot_log_to_keep: 128,
+            install_snapshot_timeout: 10_000,
             heartbeat_interval: 150,
             election_timeout_min: 750,
             election_timeout_max: 1500,
@@ -181,6 +219,7 @@ impl Groups {
         private_dir(&dir)?;
         let groups = Arc::new(Self {
             dir: dir.canonicalize()?,
+            cluster: Arc::new(crate::cluster::Local::open(dev.home())?),
             dev,
             map: Mutex::new(HashMap::new()),
             opening: tokio::sync::Mutex::new(()),
@@ -220,12 +259,25 @@ impl Groups {
         all
     }
 
+    /// Serialize the first local write with creation of a Raft group.
+    /// The two queues must never silently replace one another.
+    pub(crate) async fn standalone(&self, change: &crate::cluster::Change) -> Result<bool> {
+        let _one = self.opening.lock().await;
+        if self.get(&change.key().mission).is_some() {
+            bail!(Refusal("CONFLICT"));
+        }
+        self.cluster.write(change)
+    }
+
     async fn start(&self, mission: &str) -> Result<Arc<Group>> {
         let _one = self.opening.lock().await;
         if let Some(g) = self.get(mission) {
             return Ok(g);
         }
-        let store = Store::open(&self.dir.join(format!("{mission}.db")))?;
+        if crate::cluster::store::has_jobs(&self.cluster.db(), mission)? {
+            bail!(Refusal("CONFLICT"));
+        }
+        let store = Store::open(&self.dir.join(format!("{mission}.db")), mission)?;
         let factory = net::Factory::new(self.dev.clone(), mission);
         let raft = Raft::new(
             self.me(),
@@ -239,6 +291,7 @@ impl Groups {
             mission: mission.to_owned(),
             raft,
             store,
+            incoming: Default::default(),
         });
         self.map
             .lock()
@@ -298,7 +351,9 @@ impl Groups {
         wait: Duration,
         forward: bool,
     ) -> Result<Value> {
-        let Command::Assign(a) = &cmd;
+        let Command::Assign(a) = &cmd else {
+            bail!(Refusal("DENIED"));
+        };
         check(a)?;
         let group = self.get(mission).ok_or(Refusal("NOT_FOUND"))?;
         if !group
@@ -500,6 +555,11 @@ impl Groups {
         Ok(match method {
             "raft.append" => {
                 let rpc: AppendEntriesRequest<Cfg> = crate::params(arg("rpc"))?;
+                if rpc.entries.iter().any(|e|matches!(&e.payload,
+                    openraft::EntryPayload::Normal(Command::Cluster(c)) if c.key().mission != mission
+                )) {
+                    bail!(Refusal("CONFLICT"));
+                }
                 let r = group.raft.append_entries(rpc).await?;
                 let r: StreamAppendResult<Cfg> = r.map_err(Into::into);
                 json!(r)
@@ -511,6 +571,25 @@ impl Groups {
             "raft.prevote" => {
                 let rpc: VoteRequest<Cfg> = crate::params(arg("rpc"))?;
                 json!(group.raft.pre_vote(rpc).await?)
+            }
+            "raft.snapshot.part" => {
+                let vote: VoteOf<Cfg> = crate::params(arg("vote"))?;
+                let meta: SnapshotMetaOf<Cfg> = crate::params(arg("meta"))?;
+                let part = crate::params(arg("part"))?;
+                // Bind each partial transfer to its original sender, term
+                // and applied log position as well as its content digest.
+                let source = serde_json::to_string(&(peer, &vote, &meta))?;
+                let bytes = group
+                    .incoming
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .accept(&source, part)?;
+                if let Some(snapshot) = bytes {
+                    let full = SnapshotOf::<Cfg, Vec<u8>> { meta, snapshot };
+                    json!(group.raft.install_full_snapshot(vote, full).await?)
+                } else {
+                    Value::Null
+                }
             }
             "raft.snapshot" => {
                 let vote: VoteOf<Cfg> = crate::params(arg("vote"))?;
@@ -528,7 +607,9 @@ impl Groups {
             }
             "mission.propose" => {
                 let cmd: Command = crate::params(arg("command"))?;
-                let Command::Assign(a) = &cmd;
+                let Command::Assign(a) = &cmd else {
+                    bail!(Refusal("DENIED"));
+                };
                 // A forwarded proposal speaks only for the device that sent it.
                 if a.by != peer {
                     bail!(Refusal("DENIED"));

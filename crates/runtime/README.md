@@ -2,6 +2,10 @@
 
 Runtime coordinates approved tasks and workflows across devices. [Beacon](../../docs/components/beacon.md) handles identity and QUIC. [Ignition](../../docs/components/ignition.md) keeps local processes alive. [Strata](../../docs/components/strata.md) pins input files. [Pilot](../../docs/components/pilot.md) adapts agent CLIs and records usage. The [CLI](../cli/README.md) exposes these operations in the shell, terminal UI and MCP server.
 
+## Personal Cluster
+
+[Resource probes](src/pool.rs) and Pipeline share script fit and load checks. The [node scheduler](src/cluster/driver.rs) uses one [state machine](src/cluster/state.rs) for the private queue and committed Raft decisions. [Workers](src/cluster/worker.rs) bind execution to the original submitter, check local grants and reconcile ambiguous attempts before any retry. See the [operating guide](../../docs/cluster.md) and [partition exercise](../../docs/cluster-validation.md).
+
 ## Mission chat and pipelines
 
 The [conversation](src/conversation/mod.rs) stores a mission's private exchanges and resolves proposals against current grants. Only approval starts a [pipeline](src/pipeline/mod.rs). Its controller records each selected worker and attempt before sending a request. It can choose a different eligible device before dispatch and resumes an acknowledged task on the same device. [Activity](src/activity.rs) joins local pipeline and matrix history with authorized worker task lists. See the [two-device example](../../docs/pipelines.md).

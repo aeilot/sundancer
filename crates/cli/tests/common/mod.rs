@@ -39,6 +39,8 @@ pub fn gate_script(root: &Path) -> (String, PathBuf, PathBuf) {
 pub fn sd(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sundancer"))
         .env("SUNDANCER_HOME", home)
+        // Keep model discovery independent of a live Codex session's cache.
+        .env("CODEX_HOME", home.join(".codex"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

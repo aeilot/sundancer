@@ -1,0 +1,41 @@
+{
+  "program": {
+    "mission": "lab",
+    "grant": "bench",
+    "digest": "3f182dd284b33eb828df4fc533a43eee6912cd6a5b5f16991a18bbbe0ed97b52",
+    "expect": [
+      "report.txt"
+    ],
+    "requires": {
+      "runtime": "sh"
+    }
+  },
+  "samples": [
+    [
+      "1"
+    ],
+    [
+      "2"
+    ],
+    [
+      "3"
+    ],
+    [
+      "4"
+    ],
+    [
+      "5"
+    ],
+    [
+      "6"
+    ],
+    [
+      "7"
+    ],
+    [
+      "8"
+    ]
+  ],
+  "max_parallel": 4,
+  "max_attempts": 1
+}

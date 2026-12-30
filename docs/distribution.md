@@ -2,7 +2,26 @@
 
 The Mac build targets Apple Silicon. The Linux kits are static musl binaries for x86-64 and ARM64. Each device runs its own binary and keeps a separate workspace. Choose one installation method per device. Check `command -v sundancer` and `sundancer --version` after installing, especially if you previously used `~/.local/bin`.
 
-Use [1.7.4](https://github.com/aeilot/sundancer/releases/tag/v1.7.4) across the fleet to use the same [agent modes](pilot.md), [input checks](pipelines.md) and [recovery features](troubleshooting.md). See the upgrade steps for [1.7.3](#upgrade-from-173), [1.7.2](#upgrade-from-172), [1.7.1](#upgrade-from-171), [1.7.0](#upgrade-from-170), [1.6](#upgrade-from-16), [1.5](#upgrade-from-15) or [1.4](#upgrade-from-14), or try an independent workspace first.
+Use [Sundancer 2.0.0](https://github.com/aeilot/sundancer/releases/tag/v2.0.0) on every participating device. Try the [two-worker demo](cluster.md#try-it-on-one-computer) without touching an existing workspace. New installations can start with the [shell installer](#shell-installer) or [Sundancer for Mac](personal.md).
+
+## Upgrade from 1.7.4
+
+1. Stop new submissions. Check running tasks and resolve unknown attempts before changing versions. Stop controllers, login services, MCP clients and workers. On each machine, back up the complete `SUNDANCER_HOME` (default `~/.sundancer`), including SQLite companion files and the private identity. Keep the matching executable, external inputs and collected outputs. Store these backups privately.
+2. Upgrade with the [original installation method](#upgrade-from-14). Check `command -v sundancer`, `sundancer --version` and `sundancer node status` on each device. Start workers with their original accounts, homes, slot limits and options. For a separate in-place CLI update, `sundancer restart` can replace an idle default managed worker. It refuses busy, foreground and unrecognized processes. Manage those with the original terminal or service.
+3. Register the [updated MCP tools](mcp.md#codex-and-claude-code) with the same permissions and workspace. Existing pairings do not authorize personal commands. Enable [personal access](personal.md) only for a controller you trust to run native commands as the worker account.
+4. Check `sundancer pool` and review grants and inputs. A 1.7.4 worker still reports existing grants but slot usage is unknown. Upgrade all voters and participating workers before submitting a replicated batch. The first submission checks every voter. Test a new mission with a small batch, verify the results, then resume normal work.
+
+For failover, configure a [replicated mission](cluster.md) **before submitting**. Existing local cluster jobs prevent converting that mission. Use a separate mission for a new voting group. Matrix, Pipeline and direct tasks keep their original owners and recovery rules. To tolerate losing any one host, put three votes on three independent machines. Keep sufficient authorized workers and inputs available.
+
+### Roll back a replicated mission
+
+Once a cluster log entry or snapshot reaches a voter, its mission database uses schema 2. Version 1.7.4 refuses to open it. Never edit the schema version by hand.
+
+Stop all writers and isolate the group before restoring anything. Preserve the newer ledgers, receipts and external results for reconciliation. Restore each device's **own** coordinated pre-upgrade backup and matching executable at the original paths. Keep the workers offline. Check attempt IDs, external side effects, revocations and consumed grants against the preserved evidence. Run `sundancer grant revoke GRANT_ID` on the worker for any stale authorization. Reissue only the verified remaining allowance. If an attempt is uncertain, investigate it before allowing another execution. Reconnect only after all devices agree on the recovery point.
+
+In the [upgrade regression](../dev/v1/cluster_upgrade.py), eight successful samples spend the entire grant. The old backup still shows eight unused runs. The test revokes the stale grant offline before any worker can accept more work.
+
+For older versions, also review the changes for [1.7.3](#upgrade-from-173), [1.7.2](#upgrade-from-172), [1.7.1](#upgrade-from-171), [1.7.0](#upgrade-from-170), [1.6](#upgrade-from-16), [1.5](#upgrade-from-15) or [1.4](#upgrade-from-14).
 
 ## Shell installer
 
@@ -21,18 +40,18 @@ To inspect the script before running it, download it into a fresh directory. Thi
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aeilot/sundancer/main/install.sh -o install.sh
 less install.sh
-sh install.sh --version 1.7.4 --prefix "$HOME/sundancer-1.7"
-"$HOME/sundancer-1.7/bin/sundancer" --version
+sh install.sh --version 2.0.0 --prefix "$HOME/sundancer-2.0"
+"$HOME/sundancer-2.0/bin/sundancer" --version
 ```
 
 If another package manager already provides `sundancer`, use that manager to upgrade or specify a separate absolute `--prefix`. A second install of the same binary leaves it in place. To replace an older standalone binary, finish active work, stop workers and close controllers first. Review the script, then run `sh install.sh --replace`. The installer refuses to replace symbolic links and special files.
 
-## Try 1.7 alongside 1.6
+## Try 2.0 alongside 1.7
 
 In each extracted archive, run the following. For a source build substitute `./target/debug/sundancer` after `cargo build --locked -p sundancer-cli`.
 
 ```sh
-export SUNDANCER_HOME="$HOME/.sundancer-test-1.7"
+export SUNDANCER_HOME="$HOME/.sundancer-test-2.0"
 ./sundancer --version
 ./sundancer
 ```
@@ -41,10 +60,10 @@ Keep the test home consistent **on each device**. Each machine creates a new ide
 
 ## npm and Cargo
 
-Use npm with the exact [GitHub release tarball](https://github.com/aeilot/sundancer/releases/tag/v1.7.4) to install 1.7.4 even when the registry lags. The package includes all three native executables and selects one at launch. Installation does not run a project script or download additional binaries.
+Use npm with the exact [GitHub release tarball](https://github.com/aeilot/sundancer/releases/tag/v2.0.0) to install 2.0.0 even when the registry lags. The package includes all three native executables and selects one at launch. Installation does not run a project script or download additional binaries.
 
 ```sh
-npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.4/sundancer-1.7.4.tgz
+npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v2.0.0/sundancer-2.0.0.tgz
 sundancer --version
 ```
 
@@ -55,7 +74,7 @@ cargo install --locked sundancer-cli
 sundancer --version
 ```
 
-To pin this release with Cargo, use `cargo install --locked --version 1.7.4 sundancer-cli`. Stop your workers and controllers before [upgrading](#upgrade-from-16).
+To pin this release with Cargo, use `cargo install --locked --version 2.0.0 sundancer-cli`. Stop your workers and controllers before [upgrading](#upgrade-from-174).
 
 ## Homebrew
 
@@ -71,21 +90,21 @@ For a later release, run `brew update` and `brew upgrade aeilot/tap/sundancer`. 
 
 ## Linux packages
 
-Download one package and `PACKAGES.sha256` from [v1.7.4](https://github.com/aeilot/sundancer/releases/tag/v1.7.4). Run `uname -m` to choose a column. These are local package installs. They do not add a repository, start a worker or create a workspace.
+Download one package and `PACKAGES.sha256` from [v2.0.0](https://github.com/aeilot/sundancer/releases/tag/v2.0.0). Run `uname -m` to choose a column. These are local package installs. They do not add a repository, start a worker or create a workspace.
 
 | System | x86_64 | aarch64 |
 | --- | --- | --- |
-| Arch Linux | `sundancer-1.7.4-1-x86_64.pkg.tar.zst` | `sundancer-1.7.4-1-aarch64.pkg.tar.zst` |
-| Debian or Ubuntu | `sundancer_1.7.4-1_amd64.deb` | `sundancer_1.7.4-1_arm64.deb` |
-| Fedora or RHEL | `sundancer-1.7.4-1.x86_64.rpm` | `sundancer-1.7.4-1.aarch64.rpm` |
+| Arch Linux | `sundancer-2.0.0-1-x86_64.pkg.tar.zst` | `sundancer-2.0.0-1-aarch64.pkg.tar.zst` |
+| Debian or Ubuntu | `sundancer_2.0.0-1_amd64.deb` | `sundancer_2.0.0-1_arm64.deb` |
+| Fedora or RHEL | `sundancer-2.0.0-1.x86_64.rpm` | `sundancer-2.0.0-1.aarch64.rpm` |
 
 In a fresh directory with just the manifest and your package, check `sha256sum --ignore-missing --check PACKAGES.sha256`. Confirm the chosen filename reports `OK`. Use the matching command below, substituting the ARM64 filename when needed.
 
 | System | Install on x86_64 |
 | --- | --- |
-| Arch Linux | `sudo pacman -U ./sundancer-1.7.4-1-x86_64.pkg.tar.zst` |
-| Debian or Ubuntu | `sudo apt install ./sundancer_1.7.4-1_amd64.deb` |
-| Fedora or RHEL | `sudo dnf install ./sundancer-1.7.4-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./sundancer-2.0.0-1-x86_64.pkg.tar.zst` |
+| Debian or Ubuntu | `sudo apt install ./sundancer_2.0.0-1_amd64.deb` |
+| Fedora or RHEL | `sudo dnf install ./sundancer-2.0.0-1.x86_64.rpm` |
 
 Run `sundancer` as your regular user. The binary installs in `/usr/bin`. Commands in the [quick start](quick-start.md) use `./sundancer` from an extracted archive. With a package installation, substitute `sundancer`.
 
@@ -95,20 +114,20 @@ Arch users who prefer to build a local package can download and review `PKGBUILD
 
 For an isolated installation from [PyPI](https://pypi.org/project/sundancer/), run `uv tool install sundancer`. Check `sundancer --version` and use `uv tool upgrade sundancer` for updates.
 
-For an offline installation, download the file you need from [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v1.7.4) and verify its SHA-256 against `PACKAGES.sha256`. Both routes install the same native executable. They do not require a running server, an extra model client or a post-install download.
+For an offline installation, download the file you need from [GitHub Releases](https://github.com/aeilot/sundancer/releases/tag/v2.0.0) and verify its SHA-256 against `PACKAGES.sha256`. Both routes install the same native executable. They do not require a running server, an extra model client or a post-install download.
 
-- **npm** ships all three binaries together. Run `npm install --global --ignore-scripts ./sundancer-1.7.4.tgz`. Its launcher selects the current platform and replaces itself with Sundancer.
+- **npm** ships all three binaries together. Run `npm install --global --ignore-scripts ./sundancer-2.0.0.tgz`. Its launcher selects the current platform and replaces itself with Sundancer.
 - **uv** installs one wheel with `uv tool install --no-index ./FILENAME.whl`. Substitute the filename below. To replace a previous version installed with uv, add `--force`.
 
 | Platform | Wheel |
 | --- | --- |
-| Apple Silicon | `sundancer-1.7.4-py3-none-macosx_11_0_arm64.whl` |
-| Linux x86-64 | `sundancer-1.7.4-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl` |
-| Linux ARM64 | `sundancer-1.7.4-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl` |
+| Apple Silicon | `sundancer-2.0.0-py3-none-macosx_11_0_arm64.whl` |
+| Linux x86-64 | `sundancer-2.0.0-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl` |
+| Linux ARM64 | `sundancer-2.0.0-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl` |
 
 ## Build from source
 
-Use current stable Rust and a C toolchain on macOS or Linux. To install the tagged CLI directly, run `cargo install --locked --git https://github.com/aeilot/sundancer.git --tag v1.7.4 sundancer-cli`.
+Use current stable Rust and a C toolchain on macOS or Linux. To install the tagged CLI directly, run `cargo install --locked --git https://github.com/aeilot/sundancer.git --tag v2.0.0 sundancer-cli`.
 
 To try this checkout without installing, run these commands from the repository root.
 
@@ -122,15 +141,15 @@ The optional Python 3.9+ demo uses two temporary workers and leaves existing wor
 
 ## Local installation
 
-Get the appropriate archive, `install.py` and a trusted `SHA256SUMS` from [the release](https://github.com/aeilot/sundancer/releases/tag/v1.7.4). Verify the installer and the archive against the distributor's checksums before running anything. A checksum obtained from the same untrusted source as the archive cannot establish who built it. With all three archives, the installer and the formula in the current directory, check them together.
+Get the appropriate archive, `install.py` and a trusted `SHA256SUMS` from [the release](https://github.com/aeilot/sundancer/releases/tag/v2.0.0). Verify the installer and the archive against the distributor's checksums before running anything. A checksum obtained from the same untrusted source as the archive cannot establish who built it. With all three archives, the installer and the formula in the current directory, check them together.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-python3 install.py sundancer-1.7.4-macos-arm64.tar.gz
+python3 install.py sundancer-2.0.0-macos-arm64.tar.gz
 "$HOME/.local/bin/sundancer" --version
 ```
 
-On Linux, use `sha256sum -c SHA256SUMS` and substitute `sundancer-1.7.4-linux-x86_64.tar.gz` or `sundancer-1.7.4-linux-arm64.tar.gz`. If you only have one archive, verify its individual checksum. You can supply that digest with `--sha256` or select a trusted manifest with `--checksums PATH`.
+On Linux, use `sha256sum -c SHA256SUMS` and substitute `sundancer-2.0.0-linux-x86_64.tar.gz` or `sundancer-2.0.0-linux-arm64.tar.gz`. If you only have one archive, verify its individual checksum. You can supply that digest with `--sha256` or select a trusted manifest with `--checksums PATH`.
 
 The installer puts the executable in `~/.local/bin`. Change the destination with `--prefix DIRECTORY`. It checks the platform, validates a private copy, stages the binary, verifies the version, and refuses to overwrite an existing file without `--replace`. It never follows an existing executable symlink.
 
@@ -138,7 +157,7 @@ The installer copies only the executable. Unpack a verified archive for the [wal
 
 ## Upgrade from 1.7.3
 
-Upgrade the controller. Workers on 1.7.3 can stay as they are, because the change travels with each new workspace. Prepare a new workspace, or continue one with `--from`, to let Claude Code run the project's test. A workspace prepared by 1.7.3 keeps its confirmation and its original permissions. The database formats are unchanged. Older versions may be unable to open a workspace created by 1.7.4.
+For the Claude Code project test added in 1.7.4, upgrading the controller alone is sufficient. For 2.0 cluster jobs and personal commands, follow the [fleet upgrade](#upgrade-from-174). Prepare a new workspace, or continue one with `--from`, to let Claude Code run the project's test. A workspace prepared by 1.7.3 keeps its confirmation and its original permissions. The database formats are unchanged. Older versions may be unable to open a workspace created by 1.7.4.
 
 ## Upgrade from 1.7.2
 
@@ -183,10 +202,10 @@ To roll back, stop all writers and restore the matching backup and executable to
 
 Finish active tasks and stop workers, controllers and MCP clients. Back up each complete `SUNDANCER_HOME`, including SQLite companion files. Upgrade each machine with the same method you used to install it.
 
-| Installed with | Upgrade to 1.7.4 |
+| Installed with | Upgrade to 2.0.0 |
 | --- | --- |
-| npm | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v1.7.4/sundancer-1.7.4.tgz` |
-| Cargo | `cargo install --locked --version 1.7.4 sundancer-cli` |
+| npm | `npm install -g --ignore-scripts https://github.com/aeilot/sundancer/releases/download/v2.0.0/sundancer-2.0.0.tgz` |
+| Cargo | `cargo install --locked --version 2.0.0 sundancer-cli` |
 | Homebrew | `brew update && brew upgrade aeilot/tap/sundancer` |
 | uv | `uv tool upgrade sundancer` |
 | Standalone archive or Linux package | [Verify the new download](#local-installation) and use `install.py --replace` with the original prefix, or install the matching [Linux package](#linux-packages). |
@@ -210,13 +229,13 @@ Follow the [1.3 upgrade steps](#upgrade-from-13). To check local agents, open [`
 ## Upgrade from 1.1
 
 1. Finish any active work. Stop controllers, workers and MCP clients. Back up each complete `SUNDANCER_HOME` (default `~/.sundancer`) including SQLite companion files. Keep backups private.
-2. Install 1.7.4 on each device. If you installed 1.1.0 with `install.py`, pass `--replace` and use the same prefix. If changing install methods, check `type -a sundancer` for older executables on your path.
+2. Install 2.0.0 on each device. If you installed 1.1.0 with `install.py`, pass `--replace` and use the same prefix. If changing install methods, check `type -a sundancer` for older executables on your path.
 3. Check `sundancer --version`, `sundancer node id` and `sundancer grant list` with the original home. Opening the stores [migrates the ledger and run schemas](#upgrade-from-14) to 12 and 7. Identities, grants, spent attempts and results carry over.
 4. Restart your workers and clients. Check the executable path in `/mcp`. Open `/runs` to revisit an analysis or use `sundancer history RUN_ID --full` locally. Reading an answer makes no model request.
 
 ## Upgrade from 1.0
 
-Stop old workers and controllers, back up each workspace and install the same 1.7 build throughout the fleet. Opening the stores [migrates the ledger and run schemas](#upgrade-from-14) to 12 and 7. Device IDs, existing grants and consumed budgets carry over. Verify them with `sundancer node id` and `sundancer grant list` before restarting workers.
+Stop old workers and controllers, back up each workspace and install the same 2.0 build throughout the fleet. Opening the stores [migrates the ledger and run schemas](#upgrade-from-14) to 12 and 7. Device IDs, existing grants and consumed budgets carry over. Verify them with `sundancer node id` and `sundancer grant list` before restarting workers.
 
 Restart MCP clients as well. Check `/mcp` for the correct executable and home. A 1.0 worker lacks `task.list`. Use `sundancer task programs` with the local node running and check for `task_list` under `capabilities`. Previous experiment runs remain accessible through `/runs` and `run_status`.
 
@@ -239,6 +258,8 @@ python3 dev/package.py --target native --target aarch64-unknown-linux-musl \
 python3 dev/release.py --input "target/kits-$version" --tag "v$version" --out "target/release-$version"
 (cd "target/release-$version" && shasum -a 256 -c SHA256SUMS && ruby -c sundancer.rb)
 ```
+
+The macOS job also runs [the app packager](../dev/package_macos.py) with the executable from the verified native kit. It checks the signature of the extracted app, compares its helper byte for byte with that kit and runs the Swift workflow against the extracted helper. Attach `Sundancer-macos-arm64.zip` and `MACOS.sha256` separately from the CLI manifest. The app uses an ad hoc signature and has no Developer ID notarization.
 
 The assembly step requires exactly one archive per target, each beside its manifest. It checks file lists, executable modes, embedded guides and examples, and local build paths. It generates a versioned Homebrew formula, copies the installer and computes the final checksums. The formula points to the matching GitHub release assets. It becomes usable through a Homebrew tap after those exact binaries are published. A local candidate alone creates no release or tap.
 
@@ -269,7 +290,7 @@ To verify an upgrade path, supply the previous and current directories of native
 
 ```sh
 python3 dev/v1/upgrade.py target/packages "target/release-$version"
-for previous in 1.0.0 1.1.0 1.2.0 1.3.0 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3
+for previous in 1.0.0 1.1.0 1.2.0 1.3.0 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3 1.7.4
 do
   if [ "$previous" != "$version" ]; then
     python3 dev/v1/upgrade.py "target/release-$previous" "target/release-$version"
@@ -277,7 +298,7 @@ do
 done
 ```
 
-The packaging workflow downloads the matching 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.7.1, 1.7.2 and 1.7.3 archives for each host and uses the [pinned archive checksums](../dev/v1/upgrade-baseline.sha256). The [upgrade test](../dev/v1/upgrade.py) checks a rejected replacement, a managed worker restart, unchanged identity and grants, existing history, new results and a previously interrupted collection with no uses left. The [restart test](../dev/v1/restart.py) also holds a real previous-version job open, refuses a restart, then finishes and reads its result across the upgrade. The installer verifies bytes before replacing a binary. The application performs storage migrations when opening its stores.
+The packaging workflow downloads the matching 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.7.1, 1.7.2, 1.7.3 and 1.7.4 archives for each host and uses the [pinned archive checksums](../dev/v1/upgrade-baseline.sha256). The [upgrade test](../dev/v1/upgrade.py) checks a rejected replacement, a managed worker restart, unchanged identity and grants, existing history, new results and a previously interrupted collection with no uses left. The [restart test](../dev/v1/restart.py) also holds a real previous-version job open, refuses a restart, then finishes and reads its result across the upgrade. The installer verifies bytes before replacing a binary. The application performs storage migrations when opening its stores.
 
 ## Release controls
 

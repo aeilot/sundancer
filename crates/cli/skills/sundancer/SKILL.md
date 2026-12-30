@@ -1,6 +1,6 @@
 ---
 name: sundancer
-description: Use Sundancer to inspect paired workers, run approved tasks, coordinate coding workspaces and Git worktrees, retrieve verified outputs, and run benchmark sweeps or saved workflows. 用 Sundancer 查看设备与授权、跨设备编程和合并、重连取结果、跑分与复测。
+description: Use Sundancer to inspect paired workers, schedule approved cluster jobs, coordinate coding workspaces and Git worktrees, retrieve verified outputs, and run benchmark sweeps or saved workflows. 用 Sundancer 查看设备与授权、调度多机作业、跨设备编程和合并、重连取结果、跑分与复测。
 ---
 
 # Sundancer
@@ -11,6 +11,14 @@ Use the Sundancer MCP tools under the client's server prefix. Keep the same cont
 - For a benchmark, parameter grid or saved workflow, read [Benchmarks and workflows](references/benchmarks.md). Matrix runs have their own history.
 - For an existing direct task, go straight to recovery. A status request needs no new execution.
 - If the tools are missing, check the client connection to `sundancer mcp`. The Sundancer terminal's `/mcp` shows the executable and workspace. When shell access is appropriate, `sundancer task --help` and `sundancer matrix --help` expose the same jobs. Respect `mcp --read-only` and the user's chosen scope across interfaces.
+
+## Recover a batch or schedule independent samples
+
+- For an existing run, copy its `ref` from the receipt or `list_activity`. Match the kind, time and full device ID. For older local Matrix and Pipeline runs, use `history: true` and the same time filters with `next_cursor`. Missing workers and an unavailable local node leave coverage incomplete.
+- For `cluster`, pass `mission`, `by` and `id` to `inspect_cluster_job`. Follow `next_offset`. Use `read_cluster_result` with that key, a zero-based `sample` and output `name`. A verified inline read leaves the local save count unchanged. If a worker goes offline, preserve the attempt and retry collection later.
+- For `matrix` use `run_status` and `run_results` with `run` set to the original ID. Report valid samples, attempts, verified and missing results separately. An inactive controller with pending work may need an explicit resume. A status question authorizes no resume, cancellation or resubmission.
+- To schedule a new approved script batch, get its digest with `list_programs`. Call `inspect_pool` with `check` containing mission, grant, digest and one complete set of arguments. Inspect reasons and cluster support. Pass `submit_cluster_job` an `id` and a `spec` with `program`, `samples` and explicit limits. Each string array appends to the common arguments. Limit `workers` to the devices allowed to receive the full batch. Never put secrets in arguments. Use the original ID and spec after an interrupted submission.
+- Closing a client leaves the serving node running. Before taking the submitting device offline, check `replicated`, `pinned_remote_workers`, majority connectivity and live worker grants. On a cancellation request use `cancel_cluster_job` from the original owner, then check pending attempts.
 
 ## Choose an authorized program
 

@@ -9,6 +9,7 @@ A small reproduction, an improvement to a confusing command or a test of a failu
 | If you are changing | Start with |
 | --- | --- |
 | Terminal, CLI commands, MCP, controller launch | [CLI](crates/cli/README.md) and [integration tests](crates/cli/tests) |
+| Native Mac app and personal device trust | [Mac guide](docs/personal.md), [SwiftUI project](apps/macos/Sundancer.xcodeproj/project.pbxproj) and [personal access tests](crates/cli/tests/personal.rs) |
 | Direct tasks, shared files or client access | [Tool catalog](crates/cli/src/mcp/catalog.rs), [runtime](crates/runtime/src/harness.rs) and [harness tests](crates/cli/tests/harness.rs) |
 | Discovery, pairing, roster and direct transport | [Beacon](https://github.com/aeilot/sundancer-beacon) |
 | Local jobs, supervisors, progress and logs | [Ignition](https://github.com/aeilot/sundancer-ignition) |
@@ -71,6 +72,8 @@ python3 -B dev/v1/daily.py
 python3 -B dev/v1/workspace.py
 python3 -B dev/v1/discussion.py
 ```
+
+On macOS, run `python3 -B dev/v1/macos.py` after building the CLI to exercise the Swift workspace with disposable worker identities and a Codex fixture. The [Mac guide](docs/personal.md#build) covers building the app bundle.
 
 The terminal tests drive real processes through pseudo-terminals. Model responses come from fixtures. The MCP example uses two real loopback workers and no model. For a native controller and Linux worker, build the static Linux binary from the [development lab](crates/runtime/README.md#development-lab) and run `python3 -B dev/v1/mcp.py`. This optional Compose lab replays the [documented requests](docs/mcp.md#follow-one-task) and checks that CLI replay starts no second job. Record which checks used a fixture, container or physical machine.
 

@@ -172,6 +172,9 @@ impl Live {
 pub(super) fn state(s: &str) -> &str {
     match s {
         "needs_review" => ui_text!("needs review"),
+        "assigned" => ui_text!("assigned"),
+        "accepted" => ui_text!("accepted"),
+        "refused" => ui_text!("refused"),
         "agent_review" => ui_text!("agent review required"),
         "interrupted" => ui_text!("interrupted"),
         "retry_limit" => ui_text!("retry limit"),

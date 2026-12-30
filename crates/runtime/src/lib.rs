@@ -7,6 +7,7 @@ pub mod analysis;
 mod analysis_remote;
 pub mod approvals;
 pub mod client;
+pub mod cluster;
 mod consensus;
 pub mod control;
 mod controller_lease;
@@ -23,8 +24,10 @@ pub mod inputs;
 mod ledger;
 mod local_files;
 pub mod matrix;
+pub mod personal;
 pub mod pipeline;
 pub mod plan;
+pub mod pool;
 pub mod project;
 mod read_only;
 pub mod recent;
@@ -246,6 +249,8 @@ struct Context {
     launch: Launch,
     options: Options,
     groups: Arc<consensus::Groups>,
+    cluster: Arc<cluster::Local>,
+    cluster_links: harness::Connections<'static>,
     exits: tokio::sync::broadcast::Sender<Arc<str>>,
     // One admission pass at a time, so two requests cannot both take the
     // last slot of a pool.
@@ -580,6 +585,9 @@ impl Context {
     }
 
     async fn request(self: Arc<Self>, peer: String, method: String, value: Value) -> Result<Value> {
+        if method.starts_with("cluster.") {
+            return cluster::handle(self, peer, method, value).await;
+        }
         if method.starts_with("approvals.") {
             self.dev.member(&peer).map_err(|_| Refusal("DENIED"))?;
             return approvals::handle(&self.dev, &peer, &method, value).await;
@@ -600,8 +608,11 @@ impl Context {
         match method {
             "node.capabilities" => {
                 params::<Empty>(value)?;
-                Ok(review::capabilities(&self.dev, &self.options))
+                let mut node = review::capabilities(&self.dev, &self.options);
+                node["personal"] = json!(personal::access(&self.dev, peer)?);
+                Ok(node)
             }
+            "personal.run" | "personal.logs" => personal::handle(self, peer, method, value),
             "review.offer" | "review.status" => review::handle(&self.dev, peer, method, value),
             "ci.offer" | "ci.status" => project::handle(&self.dev, peer, method, value),
             "session.check" | "session.send" | "session.status" | "session.finish" => {
@@ -630,12 +641,9 @@ impl Context {
                 params::<Empty>(value)?;
                 let ledger = Ledger::open(self.dev.home())?;
                 let grants: Vec<_> = ledger
-                    .grants()?
+                    .catalog_grants(peer)?
                     .iter()
-                    .filter(|g| {
-                        g.peer == peer
-                            && ledger.authorize(&self.dev, peer, &g.mission, &g.id).is_ok()
-                    })
+                    .filter(|g| ledger.authorize(&self.dev, peer, &g.mission, &g.id).is_ok())
                     .map(|g| plan::ProgramInfo::read(&ledger, g))
                     .collect::<Result<_>>()?;
                 Ok(json!(grants))
@@ -704,6 +712,8 @@ pub async fn serve(
     let groups = consensus::Groups::open(dev.clone()).await?;
     let (control, token) = control::bind(dev.home()).await?;
     let ctx = Arc::new(Context {
+        cluster: groups.cluster.clone(),
+        cluster_links: harness::Connections::owned(dev.clone(), 16),
         dev,
         launch,
         options,
@@ -713,6 +723,7 @@ pub async fn serve(
     });
     tokio::spawn(control::serve(control, token, ctx.clone()));
     ready(&ctx.dev, &listener)?;
+    tokio::spawn(cluster::run(ctx.clone()));
     let mut active = JoinSet::new();
     // Direct submissions run admission immediately. Raft wakes us *after*
     // commit. Only a non-empty queue needs fast polling for newly free slots.

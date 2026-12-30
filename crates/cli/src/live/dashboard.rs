@@ -1,7 +1,7 @@
 //! Live, read-only overview. Selection follows a stable device or run ID,
 //! so a reordered feed cannot turn Enter into a different operation.
 use super::{
-    Live, Sheet, direct, language,
+    Live, Sheet, language,
     picker::{Action, Picker},
     render::preview,
     theme::{INPUT, PANEL, SELECTED},
@@ -145,7 +145,6 @@ impl Live {
             } else {
                 self.availability.capabilities(id).unwrap_or(&Value::Null)
             };
-            let res = &caps["resources"];
             let state = if caps.is_object() {
                 "online"
             } else if here && self.board.since.is_some() {
@@ -158,26 +157,34 @@ impl Live {
                 }
             };
             let detail = if caps.is_object() {
-                let ram = res["memory_mib"]
-                    .as_u64()
+                let res = sundancer_runtime::pool::ResourceSample::parse(caps);
+                let count = |v: Option<u64>| v.map_or_else(|| "—".into(), |n| n.to_string());
+                let ram = res
+                    .memory_mib
                     .map_or("—".into(), |n| format!("{:.1}", n as f64 / 1024.0));
-                let load = res["load_1m"]
-                    .as_f64()
-                    .map_or("—".into(), |n| format!("{n:.2}"));
-                format!(
+                let load = res.load_1m.map_or("—".into(), |n| format!("{n:.2}"));
+                let mut detail = format!(
                     "{} {}   ·   {} CPU   ·   {} GiB   ·   {}   ·   {}",
-                    field(&caps["os"]),
-                    field(&caps["arch"]),
-                    caps["parallelism"],
+                    res.os.as_deref().unwrap_or("—"),
+                    res.arch.as_deref().unwrap_or("—"),
+                    count(res.parallelism),
                     ram,
-                    field(&res["gpu_vendor"]),
+                    res.gpu_vendor.as_deref().unwrap_or("—"),
                     ui_format!(
                         "Load 1m   {load}   ·   {} running   ·   {} queued",
-                        res["running"],
-                        res["queued"],
+                        count(res.running),
+                        count(res.queued),
                         load = load
                     )
-                )
+                );
+                for (name, usage) in res.slots {
+                    detail.push_str(&format!(
+                        "   ·   {name} {}/{}",
+                        count(usage.launched),
+                        usage.limit
+                    ));
+                }
+                detail
             } else {
                 format!("{}   ·   /device @{name}", &id[..8])
             };
@@ -230,33 +237,24 @@ impl Live {
                 field(&item["id"]),
                 field(&item["mission"]),
                 field(&item["kind"]),
-                field(&item["device"]),
+                field(if item["kind"] == "cluster" {
+                    &item["by"]
+                } else {
+                    &item["device"]
+                }),
             );
             if kind == "pipeline" && ci["pipeline"] == id {
                 continue;
             }
-            let (label, detail, action) = match kind {
-                "matrix" => (
-                    ui_text!("Matrix"),
-                    ui_format!("{} / {} valid", item["completed"], item["tasks"]),
-                    Action::Run(id.into()),
-                ),
-                "pipeline" => (
-                    ui_text!("Pipeline"),
-                    ui_format!("{} / {} stages", item["completed"], item["stages"]),
-                    Action::Pipeline(id.into()),
-                ),
-                "task" if self.fleet.members.contains_key(peer) => (
-                    ui_text!("Task"),
-                    format!("@{}", self.fleet.label(peer)),
-                    Action::Task(direct::Request::status(peer, mission, id)),
-                ),
-                _ => continue,
+            let Some((title, detail, action)) =
+                super::pipelines::activity_row(item, &self.fleet, "   ")
+            else {
+                continue;
             };
             rows.push(Row {
                 key: format!("{kind}/{peer}/{mission}/{id}"),
-                title: format!("{label}   {id}"),
-                detail: format!("{mission}   ·   {detail}"),
+                title,
+                detail,
                 state: field(&item["state"]).into(),
                 action,
             });

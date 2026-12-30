@@ -1,6 +1,6 @@
 # Operating Sundancer day to day
 
-These commands apply to [Sundancer 1.7.4](distribution.md). Check `sundancer --version` on each host. A device's identity, permissions, history and local preferences belong to its Sundancer home. Keep that directory private.
+These commands apply to [Sundancer 2.0.0](distribution.md). Check `sundancer --version` on each host. A device's identity, permissions, history and local preferences belong to its Sundancer home. Keep that directory private.
 
 ## A daily session
 
@@ -55,7 +55,7 @@ Run these commands as the login user. Before installation, examine the proposed 
 
 One service definition is available per login account. Status distinguishes ownership of the definition from the lock held by a running service. Dry runs leave the service manager untouched. Installation and removal refuse unrecognized or edited definitions. Each workspace permits one active maintenance process. An existing custom listener remains under the owner's control.
 
-Use `sundancer service uninstall --dry-run` to inspect ownership and `sundancer service uninstall` to unregister. Stopping the service can shut down its own idle worker. A busy worker or an existing worker can remain running. Check `sundancer node status`. Before upgrading, finish active work, unregister the old service and follow the [upgrade procedure](distribution.md#upgrade-from-16). Install the definition again from the new executable if desired.
+Use `sundancer service uninstall --dry-run` to inspect ownership and `sundancer service uninstall` to unregister. Stopping the service can shut down its own idle worker. A busy worker or an existing worker can remain running. Check `sundancer node status`. Before upgrading, finish active work, unregister the old service and follow the [upgrade procedure](distribution.md#upgrade-from-174). Install the definition again from the new executable if desired.
 
 ## Desktop notifications
 

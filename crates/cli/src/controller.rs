@@ -42,13 +42,17 @@ pub fn start(
         if let Some(job) = &previous {
             let current = store.inspect(job)?;
             if current.active() || runs.summary(run)?.pending == 0 {
-                return Ok(json!({"run":run,"job":job,"state":current.state}));
+                return Ok(
+                    json!({"ref":{"kind":"matrix","id":run},"run":run,"job":job,"state":current.state}),
+                );
             }
         }
         if active {
             // A CLI process may be driving this matrix in the foreground.
             // Unpausing must not spawn a redundant, immediately failing job.
-            return Ok(json!({"run":run,"job":null,"state":"running","foreground":true}));
+            return Ok(
+                json!({"ref":{"kind":"matrix","id":run},"run":run,"job":null,"state":"running","foreground":true}),
+            );
         }
     }
     let settings = runs.configure(dev, spec, settings, approved)?;
@@ -65,7 +69,23 @@ pub fn start(
     )?;
     runs.set_supervisor(run, &started.id)?;
     crate::recovery::track_matrix(dev, spec, &settings, &started.id);
-    Ok(json!({"run":run,"job":started.id,"state":started.state}))
+    Ok(json!({"ref":{"kind":"matrix","id":run},"run":run,"job":started.id,"state":started.state}))
+}
+
+/// Shared read-only handoff for CLI and MCP. Query the job journal without
+/// reconciling, launching, resuming or taking ownership of the controller.
+pub fn details(dev: &Device, run: &str) -> Result<Value> {
+    let home = dev.home();
+    let details = Runs::open(home)?.details(run)?;
+    let state = details
+        .controller_job
+        .as_ref()
+        .and_then(|id| Store::open(home).ok()?.status(id).ok().map(|job| job.state));
+    let mut result = serde_json::to_value(details)?;
+    result["ref"] = json!({"kind":"matrix","id":run});
+    result["controller_job_state"] = json!(state);
+    result["controller_active"] = json!(matrix::controller_active(home, run)?);
+    Ok(result)
 }
 
 pub fn resume(dev: &Device, run: &str) -> Result<Value> {
@@ -81,7 +101,9 @@ pub fn resume(dev: &Device, run: &str) -> Result<Value> {
         } else {
             "needs_review"
         };
-        return Ok(json!({"run":run,"job":runs.supervisor(run)?,"state":state}));
+        return Ok(
+            json!({"ref":{"kind":"matrix","id":run},"run":run,"job":runs.supervisor(run)?,"state":state}),
+        );
     }
     runs.pause(run, false)?;
     let mut result = start(dev, &runs.spec(run)?, runs.settings(run)?, None, "matrix")?;

@@ -1,13 +1,15 @@
 """Check documentation links, first-run examples and measured results offline."""
 from pathlib import Path
+import hashlib
 import json
 import re
 import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-# The archive guide uses absolute links so it also works outside a checkout.
-VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+# Installation examples and the downloadable guide target the latest
+# published archive, even while Cargo builds an unreleased source version.
+VERSION = re.search(r"^## \[(\d+\.\d+\.\d+)\]", (ROOT / "CHANGELOG.md").read_text(), re.M)[1]
 DOC_PREFIX = f"/aeilot/sundancer/blob/v{VERSION}/"
 TREE = f"/aeilot/sundancer/tree/v{VERSION}"
 # Sundancer uses inline Markdown links, ATX headings and some HTML in READMEs.
@@ -59,6 +61,19 @@ def parse(path, problems):
 
 
 def check_examples(problems):
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    source = re.search(r'^version = "([^"]+)"', manifest, re.M)[1]
+    if tuple(map(int, source.split("."))) < tuple(map(int, VERSION.split("."))):
+        problems.append("Workspace version is older than the latest changelog release")
+    if not re.search(rf'^sundancer-runtime = .*version = "={re.escape(source)}"', manifest, re.M):
+        problems.append("Pin sundancer-runtime to the workspace version")
+    samples = ROOT / "examples"
+    preview = json.loads((samples / "cluster-check.json").read_text(encoding="utf-8"))
+    batch = json.loads((samples / "cluster.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256((samples / "cluster.sh").read_bytes()).hexdigest()
+    if preview["digest"] != digest or preview != dict(batch["program"], args=batch["samples"][0]):
+        problems.append("Cluster preview must match the first batch sample and pinned script")
+
     def blocks(name):
         text = (ROOT / name).read_text(encoding="utf-8")
         return re.findall(r"^```(?:sh|text)\n(.*?)^```$", text, re.M | re.S)

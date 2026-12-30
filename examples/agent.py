@@ -18,8 +18,8 @@ def run(env, *args, data=None):
 
 
 @contextmanager
-def worker(env):
-    command = [BIN, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns"]
+def worker(env, *options):
+    command = [BIN, "node", "serve", "--bind", "127.0.0.1:0", "--no-mdns", *options]
     with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE) as node:
         try:
             yield json.loads(node.stdout.readline())["addresses"][0]

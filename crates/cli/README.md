@@ -90,9 +90,13 @@ sundancer quota show
 
 Use `sundancer matrix resume RUN_ID` to resume work. A job ID belongs to a local worker and may differ from the run ID. Use `sundancer job list` and `sundancer job status JOB_ID` on that worker. See [troubleshooting](../../docs/troubleshooting.md) for stalled runs and unknown exits.
 
+## Personal Cluster
+
+Use `sundancer pool` to check worker capacity and `sundancer pool check --file examples/cluster-check.json` to preview a pinned script. With the node serving, submit, inspect, cancel and fetch using `sundancer cluster`. See [the 2.0 guide](../../docs/cluster.md) for required grants, source-only setup, cross-device handoff and the first replicated submission.
+
 ## Programmatic access
 
-The [MCP server](src/mcp.rs) shares its [direct task](src/tasks.rs) and [pipeline](src/pipeline.rs) operations with the CLI. Its [catalog](src/mcp/catalog.rs) governs discovery and dispatch. The [tool reference](../../docs/mcp.md#tool-reference) covers 21 tools, 14 of them available in read-only mode. Starting work can consume grant budget and create persistent background jobs. Analysis stages require `mcp --allow-agents` and a matching worker grant. Reading results can return file contents. Connect only a trusted client.
+The [MCP server](src/mcp.rs) shares its [direct task](src/tasks.rs) and [pipeline](src/pipeline.rs) operations with the CLI. Its [catalog](src/mcp/catalog.rs) governs discovery and dispatch. The [tool reference](../../docs/mcp.md#tool-reference) covers 27 tools, 18 of them available in read-only mode. Starting work can consume grant budget and create persistent background jobs. Analysis stages require `mcp --allow-agents` and a matching worker grant. Reading results can return file contents. Connect only a trusted client.
 
 The [local worker protocol](../../docs/components/ignition.md#local-worker) can launch native commands directly. Keep its standard streams private. It is distinct from the [network worker](../../docs/components/beacon.md), which checks remote callers through the runtime.
 

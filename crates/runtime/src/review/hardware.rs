@@ -2,7 +2,7 @@
 //! request. Don't return device serial numbers, paths, hostnames or accounts.
 use crate::Ledger;
 use serde_json::{Value, json};
-use std::{env, fs, path::Path};
+use std::{collections::BTreeMap, env, fs, path::Path};
 use sundancer_beacon::Device;
 
 #[cfg(target_os = "macos")]
@@ -125,14 +125,39 @@ fn os_version() -> Option<String> {
         .then(|| text.to_owned())
 }
 
-pub(super) fn sample(dev: &Device) -> Value {
-    let jobs = Ledger::open(dev.home()).ok().and_then(|ledger| {
-        ledger.db.query_row(
-            "SELECT count(*) FILTER (WHERE phase='launched'),count(*) FILTER (WHERE phase='queued')
-             FROM attempts WHERE phase IN ('launched','queued')",
-            [], |row| Ok((row.get::<_,u64>(0)?,row.get::<_,u64>(1)?))
-        ).ok()
-    });
+// Aggregate admission counts in a single read snapshot. Only explicitly
+// advertised limits may appear by name, even if other grants are active.
+fn occupancy(
+    db: &rusqlite::Connection,
+    limits: &BTreeMap<String, usize>,
+) -> rusqlite::Result<(u64, u64, Value)> {
+    let mut usage = serde_json::Map::new();
+    for pool in limits.keys() {
+        usage.insert(pool.clone(), json!({"launched":0, "queued":0}));
+    }
+    let mut stmt = db.prepare(
+        "SELECT g.pool, count(*) FILTER (WHERE a.phase='launched'),
+                count(*) FILTER (WHERE a.phase='queued')
+         FROM attempts a JOIN grants g ON a.grant_id=g.id
+         WHERE a.phase IN ('launched','queued') GROUP BY g.pool",
+    )?;
+    let mut rows = stmt.query([])?;
+    let (mut running, mut waiting) = (0, 0);
+    while let Some(row) = rows.next()? {
+        let (pool, launched, queued): (String, u64, u64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        running += launched;
+        waiting += queued;
+        if let Some(slot) = usage.get_mut(&pool) {
+            *slot = json!({"launched":launched,"queued":queued});
+        }
+    }
+    Ok((running, waiting, Value::Object(usage)))
+}
+
+pub(super) fn sample(dev: &Device, limits: &BTreeMap<String, usize>) -> Value {
+    let jobs = Ledger::open(dev.home())
+        .ok()
+        .and_then(|ledger| occupancy(&ledger.db, limits).ok());
     let path = env::var_os("PATH").unwrap_or_default();
     let mut runtimes: Vec<_> = super::SCRIPTS
         .into_iter()
@@ -146,7 +171,28 @@ pub(super) fn sample(dev: &Device) -> Value {
     }
     json!({
         "cpu_model":cpu_model(), "memory_mib":memory_mib(), "gpu_vendor":gpu(),
-        "load_1m":load(), "running":jobs.map(|v|v.0), "queued":jobs.map(|v|v.1),
+        "load_1m":load(), "running":jobs.as_ref().map(|v|v.0), "queued":jobs.as_ref().map(|v|v.1),
+        "slot_usage":jobs.map(|v|v.2),
         "runtimes":runtimes, "os_version":os_version()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn occupancy_combines_missions_and_never_lists_private_pool_names() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE grants(id TEXT, pool TEXT, mission TEXT);
+            CREATE TABLE attempts(grant_id TEXT, phase TEXT);
+            INSERT INTO grants VALUES ('one','gpu','a'),('two','gpu','b'),('x','private','c');
+            INSERT INTO attempts VALUES ('one','launched'),('two','queued'),('two','finished'),('x','launched');").unwrap();
+        let limits = BTreeMap::from([("gpu".into(), 1), ("cpu".into(), 3)]);
+        let (running, queued, slots) = occupancy(&db, &limits).unwrap();
+        assert_eq!((running, queued), (2, 1));
+        assert_eq!(
+            slots,
+            json!({"gpu":{"launched":1,"queued":1},"cpu":{"launched":0,"queued":0}})
+        );
+    }
 }

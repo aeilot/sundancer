@@ -785,6 +785,22 @@ impl Ledger {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    // The program catalog only offers reusable, intentionally published
+    // grants. A personal command remains in the owner's audit ledger.
+    pub(crate) fn catalog_grants(&self, peer: &str) -> Result<Vec<Grant>> {
+        let mut sql = "SELECT * FROM grants WHERE peer=?1 AND revoked_ms IS NULL".to_owned();
+        if self.has_personal()? {
+            sql.push_str(
+                " AND NOT EXISTS (SELECT 1 FROM personal_commands WHERE grant_id=grants.id)",
+            );
+        }
+        sql.push_str(" ORDER BY created_ms, id");
+        let mut stmt = self.db.prepare(&sql)?;
+        Ok(stmt
+            .query_map([peer], Grant::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn revoke(&self, id: &str) -> Result<Grant> {
         self.db.execute(
             "UPDATE grants SET revoked_ms=?2 WHERE id=?1 AND revoked_ms IS NULL",
@@ -825,6 +841,9 @@ impl Ledger {
         // Rejoining after removal yields a new join revision and voids old grants.
         if dev.member(peer).ok() != Some(grant.member_rev) {
             bail!(Refusal("DENIED"));
+        }
+        if mission == crate::personal::MISSION {
+            crate::personal::check_grant(dev, self, peer, grant_id)?;
         }
         if grant.expires_ms <= now_ms() {
             bail!(Refusal("EXPIRED"));

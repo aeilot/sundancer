@@ -1,0 +1,741 @@
+{
+  "date": "2026-12-30",
+  "version": "2.0.0",
+  "physical_hosts": 2,
+  "voters": {
+    "mac": [
+      "a"
+    ],
+    "arch": [
+      "b",
+      "c"
+    ]
+  },
+  "worker_processes": 8,
+  "cpu_slots_per_worker": 1,
+  "normal_services_unchanged": true,
+  "host_power_cycle": false,
+  "method": "dev/v1/cluster_fleet.py",
+  "runs": {
+    "original_first": {
+      "mac_archive": "25635a114370617dd54487316b534173c0101efa8034d7411e76654424d14a16",
+      "linux_archive": "6b5bcb304382b440b18b1033676dab6dc18b1d9b33ab3572737aedc5854a222b",
+      "custom_collector": false,
+      "program": "0693f61d4b0925d5130845ea68853c318f3bd7adf7597fad9e484d0df4bc00b0",
+      "hold_ms": 50,
+      "pool_probe_s": 0.285,
+      "complete": false,
+      "waves": {
+        "main": {
+          "initial_leader": "a",
+          "initial_term": 1,
+          "queued_at_fault": 992,
+          "leader": "b",
+          "term": 2,
+          "first_new_start_s": 4.877,
+          "execution_s": 82.102,
+          "unique_starts": 1000,
+          "starts_per_worker": {
+            "arch0": 167,
+            "arch1": 166,
+            "arch2": 166,
+            "arch3": 167,
+            "mac0": 8,
+            "mac1": 160,
+            "mac2": 2,
+            "mac3": 164
+          },
+          "mac_starts": 334,
+          "arch_starts": 666,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": null,
+          "events_sha256": "0194d45a73bbb48fb3142333e11aa9935c89f6c76544aed3c6629f7180d64dff",
+          "election_s": 2.454,
+          "snapshot_bytes": {
+            "b": 185886,
+            "c": 185886
+          },
+          "job_progress": [
+            [
+              3,
+              3,
+              2
+            ],
+            [
+              39,
+              38,
+              37
+            ],
+            [
+              73,
+              72,
+              72
+            ],
+            [
+              106,
+              106,
+              105
+            ],
+            [
+              141,
+              140,
+              139
+            ],
+            [
+              175,
+              175,
+              174
+            ],
+            [
+              211,
+              211,
+              210
+            ],
+            [
+              247,
+              246,
+              245
+            ],
+            [
+              280,
+              280,
+              279
+            ],
+            [
+              314,
+              313,
+              313
+            ],
+            [
+              334,
+              333,
+              333
+            ]
+          ],
+          "offline_through_completion": [
+            "a"
+          ],
+          "rejoin_to_summary_agreement_s": 4.176,
+          "failure": "source unavailable during collection"
+        }
+      }
+    },
+    "original_repeat": {
+      "mac_archive": "25635a114370617dd54487316b534173c0101efa8034d7411e76654424d14a16",
+      "linux_archive": "6b5bcb304382b440b18b1033676dab6dc18b1d9b33ab3572737aedc5854a222b",
+      "custom_collector": false,
+      "program": "0693f61d4b0925d5130845ea68853c318f3bd7adf7597fad9e484d0df4bc00b0",
+      "hold_ms": 50,
+      "pool_probe_s": 0.321,
+      "complete": false,
+      "waves": {
+        "main": {
+          "initial_leader": "a",
+          "initial_term": 1,
+          "queued_at_fault": 992,
+          "leader": "b",
+          "term": 2,
+          "first_new_start_s": 5.106,
+          "execution_s": 58.48,
+          "unique_starts": 1000,
+          "starts_per_worker": {
+            "arch0": 167,
+            "arch1": 167,
+            "arch2": 166,
+            "arch3": 166,
+            "mac0": 166,
+            "mac1": 1,
+            "mac2": 166,
+            "mac3": 1
+          },
+          "mac_starts": 334,
+          "arch_starts": 666,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": null,
+          "events_sha256": "436680ddc96b75c7b037024d201ba09cb2d35f7d1733dd553a94e52a72ec7a18",
+          "election_s": 2.588,
+          "snapshot_bytes": {
+            "b": 185886,
+            "c": 185886
+          },
+          "job_progress": [
+            [
+              3,
+              3,
+              2
+            ],
+            [
+              38,
+              37,
+              36
+            ],
+            [
+              75,
+              75,
+              74
+            ],
+            [
+              111,
+              111,
+              110
+            ],
+            [
+              149,
+              148,
+              148
+            ],
+            [
+              186,
+              186,
+              185
+            ],
+            [
+              224,
+              223,
+              222
+            ],
+            [
+              259,
+              259,
+              258
+            ],
+            [
+              298,
+              297,
+              296
+            ],
+            [
+              332,
+              332,
+              331
+            ],
+            [
+              334,
+              333,
+              333
+            ]
+          ],
+          "offline_through_completion": [
+            "a"
+          ],
+          "rejoin_to_summary_agreement_s": 2.994,
+          "failure": "source unavailable during collection",
+          "failed_job": "one",
+          "failed_index_zero_based": 127,
+          "same_receipt_read_errors": 3
+        }
+      }
+    },
+    "reader_only": {
+      "mac_archive": "25635a114370617dd54487316b534173c0101efa8034d7411e76654424d14a16",
+      "linux_archive": "6b5bcb304382b440b18b1033676dab6dc18b1d9b33ab3572737aedc5854a222b",
+      "custom_collector": true,
+      "program": "0693f61d4b0925d5130845ea68853c318f3bd7adf7597fad9e484d0df4bc00b0",
+      "hold_ms": 50,
+      "pool_probe_s": 0.461,
+      "complete": true,
+      "collector": "605b72f5de7140a6f8021b0bac3e18ca1e61a7171893bd06aac6bef6b16f56d2",
+      "waves": {
+        "main": {
+          "initial_leader": "a",
+          "initial_term": 1,
+          "queued_at_fault": 992,
+          "leader": "b",
+          "term": 2,
+          "first_new_start_s": 4.97,
+          "execution_s": 67.746,
+          "unique_starts": 1000,
+          "starts_per_worker": {
+            "arch0": 166,
+            "arch1": 167,
+            "arch2": 166,
+            "arch3": 167,
+            "mac0": 166,
+            "mac1": 166,
+            "mac2": 1,
+            "mac3": 1
+          },
+          "mac_starts": 334,
+          "arch_starts": 666,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 1000,
+          "events_sha256": "c0e7fdbc0dbd4c004929d76b1052d235b1adc52281eb4e5485c81b3e9506a5fb",
+          "election_s": 2.697,
+          "snapshot_bytes": {
+            "b": 185886,
+            "c": 185886
+          },
+          "job_progress": [
+            [
+              3,
+              3,
+              2
+            ],
+            [
+              39,
+              39,
+              38
+            ],
+            [
+              75,
+              75,
+              74
+            ],
+            [
+              110,
+              109,
+              109
+            ],
+            [
+              144,
+              143,
+              143
+            ],
+            [
+              179,
+              179,
+              178
+            ],
+            [
+              216,
+              216,
+              215
+            ],
+            [
+              251,
+              250,
+              250
+            ],
+            [
+              287,
+              286,
+              286
+            ],
+            [
+              320,
+              320,
+              319
+            ],
+            [
+              334,
+              333,
+              333
+            ]
+          ],
+          "offline_through_completion": [
+            "a"
+          ],
+          "rejoin_to_summary_agreement_s": 4.679,
+          "source_switches": 999,
+          "unique_attempts": 1000,
+          "read_errors": 0,
+          "total_verified_s": 88.489,
+          "results_sha256": "4aa298ae1311c95b39b92ee980b310fa67ec33d6f9e260aff249a74793613ca8",
+          "verification_s": 15.931
+        }
+      }
+    },
+    "repaired": {
+      "mac_archive": "863a12f7a865975c449cb011f508d3b791b8961e23505a901c2d66c1e920e822",
+      "linux_archive": "bacef073dbd060e0fc549099b00ff9adcf1320bffecdb68313b2aa88620a98ea",
+      "custom_collector": false,
+      "program": "0693f61d4b0925d5130845ea68853c318f3bd7adf7597fad9e484d0df4bc00b0",
+      "hold_ms": 50,
+      "pool_probe_s": 0.699,
+      "complete": true,
+      "waves": {
+        "main": {
+          "initial_leader": "a",
+          "initial_term": 1,
+          "queued_at_fault": 992,
+          "leader": "b",
+          "term": 2,
+          "first_new_start_s": 4.854,
+          "execution_s": 102.824,
+          "unique_starts": 1000,
+          "starts_per_worker": {
+            "arch0": 167,
+            "arch1": 166,
+            "arch2": 167,
+            "arch3": 166,
+            "mac0": 165,
+            "mac1": 17,
+            "mac2": 150,
+            "mac3": 2
+          },
+          "mac_starts": 334,
+          "arch_starts": 666,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 1000,
+          "events_sha256": "82c4b2080d98a838540da30f05765c7839d61b020fded5bbd1ad135dffb2b030",
+          "election_s": 2.486,
+          "snapshot_bytes": {
+            "b": 185886,
+            "c": 185886
+          },
+          "job_progress": [
+            [
+              3,
+              3,
+              2
+            ],
+            [
+              37,
+              37,
+              36
+            ],
+            [
+              71,
+              71,
+              70
+            ],
+            [
+              105,
+              104,
+              104
+            ],
+            [
+              139,
+              139,
+              138
+            ],
+            [
+              175,
+              175,
+              174
+            ],
+            [
+              210,
+              210,
+              209
+            ],
+            [
+              245,
+              244,
+              244
+            ],
+            [
+              278,
+              278,
+              277
+            ],
+            [
+              312,
+              312,
+              311
+            ],
+            [
+              334,
+              333,
+              333
+            ]
+          ],
+          "offline_through_completion": [
+            "a"
+          ],
+          "rejoin_to_summary_agreement_s": 7.915,
+          "source_switches": 999,
+          "unique_attempts": 1000,
+          "read_errors": 0,
+          "total_verified_s": 138.256,
+          "results_sha256": "59ecc9f11262d9a1c51121aba5c56fd62316064bac815529fe43dbe0b54f7a3d",
+          "verification_s": 27.317
+        },
+        "lan": {
+          "initial_leader": "b",
+          "initial_term": 2,
+          "queued_at_fault": 40,
+          "leader": "c",
+          "term": 3,
+          "first_new_start_s": 5.377,
+          "execution_s": 13.852,
+          "unique_starts": 48,
+          "starts_per_worker": {
+            "arch0": 16,
+            "arch1": 1,
+            "arch2": 19,
+            "arch3": 8,
+            "mac0": 1,
+            "mac1": 1,
+            "mac2": 1,
+            "mac3": 1
+          },
+          "mac_starts": 4,
+          "arch_starts": 44,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 48,
+          "events_sha256": "b8731ecaeeeddcfdaba3d259086f5bad63c0e8e820303012dc7b3c52e7fef225",
+          "election_s": 2.753,
+          "offline_through_completion": [
+            "b"
+          ],
+          "rejoin_to_summary_agreement_s": 3.445,
+          "source_switches": 47,
+          "unique_attempts": 48,
+          "read_errors": 0,
+          "total_verified_s": 19.392,
+          "results_sha256": "7ff62fb0b1dd50ec3d09b4c0ef2b40083e4e5d1faadd219314a6d3071033139a",
+          "verification_s": 1.834
+        },
+        "quorum": {
+          "initial_leader": "a",
+          "initial_term": 4,
+          "queued_at_fault": 16,
+          "leader": "a",
+          "term": 4,
+          "execution_s": 18.286,
+          "unique_starts": 24,
+          "starts_per_worker": {
+            "arch0": 8,
+            "arch1": 1,
+            "arch2": 9,
+            "arch3": 2,
+            "mac0": 1,
+            "mac1": 1,
+            "mac2": 1,
+            "mac3": 1
+          },
+          "mac_starts": 4,
+          "arch_starts": 20,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 24,
+          "events_sha256": "296c8866074e67166a94df2503a75903949c6d3be7fa3c3069f571bdb20a2208",
+          "offline_through_completion": [
+            "c"
+          ],
+          "rejoin_to_summary_agreement_s": 2.686,
+          "minority_s": 7.344,
+          "minority_new_starts": 0,
+          "first_start_after_restore_s": 5.758,
+          "source_switches": 23,
+          "unique_attempts": 24,
+          "read_errors": 0,
+          "total_verified_s": 21.935,
+          "results_sha256": "feed97fee1a4f704bf25d96c8a2fbaf7c590c67eaf27dfa52c3d15f117c58465",
+          "verification_s": 0.748
+        },
+        "host": {
+          "initial_leader": "a",
+          "initial_term": 4,
+          "queued_at_fault": 40,
+          "leader": "b",
+          "term": 5,
+          "first_new_start_s": 8.506,
+          "execution_s": 17.736,
+          "unique_starts": 48,
+          "starts_per_worker": {
+            "arch0": 14,
+            "arch1": 1,
+            "arch2": 15,
+            "arch3": 14,
+            "mac0": 1,
+            "mac1": 1,
+            "mac2": 1,
+            "mac3": 1
+          },
+          "mac_starts": 4,
+          "arch_starts": 44,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 48,
+          "events_sha256": "58bc42d068f5256b1a83408908322d9b4aa657f58fef0cd24a4df4f5290b2d29",
+          "election_s": 2.251,
+          "offline_through_completion": [
+            "a"
+          ],
+          "rejoin_to_summary_agreement_s": 1.467,
+          "waiting_for_mac": 4,
+          "new_starts_without_mac": 40,
+          "source_switches": 47,
+          "unique_attempts": 48,
+          "read_errors": 0,
+          "total_verified_s": 23.268,
+          "results_sha256": "ba8a4cfec315ea4a7192baf93f504614c73930d81780584239cf5f4f95bcd8f8",
+          "verification_s": 3.741
+        }
+      }
+    },
+    "sustained": {
+      "mac_archive": "863a12f7a865975c449cb011f508d3b791b8961e23505a901c2d66c1e920e822",
+      "linux_archive": "bacef073dbd060e0fc549099b00ff9adcf1320bffecdb68313b2aa88620a98ea",
+      "custom_collector": false,
+      "program": "e213c88db061e880dc13d6e1faab219f4cfd234cc19739b4e05a9a98b3fa8340",
+      "hold_ms": 1500,
+      "pool_probe_s": 0.255,
+      "complete": true,
+      "waves": {
+        "lan": {
+          "initial_leader": "b",
+          "initial_term": 2,
+          "queued_at_fault": 40,
+          "leader": "a",
+          "term": 3,
+          "first_new_start_s": 5.61,
+          "execution_s": 20.302,
+          "unique_starts": 48,
+          "starts_per_worker": {
+            "arch0": 6,
+            "arch1": 6,
+            "arch2": 6,
+            "arch3": 6,
+            "mac0": 6,
+            "mac1": 6,
+            "mac2": 6,
+            "mac3": 6
+          },
+          "mac_starts": 24,
+          "arch_starts": 24,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 48,
+          "events_sha256": "bd7d20a2d324964e893552e5d0f34742b0723bd5d58c27bcbc4b7223ffad31a6",
+          "election_s": 2.791,
+          "offline_through_completion": [
+            "b"
+          ],
+          "rejoin_to_summary_agreement_s": 2.014,
+          "source_switches": 47,
+          "unique_attempts": 48,
+          "read_errors": 0,
+          "total_verified_s": 23.433,
+          "results_sha256": "a01faf1a9baafdb0cbaa84b9c7c82a9f09f807ff2d563e26f881ec92a6a710f5",
+          "verification_s": 0.915
+        }
+      }
+    },
+    "partition": {
+      "mac_archive": "863a12f7a865975c449cb011f508d3b791b8961e23505a901c2d66c1e920e822",
+      "linux_archive": "bacef073dbd060e0fc549099b00ff9adcf1320bffecdb68313b2aa88620a98ea",
+      "custom_collector": false,
+      "program": "0693f61d4b0925d5130845ea68853c318f3bd7adf7597fad9e484d0df4bc00b0",
+      "hold_ms": 50,
+      "pool_probe_s": 0.28,
+      "complete": true,
+      "waves": {
+        "main": {
+          "initial_leader": "a",
+          "initial_term": 1,
+          "queued_at_fault": 992,
+          "leader": "c",
+          "term": 2,
+          "first_new_start_s": 2.868,
+          "execution_s": 63.418,
+          "unique_starts": 1000,
+          "starts_per_worker": {
+            "arch0": 166,
+            "arch1": 167,
+            "arch2": 166,
+            "arch3": 167,
+            "mac0": 162,
+            "mac1": 161,
+            "mac2": 1,
+            "mac3": 10
+          },
+          "mac_starts": 334,
+          "arch_starts": 666,
+          "duplicate_starts": 0,
+          "slot_overlaps": 0,
+          "results_verified": 1000,
+          "events_sha256": "ad4d459e3f9628b8e0eeca368c349db585559726e741b233b151ca2caff49393",
+          "election_s": 2.596,
+          "snapshot_bytes": {
+            "b": 185886,
+            "c": 185886
+          },
+          "job_progress": [
+            [
+              3,
+              3,
+              2
+            ],
+            [
+              14,
+              14,
+              13
+            ],
+            [
+              26,
+              26,
+              25
+            ],
+            [
+              35,
+              34,
+              33
+            ],
+            [
+              40,
+              39,
+              39
+            ],
+            [
+              77,
+              76,
+              76
+            ],
+            [
+              113,
+              113,
+              112
+            ],
+            [
+              150,
+              149,
+              148
+            ],
+            [
+              183,
+              183,
+              182
+            ],
+            [
+              219,
+              218,
+              217
+            ],
+            [
+              253,
+              253,
+              252
+            ],
+            [
+              287,
+              287,
+              286
+            ],
+            [
+              323,
+              323,
+              322
+            ],
+            [
+              334,
+              333,
+              333
+            ]
+          ],
+          "old_voter": {
+            "stale_attempts": 8,
+            "state": "quorum_unconfirmed",
+            "majority_done": 102,
+            "majority_queued": 892
+          },
+          "healed_while_queued": 880,
+          "catchup_s": 0.686,
+          "source_switches": 999,
+          "unique_attempts": 1000,
+          "read_errors": 0,
+          "total_verified_s": 77.165,
+          "results_sha256": "fbe199124f5184bd53b48da286470bfb9421bab076af1110071dbb08144e43e0",
+          "verification_s": 13.336
+        }
+      }
+    }
+  }
+}

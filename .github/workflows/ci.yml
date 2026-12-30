@@ -41,12 +41,22 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo +stable doc --workspace --locked --no-deps
       - run: cargo +stable test --workspace --locked
+      - name: Verify 1,000-sample failover and detached collection
+        if: runner.os == 'Linux' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+        run: cargo +stable test --locked -p sundancer-cli --test cluster --test handoff -- --ignored --test-threads=1
       - name: Check scheduler objectives against exhaustive assignments
         if: runner.os == 'Linux'
         run: cargo +stable test --locked -p sundancer-runtime --lib bench_ -- --ignored --nocapture --test-threads=1
       - run: cargo +stable build --locked -p sundancer-cli
+      - name: Check the Mac app and its task workflow
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -swift-version 6 -typecheck apps/macos/Sundancer/*.swift
+          python3 -B dev/v1/macos.py
       - name: Exercise MCP with two isolated workers
         run: python3 -B examples/agent.py target/debug/sundancer
+      - name: Submit a cluster batch and verify it from a second MCP session
+        run: python3 -B examples/cluster.py target/debug/sundancer
       - run: python3 -B dev/m6/terminal.py
       - run: python3 -B dev/v1/terminal.py
       - run: python3 -B dev/v1/pipeline.py
@@ -93,6 +103,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       RUSTUP_TOOLCHAIN: stable
+      UPGRADE_FROM: "1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3 1.7.4"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,7 +121,7 @@ jobs:
       - name: Verify upgrades from previous releases
         run: |
           label="$(cd dev && python3 -B -c 'from install import system_label; print(system_label())')"
-          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3; do
+          for previous in $UPGRADE_FROM; do
             dir="legacy-$previous"
             mkdir "$dir"
             cp dev/v1/upgrade-baseline.sha256 "$dir/SHA256SUMS"
@@ -126,16 +137,27 @@ jobs:
           export SUNDANCER_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
           "$SUNDANCER_BIN" --version
           python3 -B examples/agent.py "$SUNDANCER_BIN"
+          python3 -B examples/cluster.py "$SUNDANCER_BIN"
           python3 -B dev/v1/terminal.py
+      - name: Verify the zipped app with the native release helper
+        if: runner.os == 'macOS'
+        run: python3 -B dev/package_macos.py --cli "$RUNNER_TEMP/test-install/bin/sundancer" --out mac-app
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: sundancer-mac-app
+          path: mac-app/
+          if-no-files-found: error
       - name: Check busy upgrades, incomplete results and pinned CI across versions
         run: |
           export SUNDANCER_NATIVE_BIN="$RUNNER_TEMP/test-install/bin/sundancer"
-          for previous in 1.4.0 1.5.0 1.6.0 1.7.0 1.7.1 1.7.2 1.7.3; do
+          for previous in $UPGRADE_FROM; do
             prefix="$RUNNER_TEMP/old-worker-$previous"
             python3 -B kit/install.py "legacy-$previous"/*.tar.gz --prefix "$prefix"
             python3 -B dev/v1/restart.py --legacy-bin "$prefix/bin/sundancer"
             python3 -B dev/v1/daily.py --peer-bin "$prefix/bin/sundancer"
           done
+          python3 -B dev/v1/cluster_upgrade.py "$RUNNER_TEMP/old-worker-1.7.4/bin/sundancer" "$SUNDANCER_NATIVE_BIN"
           python3 -B dev/v1/cow_sessions.py --only old --legacy-bin "$RUNNER_TEMP/old-worker-1.7.2/bin/sundancer"
           python3 -B dev/v1/recovery.py --legacy-bin "$RUNNER_TEMP/old-worker-1.4.0/bin/sundancer"
       - name: Check discovery and both pairing decisions on an isolated LAN
@@ -185,6 +207,12 @@ jobs:
         with:
           name: sundancer-release
           path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: sundancer-mac-app
+          path: release
+      - name: Check the app before attaching it
+        run: cd release && sha256sum --check MACOS.sha256
       - name: Create draft only
         env:
           GH_TOKEN: ${{ github.token }}

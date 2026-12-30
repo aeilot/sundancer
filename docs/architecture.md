@@ -37,6 +37,13 @@ Runtime owns decisions that span modules. For example, Strata can identify missi
 
 A [matrix](experiments.md) expands a grid into samples and attempts. A [pipeline](pipelines.md) schedules a dependency graph. Both use durable controller state. Either can run authorized script work without a model after planning. See [placement and queues](scheduler.md).
 
+## From a batch to a worker
+
+1. The CLI and MCP share a [resource probe](../crates/runtime/src/pool.rs) for live capabilities and a single approved script invocation. A preview spends no grant uses. On submission, the original device pins a fixed worker set and provisions the complete arguments directly to eligible workers.
+2. The running node persists a [cluster job](cluster.md) and returns its mission, owner and ID. Local SQLite transactions and committed Raft commands use the same [state transitions](../crates/runtime/src/cluster/state.rs). Only scheduling metadata and result receipts enter the replicated queue.
+3. The [scheduler](../crates/runtime/src/cluster/driver.rs) reconciles outstanding attempts before assigning more work. In a replicated mission the leader checks for a majority. A [worker](../crates/runtime/src/cluster/worker.rs) checks the committed decision, pinned request, membership, grant and local admission limits before execution.
+4. A new client can find the original job in Activity. Each [fetch](../crates/runtime/src/cluster/result.rs) checks access at the source and verifies the byte count and digest against the original receipt. The local record of a saved file belongs to the receiving device.
+
 ## From an MCP client to one task
 
 A trusted client starts `sundancer mcp` over stdio. The catalog constrains tool discovery and invocation. In read-only mode the server refuses execution, cancellation and workflow launches.
@@ -49,10 +56,11 @@ A trusted client starts `sundancer mcp` over stdio. The catalog constrains tool 
 
 | Owner | Durable responsibility | If it stops |
 | --- | --- | --- |
-| Originating controller | Dispatch, retries, retests, verification and reports | Resume the original run from the same home. Accepted work remains on its workers. |
+| Matrix or Pipeline controller | Dispatch, retries, retests, verification and reports | Resume the original run from the same home. Accepted work remains on its workers. |
+| Local cluster scheduler in the node | Reconcile attempts and schedule independent samples across jobs | Restart the node with the same home. A replicated job can continue on a majority with authorized, provisioned workers. |
 | Worker service | Policy, queue and pool admission | Restart to reconcile local jobs and launch pending work. |
 | Supervisor | One job's process, logs and exit evidence | Treat a missing final outcome as unknown. Never infer permission to execute again. |
-| Optional mission voters | Commit replicated assignments | New decisions wait for a majority. Leadership changes leave the result directory on the origin. |
+| Optional mission voters | Commit assignments and replicated cluster state | New decisions wait for a majority. A new leader reconciles the same attempts. Output files remain at their sources. |
 
 The terminal is a client of these processes. Closing it does not request cancellation. See [state and recovery](state.md) and [durable records](data-model.md).
 

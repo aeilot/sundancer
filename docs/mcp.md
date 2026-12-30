@@ -4,6 +4,35 @@
 
 Use one Sundancer workspace as the controller for an MCP client, the interactive terminal and the shell. They share a device identity. On each worker, the owner approves specific programs and can separately share immutable files. An agent can start a task, disconnect and recover the result in a different session.
 
+## Personal Cluster and session handoff
+
+The [2.0 release](cluster.md) adds six tools. Start a node on the submitting device and use the same workspace in later sessions. Run `python3 -B examples/cluster.py ./target/debug/sundancer` for an isolated demonstration.
+
+| Tool | Arguments | Available in read-only mode |
+| --- | --- | --- |
+| `inspect_pool` | Optional `check` with a [single full invocation](../examples/cluster-check.json), `offset` and `limit`. Every page probes again. | Yes |
+| `submit_cluster_job` | Stable `id` and [batch spec](../examples/cluster.json). Save `ref` and check `pinned_remote_workers` before disconnecting the submitting device. | No |
+| `list_cluster_jobs` | `mission` and optional original owner `by`, `offset` and `limit`. | Yes |
+| `inspect_cluster_job` | `mission`, `id`, optional `by`, `offset` and `limit`. Follow `next_offset` for further samples. | Yes |
+| `read_cluster_result` | `mission`, `id`, `name`, optional `by` and zero-based `sample`. Check `verified` and the attempt ID. Inline limit 128 KiB. | Yes |
+| `cancel_cluster_job` | Original owner's `mission` and `id`. Recheck in-flight attempts. | No |
+
+For an existing job, find the original reference before doing anything that can start work. For example, use these calls in a new read-only session on the original submitting workspace.
+
+```jsonl
+{"name":"list_activity","arguments":{"mission":"lab"}}
+{"name":"inspect_cluster_job","arguments":{"mission":"lab","id":"nightly-42","limit":10}}
+{"name":"read_cluster_result","arguments":{"mission":"lab","id":"nightly-42","sample":0,"name":"report.txt"}}
+```
+
+Recent Activity is limited to 50 items. Check `unavailable` and `cluster_available` before assuming work is absent. A `task` reference includes `device`, `mission` and `task`. A `cluster` reference includes `by`, `mission` and `id`. A local `matrix` or `pipeline` reference includes its kind and ID. A reference never conveys permission.
+
+For older local matrices and pipelines, set `history` to true. Filter by creation time with inclusive `since_ms` and exclusive `until_ms` in Unix milliseconds. Send `next_cursor` as `cursor` with the same filters. This does not copy task history from other devices. If names overlap, compare kinds, timestamps and owners.
+
+For a Matrix, `run_status` and `sundancer matrix status RUN --details` give the same read-only view. The counts and individual attempts come from one database snapshot. `last_update_ms` records the latest saved attempt transition or change in progress or connection detail. It can be null, and an old value alone does not prove a worker has gone offline. Check `paused`, `controller_active`, `controller_job` and `controller_job_state` before deciding whether to resume.
+
+Pass `run` to `run_results` or use the original absolute `into` path. Compare `summary.valid` and `summary.attempts` with `verified`, `missing`, `issues` and `checked_ms`. Page through verified files with `next_offset`. An inactive controller with pending work can require an operator's explicit `sundancer matrix resume RUN`. Queries never take the lease. For a collection conflict, preserve the destination and [recover the original result](workflow.md#collection-recovery). For an offline worker, reconnect and query the original attempt.
+
 ## Try two workers without a model
 
 From a source checkout with Rust and Python 3.9+ installed, run the following commands.
@@ -21,7 +50,7 @@ For a persistent setup, follow [Connect your agent](../README.md#connect-your-ag
 
 The Sundancer binary embeds one skill for both agents. If your installed CLI lacks `setup`, [upgrade to 1.5](distribution.md#upgrade-from-14). Keep that executable in place while the integration is active.
 
-On the controller, preview the changes for your installed agent. The default exposes 21 tools, including script submission and cancellation. It blocks starting and resuming graphs with agent stages. For inspection only, add `--read-only` to both preview and apply. This limits the MCP server only. The agent's own shell permissions remain unchanged.
+On the controller, preview the changes for your installed agent. The 2.0 default exposes 27 tools, including script submission and cancellation. It blocks starting and resuming graphs with agent stages. For inspection only, add `--read-only` to both preview and apply. This limits the MCP server only. The agent's own shell permissions remain unchanged.
 
 | Agent | Preview | Install after review | Invoke in a new session |
 | --- | --- | --- | --- |
@@ -91,7 +120,7 @@ There is no MCP write-back tool or resolution by local file path. Use [the termi
 }
 ```
 
-For 14 inspection tools use `"args": ["mcp", "--read-only"]`. Discovery and dispatch exclude `start_task`, `cancel_task`, `start_matrix`, `start_workflow`, `start_pipeline`, `resume_pipeline` and `cancel_pipeline`. Even read-only access can disclose files, previous results, pipeline questions, analyst answers and fleet metadata. Check what the client sends to its provider.
+For 18 inspection tools use `"args": ["mcp", "--read-only"]`. Discovery and dispatch exclude `submit_cluster_job`, `cancel_cluster_job`, `start_task`, `cancel_task`, `start_matrix`, `start_workflow`, `start_pipeline`, `resume_pipeline` and `cancel_pipeline`. Even read-only access can disclose files, previous results, pipeline questions, analyst answers and fleet metadata. Check what the client sends to its provider.
 
 The [stdio implementation](../crates/cli/src/mcp.rs) negotiates [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle). Exchange one JSON-RPC message per line. Initialize, send `notifications/initialized`, then use `tools/list` and `tools/call`. Malformed calls and unavailable tools produce protocol errors. Execution failures return `isError: true`. Successful calls carry both `structuredContent` and a JSON text fallback.
 
@@ -178,7 +207,7 @@ These tools operate on the controller. Use the [example graph](../examples/pipel
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
-| `list_activity` | Optional `mission`, `limit` from 1 to 50 | Recent pipelines, matrix runs, granted direct tasks and unavailable workers |
+| `list_activity` | Optional `mission`, `limit` from 1 to 50 | Recent cluster jobs, pipelines, matrix runs, granted direct tasks and unavailable workers. See [history filters](#personal-cluster-and-session-handoff) |
 | `preview_pipeline` | `spec` | Resolved devices, candidates and maximum attempts and model calls |
 | `start_pipeline` | `spec` | Background controller ID and graph state. Use the exact reviewed plan and full device IDs. |
 | `pipeline_status` | `id` | Branches, placement reasons, attempts, receipts, files and analyst answers |

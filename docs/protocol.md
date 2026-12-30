@@ -1,4 +1,4 @@
-# Node protocol for Sundancer 1.5
+# Sundancer node protocol
 
 The Beacon protocol major version remains 1. Use the same release on both devices when possible. The [MCP server](mcp.md) and the [local JSON Lines worker](components/ignition.md#local-worker) expose different interfaces to trusted local callers. A remote execution request must reference a registered grant. See the [network guide](network.md) and [stored records](data-model.md).
 
@@ -37,12 +37,29 @@ Direct submission and enqueue are refused for missions using a voter group. Subm
 
 An optional `queue` such as `{"run":"first","slots":1}` binds the offline queue to the sender, mission and run. A replay cannot change queue or slot limit. `task.status` echoes the binding. Verify the job, attempt, arguments, grant and limit before counting a preloaded task as accepted.
 
+## Personal Cluster extensions
+
+The 2.0 source build adds `cluster_protocol: 1` to `node.capabilities`. Optional `resources.slot_usage` exposes launched and queued counts for configured pools only. A missing entry leaves usage unknown. Local callers use the private ticket for submission, inspection, collection bookkeeping and reader grants.
+
+| Node method | Required evidence |
+| --- | --- |
+| `cluster.protocol`, `cluster.forward` | Matching voter group. A forwarded submit or cancel speaks only for the authenticated original owner. Scheduler updates cannot enter via this method or `mission.propose`. |
+| `cluster.pin`, `cluster.pinned` | Original submitter and membership generation. The worker checks the private spec against its grant and immutable digest. |
+| `cluster.probe` | Authorized scheduler, matching pin and sample index. Returns a placement assessment without reserving capacity. |
+| `cluster.confirm`, `cluster.step` | A worker checks the assignment against local applied state on a voter, or against a majority of independent voter replies. The scheduler sends a sample and attempt number. Arguments come from the private pin. |
+| `cluster.bytes` | A successful original attempt, an exact output receipt, current membership, a live producer grant and any delegated read permission. Transfer uses chunks up to 64 KiB. The receiver checks length and digest. |
+| `raft.snapshot.part` | Authenticated voter, sequential offsets, one partial image per group, 96 KiB chunks and SHA-256 over the full image. The receiver caps a chunked image at 64 MiB. Small or compatible assignment-only snapshots can still use `raft.snapshot`. |
+
+See [state and upgrade rules](state.md#personal-cluster-state) before enabling a replicated queue.
+
 ## Methods and authorization
 
 | Method | Input | Authority and response |
 | --- | --- | --- |
 | `worker.status` | Empty object | Private loopback ticket only. Local endpoint, PID, version and nearby capability. Restart remains a local operation. |
 | `node.capabilities` | Empty object | Member-visible platform, version, parallelism, pools, interpreters, capability flags and resource hints. Unknown resource values remain absent. No test job or provider call. |
+| `personal.run` | `task, script, directory?, outputs, timeout_secs, epoch` | [Personal controller](personal.md#connect-once) only. Pin a one-use command and admit the original direct attempt. The caller-specific `node.capabilities.personal` value ties the proposal to the current trust relationship. Missing or null means restricted. |
+| `personal.logs` | `mission, task` | Personally trusted controller and valid grant. Up to 16 KiB of stdout and stderr each for that caller's own direct attempt. |
 | `review.offer` | `id, mission, recipe, max_runs, timeout_secs, expires_ms` | Save an inert proposal. Return `id, state, digest`. Same ID with different contents fails. |
 | `ci.offer` | [Project offer](../crates/runtime/src/project/inbox.rs) | Authenticate both membership revisions and persist a bounded request. The owner or an authorized reviewer can request a snapshot review and grant. |
 | `ci.status` | `id` | Only the original controller can query the decision. Recheck revocation, expiry, remaining uses and the exact program. |

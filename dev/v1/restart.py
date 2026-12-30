@@ -46,7 +46,8 @@ def exercise(root, legacy):
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
             version = native(env, "--version", binary=legacy).split()[1]
-            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0", "1.7.0", "1.7.1", "1.7.2", "1.7.3"), version
+            assert version in ("1.3.0", "1.4.0", "1.5.0", "1.5.1", "1.6.0",
+                               "1.7.0", "1.7.1", "1.7.2", "1.7.3", "1.7.4"), version
             with Terminal(env, command=[legacy]) as ui:
                 ui.send("/node\r")
                 ui.expect("Serving as")
@@ -187,6 +188,19 @@ if __name__ == "__main__":
     previous = parser.parse_args().legacy_bin
     with tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp), previous)
+    if sys.platform == "darwin" and previous and subprocess.check_output(
+            [previous, "--version"], text=True).strip() == "sundancer 1.7.4":
+        # The old CLI stores /tmp/... while Darwin reports /private/tmp/...
+        # to the new CLI running from a different installation prefix.
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+            alias = Path(temp) / "old prefix/bin/sundancer"
+            alias.parent.mkdir(parents=True)
+            shutil.copy2(previous.resolve(), alias)
+            assert alias.resolve() != alias
+            for binary in (alias, alias.resolve()):
+                with tempfile.TemporaryDirectory() as home:
+                    exercise(Path(home), binary)
+            print("PASS  Cross-prefix upgrade from both macOS temporary directory spellings.")
     if sys.platform == "darwin" and previous and subprocess.check_output(
             [previous, "--version"], text=True).strip() == "sundancer 1.6.0":
         for local in (False, True):

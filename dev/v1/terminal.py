@@ -960,6 +960,34 @@ test -t 0 && test -t 1 || exit 93
     print("Passive discovery, reviewed installation, sign-in, Skill + MCP and agent selection passed.")
 
 
+def cluster_status(env, root):
+    examples = Path(__file__).resolve().parents[2] / "examples"
+    owner = checked(env, "node", "id")
+    destination = root / "sample-0"
+    destination.mkdir()
+    with node(env):
+        checked(env, "grant", "add", "--id", "bench", "--mission", "lab", "--peer", owner,
+                "--script", examples / "cluster.sh", "--interpreter", "/bin/sh", "--pool", "cpu",
+                "--arg", "1..1024", "--output", "report.txt", "--max-runs", "8")
+        checked(env, "cluster", "submit", "--file", examples / "cluster.json", "--id", "nightly-42")
+        deadline = time.monotonic() + 30
+        while not json.loads(checked(env, "cluster", "inspect", "nightly-42", "--mission", "lab"))["terminal"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        checked(env, "cluster", "fetch", "nightly-42", "--mission", "lab",
+                "--sample", "0", "--name", "report.txt", "--into", destination)
+        for lang, label, saved in [("en", "Cluster job", "1 / 8 files saved here"),
+                                   ("zh", "集群作业", "本机已保存 1 / 8 个文件")]:
+            with Terminal(dict(env, SUNDANCER_LANG=lang)) as panel:
+                command(panel, "/activity lab", label)
+                panel.expect("nightly-42")
+                panel.send("\r")
+                panel.expect(saved)
+                panel.expect("sundancer cluster inspect nightly-42 --mission lab")
+                panel.close_sheet()
+    print("Cluster ID, Activity details and local collection counts passed in English and Chinese.")
+
+
 def test(root, capture=None):
     agent_setup(root)
     env = dict(HOME=str(root), PATH=os.environ["PATH"], TERM="xterm-256color",
@@ -971,6 +999,7 @@ def test(root, capture=None):
     theme_defaults(dict(env, SUNDANCER_HOME=str(root / "themes")), capture)
     command_editing(dict(env, SUNDANCER_HOME=str(root / "editing")), root)
     readme_example(dict(env, SUNDANCER_HOME=str(root / "readme")))
+    cluster_status(dict(env, SUNDANCER_HOME=str(root / "cluster")), root)
     direct_tasks(dict(env, SUNDANCER_HOME=str(root / "direct")), root)
     pairing_controls(env, root)
     solo(dict(env, SUNDANCER_HOME=str(root / "solo")))

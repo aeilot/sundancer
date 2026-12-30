@@ -5113,6 +5113,22 @@ text_catalog! {
         "활동   /   최신순",
         "Actividad   /   más reciente primero"
     ],
+    "assigned" => ["已分配", "已分配", "割り当て済み", "할당됨", "asignado"],
+    "accepted" => ["已接收", "已接收", "受付済み", "접수됨", "aceptado"],
+    "refused" => ["拒绝启动", "拒絕啟動", "起動拒否", "시작 거부", "inicio rechazado"],
+    "worker capacity" => ["可用槽位或负载", "可用槽位或負載", "空きスロットまたは負荷", "빈 슬롯 또는 부하", "capacidad de ejecución"],
+    "a voting majority" => ["投票多数", "投票多數", "過半数の応答", "과반수 응답", "mayoría de votos"],
+    "compatible worker" => ["兼容的工作节点", "相容的工作節點", "対応ワーカー", "호환 워커", "nodo compatible"],
+    "matching worker" => ["符合条件的设备", "符合條件的裝置", "条件を満たす端末", "조건에 맞는 기기", "nodo apto"],
+    "valid worker grant" => ["有效的执行授权", "有效的執行授權", "有効な実行許可", "유효한 실행 권한", "permiso de ejecución válido"],
+    "required inputs" => ["所需输入", "所需輸入", "必要な入力", "필수 입력", "datos de entrada"],
+    "Cluster job" => [
+        "集群作业",
+        "叢集作業",
+        "クラスタージョブ",
+        "클러스터 작업",
+        "Trabajo de clúster"
+    ],
     "Matrix" => [
         "实验矩阵",
         "實驗矩陣",
