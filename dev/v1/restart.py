@@ -13,9 +13,14 @@ import tempfile
 from pipeline import NATIVE, Terminal, native, serve, until
 
 
-def exercise(root, legacy):
+def exercise(root, legacy, *, package_link=False):
     env = dict(HOME=str(root), PATH=os.environ["PATH"], TERM="xterm-256color",
                SUNDANCER_HOME=str(root / "home"))
+    if package_link:
+        link = root.resolve() / "package prefix/bin/sundancer"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(os.path.relpath(legacy.resolve(), link.parent))
+        legacy = link
 
     def run(*args):
         return json.loads(native(env, *args))
@@ -42,6 +47,17 @@ def exercise(root, legacy):
         assert status()["state"] == "running"
 
     try:
+        if package_link:
+            # A PID and command path match is insufficient with custom arguments.
+            custom = "node-123456788"
+            native(env, "job", "start", "--id", custom, "--", str(legacy), "node", "serve",
+                   "--bind", "127.0.0.1:0", "--no-mdns", binary=legacy)
+            until(lambda: status()["state"] == "running", "custom worker")
+            assert status()["job"] is None
+            refuse("foreground")
+            assert status()["state"] == "running"
+            stop(custom)
+            until(lambda: status()["state"] == "stopped", "custom worker exit")
         # Deliberately use the correct-looking name for an unrelated job.
         native(env, "job", "start", "--id", "node-123456789", "--", "/bin/sleep", "90", binary=original)
         if legacy:
@@ -56,6 +72,9 @@ def exercise(root, legacy):
             assert previous["version"] == version and previous["job"], previous
             schemas = {"1.5": (11, 7), "1.6": (12, 7), "1.7": (12, 7)}.get(version[:3], (10, 6))
             check_busy_upgrade(root, env, legacy, identity, refuse, schemas)
+            if package_link:
+                # A package manager may already have retired its old link.
+                link.rename(link.with_name("retired"))
             assert status() == previous
         initial = run("node", "restart")
         assert initial["endpoint"] == identity and initial == status() and initial["nearby_pairing"]
@@ -201,6 +220,11 @@ if __name__ == "__main__":
                 with tempfile.TemporaryDirectory() as home:
                     exercise(Path(home), binary)
             print("PASS  Cross-prefix upgrade from both macOS temporary directory spellings.")
+            # A package manager's bin link has a different spelling from the
+            # executable reported by macOS, even without the /tmp alias.
+            with tempfile.TemporaryDirectory() as home:
+                exercise(Path(home), alias, package_link=True)
+            print("PASS  Cross-prefix upgrade from a macOS package manager symlink.")
     if sys.platform == "darwin" and previous and subprocess.check_output(
             [previous, "--version"], text=True).strip() == "sundancer 1.6.0":
         for local in (False, True):

@@ -99,6 +99,33 @@ fn darwin_aliases(binary: &std::path::Path) -> Vec<std::path::PathBuf> {
     paths
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn linked_command(line: &[u8]) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = line.strip_suffix(b"\n")?;
+    if name.iter().any(|b| b.is_ascii_control()) {
+        return None;
+    }
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(name));
+    (path.is_absolute() && path.ends_with("bin/sundancer")).then(|| path.to_owned())
+}
+
+// Homebrew and uv can launch via a bin/sundancer link that proc_pidpath
+// resolves. Ask only for the command name of the PID confirmed by the private
+// worker channel. The link may have changed since launch. Never follow it or
+// execute this string, only compare the original full Spec with the stored job.
+#[cfg(target_os = "macos")]
+fn darwin_linked_command(pid: u64) -> Option<std::path::PathBuf> {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-ww", "-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    linked_command(&output.stdout)
+}
+
 fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool> {
     if !job.active()
         || job.pid.is_none()
@@ -109,7 +136,8 @@ fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool>
     {
         return Ok(false);
     }
-    if let Some(pid) = info["pid"].as_u64() {
+    let reported_pid = info["pid"].as_u64();
+    if let Some(pid) = reported_pid {
         if job.pid.map(u64::from) != Some(pid) {
             return Ok(false);
         }
@@ -126,10 +154,13 @@ fn managed(dev: &Device, store: &Store, job: &Job, info: &Value) -> Result<bool>
         .filter(|_| cfg!(target_os = "macos"))
         .map(darwin_aliases)
         .unwrap_or_default();
-    for binary in std::iter::once(std::env::current_exe()?)
+    let binaries = std::iter::once(std::env::current_exe()?)
         .chain(physical)
-        .chain(aliases)
-    {
+        .chain(aliases);
+    // Keep the lookup lazy. Older workers without a PID use only the paths above.
+    #[cfg(target_os = "macos")]
+    let binaries = binaries.chain(reported_pid.into_iter().filter_map(darwin_linked_command));
+    for binary in binaries {
         let spec = Spec::new(
             Some(job.id.clone()),
             vec![binary.into_os_string(), "node".into(), "serve".into()],
@@ -308,6 +339,26 @@ pub(crate) async fn release(dev: &Device, owned: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_command_accepts_only_one_absolute_package_launcher() {
+        let path = "/Volumes/My Tools/bin/sundancer";
+        assert_eq!(
+            linked_command(format!("{path}\n").as_bytes()).as_deref(),
+            Some(std::path::Path::new(path))
+        );
+        for line in [
+            "",
+            "bin/sundancer\n",
+            "/tmp/bin/sundancer node serve\n",
+            "/tmp/bin/sundancer\n/opt/bin/sundancer\n",
+            "/tmp/otherbin/sundancer\n",
+            "/tmp/bin/sundancer",
+            "/tmp/\0/bin/sundancer\n",
+        ] {
+            assert_eq!(linked_command(line.as_bytes()), None);
+        }
+    }
 
     #[test]
     fn darwin_aliases_cover_native_and_npm_workers_only_under_system_prefixes() {
