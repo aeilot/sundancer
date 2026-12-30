@@ -251,8 +251,8 @@ impl Workspace {
             .match_indices('\n')
             .nth(req.first_line.saturating_sub(2) as usize)
             .filter(|_| req.first_line > 1)
-            .map_or_else(
-                || if req.first_line == 1 { 0 } else { text.len() },
+            .map_or(
+                if req.first_line == 1 { 0 } else { text.len() },
                 |(i, _)| i + 1,
             );
         let body = &text[begin..];
@@ -355,6 +355,11 @@ mod tests {
         assert!(w.read(&req("ok")).is_err());
         w.set_trust(Trust::Session)?;
         assert_eq!(w.read(&req("ok"))?["text"], "second\n");
+        let mut from = req("ok");
+        from.first_line = 1;
+        assert_eq!(w.read(&from)?["text"], "first\nsecond\n");
+        from.first_line = 4;
+        assert_eq!(w.read(&from)?["text"], "");
         for name in [
             "..",
             "../outside",
