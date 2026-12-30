@@ -97,6 +97,12 @@ The rebuilt archives [verified 2,168 outputs across six scenarios](measurements/
 
 After the connection fix, a macOS workspace run with an isolated `CODEX_HOME` passed 324 tests. The [cluster scale test](../crates/cli/tests/cluster.rs) now reads every output in one real read-only MCP process. It verified all 1,000 results from eight loopback workers, with eight concurrent launches at peak and no duplicates. The separate Matrix handoff test also verified all 1,000 results without duplicate launches. Both ran alongside optimized builds. These regression runs check correctness and do not replace the original timing table.
 
+### Release candidate rerun
+
+The macOS workspace at `a9eb713` passed 325 default tests and both 1,000-sample tests. The Linux arm64 guest also passed the offline restore from the official 1.7.4 release. Its Debian package and wheel installed the same executable as the arm64 CLI archive.
+
+The locally built candidate [repeated all six physical scenarios](measurements/cluster-fleet-2.0-rc.json). The independent run verified 2,168 results with zero duplicate starts, slot overlaps or read retries. In the 1,000-sample leader exit test the two surviving voters agreed on a successor after 2.419 s. The first further launch was observed after 4.844 s. These times include polling. The separate partition test healed with 866 samples still queued.
+
 ### Repeating with independent hosts
 
 Use separate test homes on the devices and a harmless script with an observable start ID and a gate that can hold the first wave. Follow the [operator guide](cluster.md) to configure a three-voter mission before submitting. Grant one slot per worker and give a second voter separate result access. Record device versions, slot limits, the pool snapshot and the private-input acknowledgements for each job.
