@@ -8,7 +8,14 @@ use crate::{
     pool::{Candidate, ResourceSample},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::io::{Read, Seek, SeekFrom};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    sync::{Mutex, Weak},
+};
+use tokio::{
+    sync::Mutex as AsyncMutex,
+    time::{Instant, timeout_at},
+};
 
 /// Do not send arguments with a capability probe. Provision only an endpoint
 /// already offering the pinned program to this controller.
@@ -145,10 +152,53 @@ fn authorized(ctx: &Context, peer: &str, key: &Key, digest: &str) -> Result<Pin>
     Ok(pin)
 }
 
+/// One in-flight read per voter on this worker. Once a majority answers,
+/// dropping the remaining dials mid-handshake would leave the slow voter
+/// holding connection slots until timeout, eventually starving Raft.
+#[derive(Default)]
+pub(super) struct Confirmations {
+    voters: Mutex<BTreeMap<String, Weak<AsyncMutex<()>>>>,
+}
+
+impl Confirmations {
+    fn voter(&self, id: &str) -> Arc<AsyncMutex<()>> {
+        let mut voters = self.voters.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lock) = voters.get(id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        voters.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(AsyncMutex::new(()));
+        voters.insert(id.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
+    pub(super) async fn read<F>(&self, id: &str, start: impl FnOnce() -> F) -> bool
+    where
+        F: Future<Output = bool> + Send + 'static,
+    {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let Ok(guard) = timeout_at(deadline, self.voter(id).lock_owned()).await else {
+            return false;
+        };
+        // A queued check can be dropped. Only an admitted read may finish
+        // after quorum, under its original deadline. Never reuse its vote.
+        let read = start();
+        tokio::spawn(async move {
+            let _guard = guard;
+            if Instant::now() >= deadline {
+                return false;
+            }
+            timeout_at(deadline, read).await.unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
 /// A voting worker has local applied evidence. Other workers ask independent
 /// voters for the same applied assignment. A single request from an old leader
 /// cannot create an assignment, move it to another machine, or change its args.
-async fn committed(ctx: &Context, pin: &Pin, decision: &Step) -> Result<()> {
+async fn committed(ctx: &Arc<Context>, pin: &Pin, decision: &Step) -> Result<()> {
     let voters = &pin.manifest.voters;
     if voters.is_empty() {
         return Ok(());
@@ -166,18 +216,19 @@ async fn committed(ctx: &Context, pin: &Pin, decision: &Step) -> Result<()> {
         voters
             .iter()
             .map(|id| {
-                let links = &ctx.cluster_links;
-                async move {
-                    pin.current(&ctx.dev, id)
-                        && matches!(
-                            timeout(
-                                Duration::from_secs(2),
-                                rpc(links, id, "cluster.confirm", json!(decision))
+                ctx.cluster.confirmations.read(id, || {
+                    let current = pin.current(&ctx.dev, id);
+                    let ctx = Arc::clone(ctx);
+                    let target = id.clone();
+                    let args = json!(decision);
+                    async move {
+                        current
+                            && matches!(
+                                rpc(&ctx.cluster_links, &target, "cluster.confirm", args).await,
+                                Ok(Value::Bool(true))
                             )
-                            .await,
-                            Ok(Ok(Value::Bool(true)))
-                        )
-                }
+                    }
+                })
             })
             .collect::<Vec<_>>(),
     )

@@ -47,6 +47,7 @@ pub(crate) struct Local {
     db: Mutex<Connection>,
     pub wake: tokio::sync::Notify,
     pub execution: Mutex<()>,
+    pub(super) confirmations: worker::Confirmations,
 }
 
 impl Local {
@@ -85,6 +86,7 @@ impl Local {
             db: Mutex::new(db),
             wake: Default::default(),
             execution: Mutex::new(()),
+            confirmations: Default::default(),
         })
     }
 

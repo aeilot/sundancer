@@ -7,6 +7,47 @@ use openraft::{
 };
 use tempfile::tempdir;
 
+#[tokio::test]
+async fn quorum_releases_the_caller_without_abandoning_an_inflight_read() {
+    let checks = worker::Confirmations::default();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let (finished, done) = tokio::sync::oneshot::channel();
+    let mut slow = Box::pin(checks.read("a", || async move {
+        started.send(()).unwrap();
+        wait.await.unwrap();
+        finished.send(()).unwrap();
+        true
+    }));
+    tokio::select! {
+        _ = &mut slow => panic!("slow voter answered before being released"),
+        result = ready => result.unwrap(),
+    }
+    // A majority elsewhere drops the outstanding waiter, just as committed does.
+    drop(slow);
+    assert!(checks.read("b", || async { true }).await);
+    let mut started_again = false;
+    let mut queued = Box::pin(checks.read("a", || {
+        started_again = true;
+        async { true }
+    }));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(queued);
+    assert!(!started_again);
+    release.send(()).unwrap();
+    done.await.unwrap();
+    // A late yes cannot count for a different assignment.
+    assert!(!checks.read("a", || async { false }).await);
+}
+
+#[tokio::test]
+async fn a_silent_voter_times_out_without_a_vote_and_can_be_queried_again() {
+    let checks = worker::Confirmations::default();
+    let silent = checks.read("a", std::future::pending);
+    assert!(!timeout(Duration::from_secs(10), silent).await.unwrap());
+    assert!(checks.read("a", || async { true }).await);
+}
+
 fn manifest(n: usize) -> Result<Manifest> {
     let tmp = tempdir()?;
     let me = Device::open(&tmp.path().join("owner"))?.id().to_string();
