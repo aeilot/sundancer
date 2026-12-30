@@ -351,13 +351,20 @@ class Lab:
                     majority_done=completed, majority_queued=queued)
         t0 = CLOCK()
         self.local.partition.unlink()
+        next_report = t0 + 3
 
         def caught_up():
-            if not self.consensus(VOTERS):
-                return None
-            jobs, _ = self.totals("main", "a")
-            if sum(j["succeeded"] for j in jobs.values()) >= completed:
+            nonlocal next_report
+            agreed = self.consensus(VOTERS)
+            jobs, state = self.totals("main", "a")
+            done = sum(j["succeeded"] for j in jobs.values())
+            if agreed and done >= completed:
                 return jobs
+            if CLOCK() >= next_report:
+                self.record("recovering", voter="a", term=state["term"],
+                            leader=self.names.get(state["leader"]), applied=state["applied"],
+                            done=done, target=completed)
+                next_report = CLOCK() + 3
 
         caught = until("former leader rejoins during active dispatch", caught_up)
         remaining = sum(j["queued"] for j in caught.values())

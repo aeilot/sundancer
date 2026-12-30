@@ -147,9 +147,15 @@ impl Link {
             bail!("timed out");
         }
         let result = timeout_at(deadline, session.call(method, params)).await;
-        if !matches!(result, Ok(Ok(_)))
-            && let Some(s) = connection.session.take()
-        {
+        // Beacon validates the response ID before returning a refusal.
+        // Keep that session warm so repeated NOT_READY responses don't
+        // spend the next heartbeat budget on handshakes during recovery.
+        let broken = match &result {
+            Ok(Ok(_)) => false,
+            Ok(Err(error)) => !error.is::<sundancer_beacon::wire::Failure>(),
+            Err(_) => true,
+        };
+        if broken && let Some(s) = connection.session.take() {
             drop(connection);
             s.close().await;
         }
@@ -274,11 +280,9 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn expired_rpc_preserves_the_dial_but_never_sends_its_payload() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let owner = Device::open(&temp.path().join("owner"))?;
-        let peer = Device::open(&temp.path().join("peer"))?;
+    async fn paired(dir: &std::path::Path) -> Result<(Device, Device, Listener)> {
+        let owner = Device::open(&dir.join("owner"))?;
+        let peer = Device::open(&dir.join("peer"))?;
         let pairing = Listener::bind(&owner, "127.0.0.1:0".parse()?, false).await?;
         let invite = Invitation::decode(&owner.invite(Some(peer.id()), 60)?)?;
         let dial = Dial {
@@ -295,6 +299,84 @@ mod tests {
         joined?;
 
         let listener = Listener::bind(&peer, "127.0.0.1:0".parse()?, false).await?;
+        Ok((owner, peer, listener))
+    }
+
+    #[tokio::test]
+    async fn replication_resumes_on_the_same_session_after_a_refusal() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (owner, peer, listener) = paired(temp.path()).await?;
+        let mut factory = Factory::new(owner, "heal");
+        let node = Voter {
+            addrs: listener.addresses.clone(),
+        };
+        let link = factory.new_client(Peer(peer.id().to_string()), &node).await;
+        // Only one handshake. Each retry must open a fresh stream, and the
+        // rejected request must never be acknowledged or replayed.
+        let serve = async {
+            let session = Session::accept(&peer, listener.accept().await.unwrap()).await?;
+            for attempt in 1..=3 {
+                let (mut tx, mut rx) = session.conn.accept_bi().await?;
+                let (_, req) = read_request(&mut rx, session.max).await?;
+                assert_eq!(req.method, "raft.append");
+                assert_eq!(req.params["attempt"], attempt);
+                let frame = if attempt < 3 {
+                    wire::failure(&req.id, "NOT_READY")
+                } else {
+                    wire::success(&req.id, json!(true))
+                };
+                reply(&mut tx, &frame, session.max).await?;
+            }
+            Ok::<_, anyhow::Error>(session)
+        };
+        let send = async {
+            for attempt in 1..=3 {
+                let result = link
+                    .call(
+                        "raft.append",
+                        json!({"attempt":attempt}),
+                        Duration::from_secs(5),
+                    )
+                    .await;
+                if attempt < 3 {
+                    let err = result.unwrap_err();
+                    assert_eq!(
+                        err.downcast_ref::<wire::Failure>().unwrap().code,
+                        "NOT_READY"
+                    );
+                } else {
+                    assert_eq!(result?, true);
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let (_, session) = timeout(Duration::from_secs(10), async {
+            tokio::try_join!(send, serve)
+        })
+        .await??;
+
+        // A response with the wrong ID is a protocol error, even when it
+        // contains a recognized failure code. Discard that connection.
+        let invalid = async {
+            let (mut tx, mut rx) = session.conn.accept_bi().await?;
+            read_request(&mut rx, session.max).await?;
+            reply(&mut tx, &wire::failure("wrong", "NOT_READY"), session.max).await
+        };
+        let call = link.call("raft.append", json!({}), Duration::from_secs(5));
+        let (result, sent) = timeout(Duration::from_secs(10), async {
+            tokio::join!(call, invalid)
+        })
+        .await?;
+        sent?;
+        assert!(!result.unwrap_err().is::<wire::Failure>());
+        assert!(link.connection.lock().await.session.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn expired_rpc_preserves_the_dial_but_never_sends_its_payload() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (owner, peer, listener) = paired(temp.path()).await?;
         let mut factory = Factory::new(owner.clone(), "slow");
         let target = Peer(peer.id().to_string());
         let node = Voter {

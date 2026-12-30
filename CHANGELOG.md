@@ -8,6 +8,7 @@ This file records user-visible changes. Entries stay under Unreleased until a ve
 
 - [Personal Cluster in 2.0](docs/cluster.md) adds `pool` and `pool check` for live capacity and grant checks. Submit independent samples with `cluster submit`. The running node shares worker slots across jobs and continues after the client exits.
 - Configure a voting group before submission for majority failover. The leader reconciles original attempts. Authorized readers can fetch and verify results from another voter. Read the [upgrade notes](docs/distribution.md#upgrade-from-174) before enabling a replicated job.
+- Raft keeps an authenticated connection open when a voter replies `NOT_READY`. This lets a returning voter catch up without repeated handshakes while the majority continues to dispatch work.
 - Follow stable references across sessions, page local Matrix and Pipeline history, and verify a Matrix by run ID. The [MCP catalog](docs/mcp.md#personal-cluster-and-session-handoff) adds six tools, four available in read-only sessions.
 - On macOS, `restart` recognizes an idle managed worker launched through a Homebrew or uv link, `/tmp` or `/var` when the new CLI runs from another prefix. Busy workers, custom launch options and unmanaged processes remain protected.
 - [Sundancer for Mac 1.0](docs/personal.md) supports Codex, Claude Code, direct commands and approved programs. Review an action in place or enable auto-run for a particular agent and device. Follow progress, reopen verified results and continue a discussion with its original agent.
